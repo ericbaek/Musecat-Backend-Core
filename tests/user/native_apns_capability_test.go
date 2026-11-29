@@ -24,7 +24,7 @@ func nativeAPNsApp(t *testing.T, config usernotifications.NativeAPNSConfig) *tes
 	t.Helper()
 	app := newUserFetchTestApp(t)
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), config)
+		usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), config, nativeLoginClients)
 		return e.Next()
 	})
 	return app
@@ -126,9 +126,9 @@ func TestNativeAPNsCapabilityDisabledAllowlistDoesNotAcceptExistingSession(t *te
 	enabled := true
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		if enabled {
-			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), usernotifications.NativeAPNSConfig{})
+			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), usernotifications.NativeAPNSConfig{}, nativeLoginClients)
 		} else {
-			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nil), usernotifications.NativeAPNSConfig{})
+			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nil), usernotifications.NativeAPNSConfig{}, nil)
 		}
 		return e.Next()
 	})

@@ -86,7 +86,7 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		RegisterDocumentationRoutes(se, config.Documentation)
 		registerAPIRoutes(se, config.NativeAuthClients)
 		if native := nativeauth.RegisterRoutes(se, config.NativeAuthClients, config.NativeWebClients...); native != nil {
-			usernotifications.RegisterNativeAPNSRoutes(native, config.NativeAPNs)
+			usernotifications.RegisterNativeAPNSRoutes(native, config.NativeAPNs, config.NativeAuthClients)
 			if config.NativeRoutes != nil {
 				config.NativeRoutes(native)
 			}

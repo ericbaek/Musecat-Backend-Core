@@ -23,7 +23,7 @@ func TestNativeAPNSRegistrationScopeTransferAndDisabledProvider(t *testing.T) {
 	clients := []nativeauth.Client{{ID: "ios", Callback: "musecat-test://auth/callback"}}
 	config := usernotifications.NativeAPNSConfig{Topic: "test.invalid.native", Environment: "sandbox"}
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, clients), config)
+		usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, clients), config, clients)
 		return e.Next()
 	})
 	service := nativeauth.Service{Clients: clients}
@@ -217,6 +217,16 @@ func TestNativeAPNSRegistrationScopeTransferAndDisabledProvider(t *testing.T) {
 	}
 	if _, err := service.SessionUser(app, session); err == nil {
 		t.Fatal("revoked session retained background authorization")
+	}
+	_, otherSession, err := service.AuthenticateSession(app, otherCredentials.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SessionUser(app, otherSession); err != nil {
+		t.Fatal("live session lost background authorization")
+	}
+	if _, err := (nativeauth.Service{Clients: []nativeauth.Client{{ID: "other", Callback: clients[0].Callback}}}).SessionUser(app, otherSession); err == nil {
+		t.Fatal("client removed from the allowlist retained background authorization")
 	}
 	call("GET", ownerCredentials.AccessToken, "", 401)
 }

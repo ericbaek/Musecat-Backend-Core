@@ -298,7 +298,8 @@ func (s Service) AuthenticateSession(app core.App, token string) (*core.Record, 
 
 // SessionUser validates a push registration's session family, independent of
 // the short-lived access token. Logout, family expiry and account credential
-// changes stop background delivery as well as foreground API access.
+// changes stop background delivery as well as foreground API access, and so
+// does removing the session's client from the allowlist.
 func (s Service) SessionUser(app core.App, sessionID string) (*core.Record, error) {
 	if !challengePattern.MatchString(sessionID) {
 		return nil, ErrInvalid
@@ -310,7 +311,7 @@ func (s Service) SessionUser(app core.App, sessionID string) (*core.Record, erro
 		}
 		return nil, err
 	}
-	if f.Revoked != 0 || f.Expires <= s.now() {
+	if f.Revoked != 0 || !s.registered(f.Client) || f.Expires <= s.now() {
 		return nil, ErrInvalid
 	}
 	return account(app, f.UserID, f.AccountKey)

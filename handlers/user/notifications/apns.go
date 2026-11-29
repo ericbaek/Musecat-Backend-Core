@@ -29,7 +29,8 @@ func (c NativeAPNSConfig) Available() bool {
 // RegisterNativeAPNSRoutes requires the native-session guarded group. Without a
 // configured provider only the capability read exists and reports unavailable;
 // registration and report-preference routes stay unregistered (404).
-func RegisterNativeAPNSRoutes(secured *router.RouterGroup[*core.RequestEvent], config NativeAPNSConfig) {
+// clients is the native allowlist that also bounds the registration's session.
+func RegisterNativeAPNSRoutes(secured *router.RouterGroup[*core.RequestEvent], config NativeAPNSConfig, clients []nativeauth.Client) {
 	if secured == nil {
 		return
 	}
@@ -43,14 +44,14 @@ func RegisterNativeAPNSRoutes(secured *router.RouterGroup[*core.RequestEvent], c
 	group.GET("", func(e *core.RequestEvent) error {
 		return e.JSON(http.StatusOK, map[string]any{"available": true, "environment": config.Environment, "topic": config.Topic})
 	})
-	group.PUT("", func(e *core.RequestEvent) error { return saveNativeAPNSDevice(e, config) })
+	group.PUT("", func(e *core.RequestEvent) error { return saveNativeAPNSDevice(e, config, clients) })
 	group.DELETE("", deleteNativeAPNSDevice)
 	secured.POST("/arcade/apns-subscription/status", reporting.NativeAPNSSubscriptionStatus).Bind(apis.BodyLimit(4096))
 	secured.PUT("/arcade/apns-subscription", reporting.UpdateNativeAPNSSubscription).Bind(apis.BodyLimit(4096))
 	secured.DELETE("/arcade/apns-subscription", reporting.UpdateNativeAPNSSubscription).Bind(apis.BodyLimit(4096))
 }
 
-func saveNativeAPNSDevice(e *core.RequestEvent, config NativeAPNSConfig) error {
+func saveNativeAPNSDevice(e *core.RequestEvent, config NativeAPNSConfig, clients []nativeauth.Client) error {
 	var body struct {
 		Token  string `json:"token"`
 		Locale string `json:"locale"`
@@ -69,7 +70,7 @@ func saveNativeAPNSDevice(e *core.RequestEvent, config NativeAPNSConfig) error {
 	subscription := usernotification.APNSDevice{Provider: "apns", Token: token, Topic: config.Topic, Environment: config.Environment, Session: session, Registration: uuid.NewString(), RegisteredAt: time.Now().UTC().UnixMilli()}
 	var deviceID string
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		current, err := (nativeauth.Service{}).SessionUser(tx, session)
+		current, err := (nativeauth.Service{Clients: clients}).SessionUser(tx, session)
 		if errors.Is(err, nativeauth.ErrInvalid) || (err == nil && current.Id != e.Auth.Id) {
 			return e.UnauthorizedError("native session required", nil)
 		}
