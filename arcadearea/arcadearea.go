@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ func EnsureSchema(app core.App) error {
 		name, pattern string
 		max           int
 	}{
-		{FieldAdmin1, `^[A-Z]{2}(-[A-Za-z0-9-]{1,12})?$`, 16},
+		{FieldAdmin1, Admin1Pattern, 16},
 		{FieldAdmin2, "", 64},
 		{FieldAdmin2Nm, "", 200},
 		{FieldCity, "", 200},
@@ -164,6 +165,12 @@ func FromRecord(arcade *core.Record) Assignment {
 	}
 }
 
+// Admin1Pattern is the arcade.admin1 field pattern: a country code, optionally
+// followed by an ISO 3166-2 style subdivision.
+const Admin1Pattern = `^[A-Z]{2}(-[A-Za-z0-9-]{1,12})?$`
+
+var admin1Format = regexp.MustCompile(Admin1Pattern)
+
 // Location is what an assignment is derived from.
 type Location struct {
 	Country string
@@ -191,6 +198,11 @@ func Derive(areas *geo.Areas, loc Location, manual *Assignment) Assignment {
 	default:
 		r := areas.Classify(loc.Country, loc.Lat, loc.Lon)
 		next = Assignment{Admin1: r.Admin1, Admin2: r.Admin2, Admin2Name: r.Admin2Name, City: r.City, Status: r.Status}
+		// The area is derived in the arcade's own save and must never block it:
+		// a code the field would reject leaves the arcade unmapped instead.
+		if !admin1Format.MatchString(next.Admin1) && next.Admin1 != "" {
+			next = Assignment{Status: geo.AreaUnmapped}
+		}
 	}
 	next.Mismatch = areas.AddressMismatch(loc.Country, next.Admin1, loc.Address)
 	next.Version = areas.Version()

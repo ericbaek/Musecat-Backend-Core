@@ -55,7 +55,11 @@ export function loadNaturalEarth(ctx) {
 export function admin1CodeOf(ctx, neFeature) {
   const { iso, cc, adm } = neFeature.properties;
   if (ctx.rules.wholeCountry.includes(cc)) return cc;
-  return /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(iso ?? "") ? iso : `${cc}-${adm}`;
+  if (/^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(iso ?? "")) return iso;
+  // Natural Earth marks territories without ISO 3166-2 subdivisions with placeholder adm1 codes
+  // ("MCO+00?", "RUS+99?"); arcade.admin1 rejects "+" and "?", so drop the placeholder.
+  const code = `${cc}-${String(adm ?? "").replace(/\+\d{2}\?$/, "")}`;
+  return /^[A-Z]{2}-[A-Za-z0-9-]{1,12}$/.test(code) ? code : cc;
 }
 
 // --- Korea: 행정동 dissolved to 시군구 ------------------------------------------

@@ -56,3 +56,23 @@ func TestDecodeAreasRejectsBrokenRenames(t *testing.T) {
 		t.Fatal("dataset without version accepted")
 	}
 }
+
+// A code arcade.admin1 would reject leaves the arcade unmapped instead of failing its save.
+func TestDeriveDropsCodesTheFieldRejects(t *testing.T) {
+	bad := strings.ReplaceAll(fixture, `"XX-1"`, `"XX-1 bad"`)
+	areas, err := geo.DecodeAreas(strings.NewReader(bad))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Derive(areas, Location{Country: "XX", Lat: 0.5, Lon: 0.5, Valid: true}, nil)
+	if got.Admin1 != "" || got.City != "" || got.Status != geo.AreaUnmapped || got.Version != "fixture-v2" {
+		t.Fatalf("derived %+v", got)
+	}
+	placeholder := strings.ReplaceAll(fixture, `"XX-1`, `"XX-1+00?`)
+	if areas, err = geo.DecodeAreas(strings.NewReader(placeholder)); err != nil {
+		t.Fatal(err)
+	}
+	if got := Derive(areas, Location{Country: "XX", Lat: 0.5, Lon: 0.5, Valid: true}, nil); got.Admin1 != "XX-1" || got.City != "XX-1/New" {
+		t.Fatalf("placeholder %+v", got)
+	}
+}
