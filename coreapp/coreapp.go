@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/ericbaek/musecat-backend-core/arcadearea"
 	"github.com/ericbaek/musecat-backend-core/docs"
@@ -52,6 +53,12 @@ type Config struct {
 	// NativeAuthClients is an exact first-party device client/callback allowlist. Empty disables all native routes.
 	NativeAuthClients []nativeauth.Client
 	NativeWebClients  []nativeauth.WebClient
+	// NativeAPNs advertises APNs registration on native routes. The zero value keeps
+	// GET /native/user/notifications/apns at available:false and registers nothing else.
+	NativeAPNs usernotifications.NativeAPNSConfig
+	// NativeRoutes lets the executable add delivery-specific routes to the
+	// native-session guarded group. It is not called when native routes are disabled.
+	NativeRoutes func(*router.RouterGroup[*core.RequestEvent])
 
 	GeoResolver           *geo.OfflineResolver
 	Documentation         DocumentationConfig
@@ -78,7 +85,12 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		configureDefaultRateLimits(se.App)
 		RegisterDocumentationRoutes(se, config.Documentation)
 		registerAPIRoutes(se, config.NativeAuthClients)
-		nativeauth.RegisterRoutes(se, config.NativeAuthClients, config.NativeWebClients...)
+		if native := nativeauth.RegisterRoutes(se, config.NativeAuthClients, config.NativeWebClients...); native != nil {
+			usernotifications.RegisterNativeAPNSRoutes(native, config.NativeAPNs, config.NativeAuthClients)
+			if config.NativeRoutes != nil {
+				config.NativeRoutes(native)
+			}
+		}
 		return se.Next()
 	})
 }
@@ -94,6 +106,8 @@ func configureDefaultRateLimits(app core.App) {
 		{Label: "POST /native/session/exchange", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/refresh", MaxRequests: 120, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/web/exchange", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "PUT /native/user/notifications/apns", MaxRequests: 60, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /native/user/notifications/apns/test", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /user/bot-keys", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /reverse_geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},

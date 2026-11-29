@@ -12023,12 +12023,12 @@ paths:
   /native/user/notifications/apns:
     get:
       tags: [Users]
-      summary: Native APNs capability availability
-      description: Dedicated active opaque Native-session authentication only; Web JWTs and cookies cannot authorize this route. Returns unsupported without advertising a topic or environment. No provider, device/token registration, delivery or official subscription capability is enabled. Disabled without a configured Native client allowlist. GET responses use no-store.
+      summary: Native APNs capability
+      description: Dedicated active opaque Native-session authentication only; Web JWTs and cookies cannot authorize these routes. Without an executable-configured APNs provider (Backend Full `MUSECAT_NATIVE_APNS_*`) this returns `{available:false}` and every other APNs route is unregistered (404). When configured it advertises the provider topic and environment. Disabled without a configured Native client allowlist. Responses use no-store.
       security: [{nativeSession: []}]
       responses:
         '200':
-          description: APNs is unavailable on this server.
+          description: APNs availability.
           headers:
             Cache-Control: {schema: {type: string, enum: [no-store]}}
           content:
@@ -12038,11 +12038,196 @@ paths:
                 additionalProperties: false
                 required: [available]
                 properties:
-                  available: {type: boolean, enum: [false]}
-              example: {available: false}
+                  available: {type: boolean}
+                  environment: {type: string, enum: [sandbox, production]}
+                  topic: {type: string}
+              examples:
+                unavailable: {value: {available: false}}
+                available: {value: {available: true, environment: sandbox, topic: app.musecat.native}}
         '401': {description: Missing, invalid, expired or revoked Native session; Web credentials are not accepted.}
         '403': {description: Account is inactive or banned.}
-        '404': {description: Native client allowlist is disabled or the HTTP method is unregistered; token/device and subscription operations remain absent.}
+        '404': {description: Native client allowlist is disabled.}
+    put:
+      tags: [Users]
+      summary: Register this Native session's APNs token
+      description: Registered only when APNs is configured. Stores the token as a private notification device bound to the caller and the current Native session family; topic and environment come from the server, never the request. Re-registering in the same session keeps the device ID and its report preferences (token rotation). A token already registered to another account or session is transferred, dropping that row's pending work and preferences. The device receives the same notification fan-out as Web push devices. Request limit is 4096 bytes; rate limited.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, locale]
+              properties:
+                token: {type: string, description: 'Even-length hex APNs device token, at most 1024 characters.'}
+                locale: {type: string, enum: [ko, en, ja]}
+      responses:
+        '200':
+          description: Registered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, device]
+                properties:
+                  enabled: {type: boolean, enum: [true]}
+                  device: {type: string, description: 15-character device record ID.}
+        '400': {description: Invalid token or locale.}
+        '401': {description: Native session required.}
+        '403': {description: Account is inactive or banned.}
+        '404': {description: APNs or Native routes are not configured.}
+        '413': {description: Request body exceeds 4096 bytes.}
+    delete:
+      tags: [Users]
+      summary: Unregister an APNs device
+      description: Registered only when APNs is configured. Idempotently deletes the caller's APNs device with its pending deliveries and report preferences. Another account's device or a missing device is a no-op with the same response.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device]
+              properties:
+                device: {type: string}
+      responses:
+        '200':
+          description: Device removed or already absent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean, enum: [false]}
+        '400': {description: Missing device.}
+        '401': {description: Native session required.}
+        '403': {description: Account is inactive or banned.}
+        '404': {description: APNs or Native routes are not configured.}
+
+  /native/user/notifications/apns/test:
+    post:
+      tags: [Users]
+      summary: Send a test notification to an APNs device
+      description: Registered by Backend Full only when APNs is configured. Sends a localized test alert to the caller's own APNs device whose session family is still active. An APNs 410 or BadDeviceToken response deletes the device. Rate limited.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device]
+              properties:
+                device: {type: string}
+      responses:
+        '202':
+          description: APNs accepted the notification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: {type: boolean, enum: [true]}
+        '400': {description: Missing device.}
+        '401': {description: Native session required.}
+        '403': {description: Account is inactive or banned.}
+        '404': {description: Device not registered to the caller, or APNs is not configured.}
+        '410': {description: APNs reported the token invalid; the device was removed.}
+        '502': {description: APNs rejected the notification.}
+
+  /native/arcade/apns-subscription/status:
+    post:
+      tags: [Arcade Mutations]
+      summary: Native report-push preference status
+      description: Registered only when APNs is configured. Same semantics as `POST /arcade/report-subscription/status` for one of the caller's APNs devices. Arcade owners default to enabled; an explicit per-device preference overrides the default. Requires arcade management access.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arcade, device]
+              properties:
+                arcade: {type: string}
+                device: {type: string}
+      responses:
+        '200':
+          description: Preference state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
+        '400': {description: Missing arcade or device.}
+        '401': {description: Native session required.}
+        '403': {description: Arcade management access required.}
+        '404': {description: Arcade or device not found for the caller, or APNs is not configured.}
+
+  /native/arcade/apns-subscription:
+    put:
+      tags: [Arcade Mutations]
+      summary: Enable report pushes for an arcade on an APNs device
+      description: Registered only when APNs is configured. Same preference row as `PUT /arcade/report-subscription`, keyed by the caller's APNs device. Requires arcade management access.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arcade, device]
+              properties:
+                arcade: {type: string}
+                device: {type: string}
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {type: boolean}
+        '400': {description: Missing arcade or device.}
+        '401': {description: Native session required.}
+        '403': {description: Arcade management access required.}
+        '404': {description: Arcade or device not found for the caller, or APNs is not configured.}
+    delete:
+      tags: [Arcade Mutations]
+      summary: Opt an APNs device out of an arcade's report pushes
+      description: Registered only when APNs is configured. Stores an explicit opt-out and cancels pending report pushes for this arcade and device, like `DELETE /arcade/report-subscription`. Allowed after losing management access.
+      security: [{nativeSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arcade, device]
+              properties:
+                arcade: {type: string}
+                device: {type: string}
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {type: boolean}
+        '400': {description: Missing arcade or device.}
+        '401': {description: Native session required.}
+        '404': {description: Device not found for the caller, or APNs is not configured.}
 
   /native/user/me:
     get:

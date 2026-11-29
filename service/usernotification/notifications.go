@@ -55,18 +55,15 @@ func enqueueDevicesTx(app core.App, row *core.Record, userID string) error {
 			continue
 		}
 		if row.GetString("kind") == "report_created" {
-			preferences, err := app.FindRecordsByFilter(arcadereport.Subscriptions, "arcade={:arcade} && device={:device}", "", 1, 0, dbx.Params{"arcade": row.GetString("arcade"), "device": device.Id})
-			if err != nil {
-				return err
-			}
 			user, err := app.FindRecordById("user", userID)
 			if err != nil {
 				return err
 			}
-			if len(preferences) > 0 && !preferences[0].GetBool("enabled") {
-				continue
+			enabled, err := ReportDeviceEnabled(app, user, row.GetString("arcade"), device.Id)
+			if err != nil {
+				return err
 			}
-			if !slices.Contains(user.GetStringSlice("owns"), row.GetString("arcade")) && len(preferences) == 0 {
+			if !enabled {
 				continue
 			}
 		}
@@ -78,6 +75,20 @@ func enqueueDevicesTx(app core.App, row *core.Record, userID string) error {
 		}
 	}
 	return nil
+}
+
+// ReportDeviceEnabled is shared by event enqueueing, provider delivery and the
+// native device preference status API. Ownership defaults to enabled; explicit
+// device preferences override that default and permit eligible non-owner staff.
+func ReportDeviceEnabled(app core.App, user *core.Record, arcadeID, deviceID string) (bool, error) {
+	preferences, err := app.FindRecordsByFilter(arcadereport.Subscriptions, "arcade={:arcade} && device={:device}", "", 1, 0, dbx.Params{"arcade": arcadeID, "device": deviceID})
+	if err != nil {
+		return false, err
+	}
+	if len(preferences) > 0 {
+		return preferences[0].GetBool("enabled"), nil
+	}
+	return user != nil && slices.Contains(user.GetStringSlice("owns"), arcadeID), nil
 }
 func ReportCreatedTx(app core.App, flag, arcade *core.Record) error {
 	recipients := map[string]bool{}

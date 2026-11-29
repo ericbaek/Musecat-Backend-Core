@@ -664,6 +664,28 @@ behave exactly as before.
   different from the current section relation, the write returns 409 without
   changing relations, changelog or XP; omitting it keeps last-writer-wins.
 
+### Native APNs push
+
+APNs is another delivery channel of the existing notification fan-out, not a
+parallel system. `Config.NativeAPNs` carries the topic and environment the
+executable can deliver to; its zero value keeps
+`GET /native/user/notifications/apns` at `{available:false}` and registers no
+other APNs route. Core never loads keys or sends pushes; Backend Full owns the
+provider, the delivery worker and the test-send route (`Config.NativeRoutes`).
+
+- A registration is a private `user_notification_device` row whose endpoint is
+  `apns://<environment>/<topic>/<token>` and whose subscription JSON records the
+  native session family. Events, report preferences
+  (`arcade_report_subscription.device`) and delivery receipts are shared with Web
+  push devices unchanged.
+- Re-registering in the same session keeps the device ID and its preferences. A
+  token claimed by another account or session moves to the caller; the old row is
+  deleted with its pending deliveries and preferences.
+- Delivery and test sends require the registration's session family to be live
+  and the account active; otherwise the device is deleted without sending. APNs
+  410 and BadDeviceToken/DeviceTokenNotForTopic delete the device unless it was
+  re-registered after the reported invalidation time.
+
 ## Core and Full migration boundary
 
 Core's migrations define the reusable schema/API contract and are verified only
