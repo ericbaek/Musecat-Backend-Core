@@ -11,14 +11,27 @@ import (
 	"testing"
 	"time"
 
+	usernotifications "github.com/ericbaek/musecat-backend-core/handlers/user/notifications"
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
 )
 
 const nativeAPNsCapability = "/native/user/notifications/apns"
 
+// nativeAPNsApp mirrors coreapp composition: APNs routes join the native group.
+func nativeAPNsApp(t *testing.T, config usernotifications.NativeAPNSConfig) *tests.TestApp {
+	t.Helper()
+	app := newUserFetchTestApp(t)
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), config)
+		return e.Next()
+	})
+	return app
+}
+
 func TestNativeAPNsCapabilityUnsupportedAndCredentialBoundary(t *testing.T) {
-	app := nativeLoginApp(t, true)
+	app := nativeAPNsApp(t, usernotifications.NativeAPNSConfig{})
 	web, _ := createAuthUser(t, app, true)
 	session := nativeLoginIssue(t, app, web)
 	cookie := "pb_auth=" + url.QueryEscape(`{"token":"`+web+`"}`)
@@ -60,7 +73,7 @@ func TestNativeAPNsCapabilityUnsupportedAndCredentialBoundary(t *testing.T) {
 }
 
 func TestNativeAPNsCapabilityDoesNotRegisterOtherOperations(t *testing.T) {
-	app := nativeLoginApp(t, true)
+	app := nativeAPNsApp(t, usernotifications.NativeAPNSConfig{})
 	web, _ := createAuthUser(t, app, true)
 	session := nativeLoginIssue(t, app, web)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
@@ -81,7 +94,7 @@ func TestNativeAPNsCapabilityDoesNotRegisterOtherOperations(t *testing.T) {
 }
 
 func TestNativeAPNsCapabilityRejectsRevokedExpiredAndInactiveAccounts(t *testing.T) {
-	app := nativeLoginApp(t, true)
+	app := nativeAPNsApp(t, usernotifications.NativeAPNSConfig{})
 	web, user := createAuthUser(t, app, true)
 	session := nativeLoginIssue(t, app, web)
 	service := nativeauth.Service{Clients: nativeLoginClients}
@@ -113,9 +126,9 @@ func TestNativeAPNsCapabilityDisabledAllowlistDoesNotAcceptExistingSession(t *te
 	enabled := true
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		if enabled {
-			nativeauth.RegisterRoutes(e, nativeLoginClients)
+			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nativeLoginClients), usernotifications.NativeAPNSConfig{})
 		} else {
-			nativeauth.RegisterRoutes(e, nil)
+			usernotifications.RegisterNativeAPNSRoutes(nativeauth.RegisterRoutes(e, nil), usernotifications.NativeAPNSConfig{})
 		}
 		return e.Next()
 	})

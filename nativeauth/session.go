@@ -296,6 +296,26 @@ func (s Service) AuthenticateSession(app core.App, token string) (*core.Record, 
 	return u, f.ID, err
 }
 
+// SessionUser validates a push registration's session family, independent of
+// the short-lived access token. Logout, family expiry and account credential
+// changes stop background delivery as well as foreground API access.
+func (s Service) SessionUser(app core.App, sessionID string) (*core.Record, error) {
+	if !challengePattern.MatchString(sessionID) {
+		return nil, ErrInvalid
+	}
+	var f sessionRow
+	if err := app.DB().NewQuery(`SELECT * FROM native_auth_session WHERE id={:id}`).Bind(dbx.Params{"id": sessionID}).One(&f); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrInvalid
+		}
+		return nil, err
+	}
+	if f.Revoked != 0 || f.Expires <= s.now() {
+		return nil, ErrInvalid
+	}
+	return account(app, f.UserID, f.AccountKey)
+}
+
 func (s Service) Revoke(app core.App, refresh string) error {
 	if !challengePattern.MatchString(refresh) {
 		return ErrInvalid

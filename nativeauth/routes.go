@@ -13,6 +13,9 @@ import (
 	"github.com/pocketbase/pocketbase/tools/router"
 )
 
+// SessionContextKey holds the authenticated native session family ID on native routes.
+const SessionContextKey = "nativeSessionID"
+
 // RegisterRoutes returns the active-native-session group for domain route composition.
 // A disabled client allowlist returns nil and installs no routes.
 func RegisterRoutes(se *core.ServeEvent, clients []Client, webClients ...WebClient) *router.RouterGroup[*core.RequestEvent] {
@@ -93,9 +96,6 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client, webClients ...WebClie
 	}}
 	secured := g.Group("").Bind(guard, user.RequireActiveUser())
 	secured.GET("/user/me", user.GetMe)
-	secured.GET("/user/notifications/apns", func(e *core.RequestEvent) error {
-		return e.JSON(http.StatusOK, map[string]bool{"available": false})
-	})
 	if len(webClients) > 0 {
 		secured.POST("/session/web/code", func(e *core.RequestEvent) error {
 			var in struct {
@@ -210,10 +210,11 @@ func authenticateNativeRecord(e *core.RequestEvent, service Service) error {
 	if !strings.HasPrefix(header, "Bearer ") {
 		return e.UnauthorizedError("Native session required", nil)
 	}
-	record, err := service.Authenticate(e.App, strings.TrimPrefix(header, "Bearer "))
+	record, session, err := service.AuthenticateSession(e.App, strings.TrimPrefix(header, "Bearer "))
 	if err != nil {
 		return e.UnauthorizedError("Native session required", nil)
 	}
 	e.Auth = record
+	e.Set(SessionContextKey, session)
 	return nil
 }
