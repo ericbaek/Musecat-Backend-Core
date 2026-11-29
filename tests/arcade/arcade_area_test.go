@@ -276,6 +276,28 @@ func TestStaleAreasRecomputeInBatches(t *testing.T) {
 	}
 }
 
+// A row the backfill stored with a Natural Earth placeholder code is stale
+// whatever its version, so it is recomputed rather than failing later saves.
+func TestPlaceholderAreaCodesAreStale(t *testing.T) {
+	app := newArcadeTestApp(t)
+	_, u := createAuthUser(t, app)
+	id, _ := seedArcade(t, app, u.Id, arcadeSeed{Name: "Seoul", Address: "서울특별시 강서구", Location: location{Lat: 37.551, Lon: 126.849}})
+	if left, _ := arcadearea.StalePlan(app, 10); len(left) != 0 {
+		t.Fatalf("%d rows stale before the placeholder", len(left))
+	}
+	if _, err := app.DB().NewQuery("UPDATE arcade SET admin1='KR-11+00?' WHERE id={:id}").Bind(map[string]any{"id": id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := arcadearea.StalePlan(app, 10)
+	if err != nil || len(stale) != 1 || stale[0].Arcade != id {
+		t.Fatalf("stale plan %+v %v", stale, err)
+	}
+	if n, err := arcadearea.ApplyPlan(app, stale, time.Now()); err != nil || n != 1 {
+		t.Fatalf("wrote %d (%v)", n, err)
+	}
+	assertArea(t, app, id, "KR-11", "KR-11/서울특별시", "resolved", false)
+}
+
 func TestAddressMismatchIsFlaggedForReview(t *testing.T) {
 	app := newArcadeTestApp(t)
 	_, u := createAuthUser(t, app)

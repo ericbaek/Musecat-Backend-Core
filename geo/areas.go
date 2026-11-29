@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -146,6 +147,53 @@ func EmbeddedAreas() (*Areas, error) {
 	return areas, areasErr
 }
 
+// clean applies cleanAdmin1/cleanAreaCode to every admin-1 code and city key.
+// Entries that end up with one code merge: the first named entry's names win
+// and every alias is kept.
+func (file *areaFile) clean() {
+	admin1 := make(map[string]AreaAdmin1, len(file.Admin1))
+	codes := make([]string, 0, len(file.Admin1))
+	for code := range file.Admin1 {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	named := func(entry AreaAdmin1) bool {
+		for _, name := range entry.Names {
+			if strings.TrimSpace(name) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, code := range codes {
+		entry, key := file.Admin1[code], cleanAdmin1(code)
+		if existing, ok := admin1[key]; ok {
+			if !named(existing) && named(entry) {
+				existing.Names = entry.Names
+			}
+			existing.Aliases = append(existing.Aliases, entry.Aliases...)
+			entry = existing
+		}
+		admin1[key] = entry
+	}
+	file.Admin1 = admin1
+	cities := make(map[string]AreaCity, len(file.Cities))
+	for key, city := range file.Cities {
+		city.Admin1 = cleanAdmin1(city.Admin1)
+		cities[cleanAreaCode(key)] = city
+	}
+	file.Cities = cities
+	renames := make(map[string]string, len(file.Renames))
+	for from, to := range file.Renames {
+		renames[cleanAreaCode(from)] = cleanAreaCode(to)
+	}
+	file.Renames = renames
+	for i := range file.Features {
+		p := &file.Features[i].Properties
+		p.Admin1, p.City = cleanAdmin1(p.Admin1), cleanAreaCode(p.City)
+	}
+}
+
 type areaFile struct {
 	Type         string                `json:"type"`
 	Version      string                `json:"version"`
@@ -165,6 +213,29 @@ type areaFile struct {
 	} `json:"features"`
 }
 
+// Natural Earth gives territories without ISO 3166-2 subdivisions placeholder
+// adm1 codes such as "MCO+00?" or "RUS+99?". Older builds copied them into
+// admin-1 codes ("MC-MCO+00?"), which arcade.admin1 rejects, so arcades there
+// could not be created. Strip the placeholder wherever a code or city key holds it.
+var areaCodePlaceholder = regexp.MustCompile(`\+\d{2}\?`)
+
+func cleanAreaCode(code string) string {
+	if !strings.Contains(code, "?") {
+		return code
+	}
+	return areaCodePlaceholder.ReplaceAllString(code, "")
+}
+
+// cleanAdmin1 is cleanAreaCode for an admin-1 code. A "+99?" unit is an
+// unnamed fragment whose stripped code can be a real subdivision ("MX-MEX+99?",
+// a reef, against "MX-MEX", State of Mexico), so it falls back to the country.
+func cleanAdmin1(code string) string {
+	if strings.HasSuffix(code, "+99?") && len(code) >= 2 {
+		return code[:2]
+	}
+	return cleanAreaCode(code)
+}
+
 // DecodeAreas parses an admin-area FeatureCollection built by
 // geo/tools/areas/build.mjs.
 func DecodeAreas(r io.Reader) (*Areas, error) {
@@ -172,6 +243,7 @@ func DecodeAreas(r io.Reader) (*Areas, error) {
 	if err := json.NewDecoder(r).Decode(&file); err != nil {
 		return nil, fmt.Errorf("decode admin areas: %w", err)
 	}
+	file.clean()
 	if file.Type != "FeatureCollection" || len(file.Features) == 0 {
 		return nil, errors.New("admin areas must be a non-empty FeatureCollection")
 	}

@@ -1,6 +1,7 @@
 package geo
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -149,5 +150,55 @@ func BenchmarkClassify(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		a.Classify("JP", 35.0+float64(i%100)/100, 139.0+float64(i%97)/100)
+	}
+}
+
+// Every admin-1 code the embedded dataset can hand out must fit arcade.admin1
+// (`^[A-Z]{2}(-[A-Za-z0-9-]{1,12})?$`), or creating an arcade there fails.
+func TestEmbeddedAreasCodesFitArcadeAdmin1(t *testing.T) {
+	a, err := EmbeddedAreas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := regexp.MustCompile(`^[A-Z]{2}(-[A-Za-z0-9-]{1,12})?$`)
+	for code := range a.admin1 {
+		if !valid.MatchString(code) {
+			t.Errorf("catalog admin-1 %q", code)
+		}
+	}
+	for country, c := range a.countries {
+		for _, unit := range c.units {
+			if !valid.MatchString(unit.admin1) || strings.Contains(unit.city, "?") {
+				t.Errorf("%s unit %q: admin-1 %q city %q", country, unit.name, unit.admin1, unit.city)
+			}
+		}
+	}
+	for key, city := range a.cities {
+		if strings.Contains(key, "?") || (city.Admin1 != "" && !valid.MatchString(city.Admin1)) {
+			t.Errorf("city %q admin-1 %q", key, city.Admin1)
+		}
+	}
+	// Natural Earth placeholder units (formerly "MC-MCO+00?", "AQ-ATA+00?"/"AQ-ATA+99?").
+	cases := []struct {
+		country  string
+		lat, lon float64
+		admin1   string
+	}{
+		{"MC", 43.7384, 7.4246, "MC-MCO"},
+		{"GU", 13.4443, 144.7937, "GU-GUM"},
+		{"AQ", -77.85, 166.67, "AQ-ATA"},
+		// "MX-MEX+99?" (Arrecife Alacranes) must not become State of Mexico.
+		{"MX", 22.47, -89.67, "MX"},
+	}
+	for _, tc := range cases {
+		if got := a.Classify(tc.country, tc.lat, tc.lon); got.Admin1 != tc.admin1 {
+			t.Errorf("%s: %+v", tc.country, got)
+		}
+	}
+	if mex, ok := a.Admin1("MX-MEX"); !ok || mex.Name("en") == "" {
+		t.Errorf("MX-MEX keeps its names: %+v", mex)
+	}
+	if aq, ok := a.Admin1("AQ-ATA"); !ok || len(aq.Aliases) == 0 {
+		t.Errorf("merged AQ-ATA: %+v %v", aq, ok)
 	}
 }
