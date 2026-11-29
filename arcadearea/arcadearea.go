@@ -363,7 +363,9 @@ func plan(app core.App, staleLimit int) ([]Change, error) {
 		if collection.Fields.GetByName(FieldVersion) == nil {
 			return nil, fmt.Errorf("arcade.%s is missing; run the schema migration first", FieldVersion)
 		}
-		where, limit = " WHERE COALESCE(a."+FieldVersion+",'') != {:version}", " LIMIT {:limit}"
+		// Rows the backfill stored with a Natural Earth placeholder ("MC-MCO+00?")
+		// fail every validated save until recomputed, whatever their version.
+		where, limit = " WHERE COALESCE(a."+FieldVersion+",'') != {:version} OR a."+FieldAdmin1+" LIKE '%?%' OR a."+FieldCity+" LIKE '%?%'", " LIMIT {:limit}"
 		params["version"], params["limit"] = areas.Version(), staleLimit
 	}
 	var rows []row

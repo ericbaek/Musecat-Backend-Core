@@ -187,11 +187,16 @@ func TestEmbeddedAreasCodesFitArcadeAdmin1(t *testing.T) {
 		{"MC", 43.7384, 7.4246, "MC-MCO"},
 		{"GU", 13.4443, 144.7937, "GU-GUM"},
 		{"AQ", -77.85, 166.67, "AQ-ATA"},
+		// "MX-MEX+99?" (Arrecife Alacranes) must not become State of Mexico.
+		{"MX", 22.47, -89.67, "MX"},
 	}
 	for _, tc := range cases {
 		if got := a.Classify(tc.country, tc.lat, tc.lon); got.Admin1 != tc.admin1 {
 			t.Errorf("%s: %+v", tc.country, got)
 		}
+	}
+	if mex, ok := a.Admin1("MX-MEX"); !ok || mex.Name("en") == "" {
+		t.Errorf("MX-MEX keeps its names: %+v", mex)
 	}
 	if aq, ok := a.Admin1("AQ-ATA"); !ok || len(aq.Aliases) == 0 {
 		t.Errorf("merged AQ-ATA: %+v %v", aq, ok)

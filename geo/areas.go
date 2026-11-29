@@ -147,9 +147,9 @@ func EmbeddedAreas() (*Areas, error) {
 	return areas, areasErr
 }
 
-// clean applies cleanAreaCode to every admin-1 code and city key. Two placeholder
-// units of one territory ("AQ-ATA+00?", "AQ-ATA+99?") merge into one admin-1
-// entry that keeps the first names and gains the other's aliases.
+// clean applies cleanAdmin1/cleanAreaCode to every admin-1 code and city key.
+// Entries that end up with one code merge: the first named entry's names win
+// and every alias is kept.
 func (file *areaFile) clean() {
 	admin1 := make(map[string]AreaAdmin1, len(file.Admin1))
 	codes := make([]string, 0, len(file.Admin1))
@@ -157,9 +157,20 @@ func (file *areaFile) clean() {
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)
+	named := func(entry AreaAdmin1) bool {
+		for _, name := range entry.Names {
+			if strings.TrimSpace(name) != "" {
+				return true
+			}
+		}
+		return false
+	}
 	for _, code := range codes {
-		entry, key := file.Admin1[code], cleanAreaCode(code)
+		entry, key := file.Admin1[code], cleanAdmin1(code)
 		if existing, ok := admin1[key]; ok {
+			if !named(existing) && named(entry) {
+				existing.Names = entry.Names
+			}
 			existing.Aliases = append(existing.Aliases, entry.Aliases...)
 			entry = existing
 		}
@@ -168,7 +179,7 @@ func (file *areaFile) clean() {
 	file.Admin1 = admin1
 	cities := make(map[string]AreaCity, len(file.Cities))
 	for key, city := range file.Cities {
-		city.Admin1 = cleanAreaCode(city.Admin1)
+		city.Admin1 = cleanAdmin1(city.Admin1)
 		cities[cleanAreaCode(key)] = city
 	}
 	file.Cities = cities
@@ -179,7 +190,7 @@ func (file *areaFile) clean() {
 	file.Renames = renames
 	for i := range file.Features {
 		p := &file.Features[i].Properties
-		p.Admin1, p.City = cleanAreaCode(p.Admin1), cleanAreaCode(p.City)
+		p.Admin1, p.City = cleanAdmin1(p.Admin1), cleanAreaCode(p.City)
 	}
 }
 
@@ -213,6 +224,16 @@ func cleanAreaCode(code string) string {
 		return code
 	}
 	return areaCodePlaceholder.ReplaceAllString(code, "")
+}
+
+// cleanAdmin1 is cleanAreaCode for an admin-1 code. A "+99?" unit is an
+// unnamed fragment whose stripped code can be a real subdivision ("MX-MEX+99?",
+// a reef, against "MX-MEX", State of Mexico), so it falls back to the country.
+func cleanAdmin1(code string) string {
+	if strings.HasSuffix(code, "+99?") && len(code) >= 2 {
+		return code[:2]
+	}
+	return cleanAreaCode(code)
 }
 
 // DecodeAreas parses an admin-area FeatureCollection built by
