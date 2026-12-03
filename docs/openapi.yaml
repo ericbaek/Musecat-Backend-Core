@@ -215,6 +215,26 @@ components:
           properties:
             p256dh: {type: string, description: Base64url encoded uncompressed P-256 public key.}
             auth: {type: string, description: Base64url encoded 16-byte auth secret.}
+    AppBetaState:
+      type: object
+      required: [requiredLevel, level, exp, expToRequired, eligible, interest, levelAlert]
+      properties:
+        requiredLevel: {type: integer, description: Level required to register interest. Currently 15.}
+        level: {type: integer}
+        exp: {type: integer, description: The caller's current experience.}
+        expToRequired: {type: integer, minimum: 0, description: Experience still needed to reach requiredLevel.}
+        eligible: {type: boolean}
+        interest:
+          nullable: true
+          type: object
+          required: [platform, deviceModel, osVersion, created, updated]
+          properties:
+            platform: {type: string, enum: [ios, android]}
+            deviceModel: {type: string}
+            osVersion: {type: string}
+            created: {type: string}
+            updated: {type: string}
+        levelAlert: {type: boolean, description: A one-time notice is pending for when the user reaches requiredLevel.}
     ErrorResponse:
       type: object
       required: [error]
@@ -5063,6 +5083,102 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /user/app-beta:
+    get:
+      tags: [Users]
+      summary: Read the caller's app beta eligibility and interest registration
+      description: Interest registration records only the platform and device; it is not an application or invitation.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current app beta state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppBetaState'}
+        '401':
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
+    put:
+      tags: [Users]
+      summary: Register or replace the caller's app beta interest
+      description: The server re-checks that the caller is at least requiredLevel and stores a level snapshot. One registration per user.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, deviceModel]
+              properties:
+                platform: {type: string, enum: [ios, android]}
+                deviceModel: {type: string, maxLength: 80, description: Whitespace is trimmed and collapsed.}
+                osVersion: {type: string, maxLength: 40}
+      responses:
+        '200':
+          description: Current app beta state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppBetaState'}
+        '400':
+          description: Invalid platform, device model or OS version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '401':
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
+        '403':
+          description: Inactive user, or level_required when the caller is below requiredLevel.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    delete:
+      tags: [Users]
+      summary: Withdraw the caller's app beta interest
+      description: Idempotent.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current app beta state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppBetaState'}
+        '401':
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
+  /user/app-beta/level-alert:
+    put:
+      tags: [Users]
+      summary: Ask for a one-time notice when the caller reaches the app beta level
+      description: Idempotent. The notice is an app_beta_level inbox notification with device push, created in the same transaction as the experience change that crosses the level; the request is then consumed.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current app beta state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppBetaState'}
+        '401':
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
+        '409':
+          description: already_eligible; the caller can register directly.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /user/game-preferences:
     put:
       tags: [Users]
@@ -7921,7 +8037,7 @@ paths:
                       required: [id, kind, read, created, arcadeName, gameName, message, reaction, url]
                       properties:
                         id: {type: string}
-                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, aime_recovery], description: aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
+                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, aime_recovery, app_beta_level], description: app_beta_level tells a user who requested it that they reached the app beta level. aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
                         groupKey: {type: string, description: Stable community grouping identity across new event IDs.}
                         read: {type: boolean}
                         created: {type: string}
