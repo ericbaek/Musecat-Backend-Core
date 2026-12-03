@@ -210,15 +210,17 @@ func VisitArcade(re *core.RequestEvent) error {
 	}(), "exp": exp, "level": LevelFromExp(exp), "xp_feedback": BuildExpFeedback(baseExp, exp)})
 }
 
+// GetMyVisits returns the owner's visit stats and, owner-only, the ordered visit timeline.
 func GetMyVisits(re *core.RequestEvent) error {
+	re.Response.Header().Set("Cache-Control", "private, no-store")
 	if re.Auth == nil {
 		return re.JSON(http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 	}
-	stats, err := LoadVisitStats(re.App, re.Auth.Id, true)
+	passport, err := loadPassport(re.App, re.Auth.Id, "all", true)
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to load visit stats"})
 	}
-	return re.JSON(http.StatusOK, map[string]any{"stats": stats})
+	return re.JSON(http.StatusOK, map[string]any{"stats": projectVisitStats(passport, true), "timeline": passport.timeline})
 }
 func GetArcadeVisitStats(re *core.RequestEvent) error {
 	id := strings.TrimSpace(re.Request.URL.Query().Get("arcade"))
@@ -313,10 +315,11 @@ func visitSummary(r *core.Record) VisitSummary {
 }
 func LoadVisitStats(app core.App, userID string, includeVisitDays bool) (VisitStats, error) {
 	p, err := LoadPassport(app, userID, "all")
+	return projectVisitStats(p, includeVisitDays), err
+}
+
+func projectVisitStats(p Passport, includeVisitDays bool) VisitStats {
 	stats := VisitStats{TotalVisits: p.TotalVisits, DistinctArcades: p.DistinctArcades, TotalDistanceMeters: p.TotalDistanceMeters, Cities: p.Cities, DistinctCities: p.DistinctCities, UnclassifiedArcades: p.UnclassifiedArcades, Countries: []VisitCountry{}, Arcades: []ArcadeVisitCount{}}
-	if err != nil {
-		return stats, err
-	}
 	for _, c := range p.Countries {
 		stats.Countries = append(stats.Countries, VisitCountry{Country: c.Country, ArcadeCount: c.ArcadeCount, VisitCount: c.VisitCount})
 	}
@@ -330,7 +333,7 @@ func LoadVisitStats(app core.App, userID string, includeVisitDays bool) (VisitSt
 		}
 		stats.Arcades = append(stats.Arcades, item)
 	}
-	return stats, nil
+	return stats
 }
 
 func visitArcadePhotoURL(app core.App, arcadeID, photoMoleculeID string) string {
