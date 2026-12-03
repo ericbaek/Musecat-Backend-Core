@@ -52,7 +52,6 @@ import (
 type Config struct {
 	// NativeAuthClients is an exact first-party device client/callback allowlist. Empty disables all native routes.
 	NativeAuthClients []nativeauth.Client
-	NativeWebClients  []nativeauth.WebClient
 	// NativeAPNs advertises APNs registration on native routes. The zero value keeps
 	// GET /native/user/notifications/apns at available:false and registers nothing else.
 	NativeAPNs usernotifications.NativeAPNSConfig
@@ -85,7 +84,7 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		configureDefaultRateLimits(se.App)
 		RegisterDocumentationRoutes(se, config.Documentation)
 		registerAPIRoutes(se, config.NativeAuthClients)
-		if native := nativeauth.RegisterRoutes(se, config.NativeAuthClients, config.NativeWebClients...); native != nil {
+		if native := nativeauth.RegisterRoutes(se, config.NativeAuthClients); native != nil {
 			usernotifications.RegisterNativeAPNSRoutes(native, config.NativeAPNs, config.NativeAuthClients)
 			if config.NativeRoutes != nil {
 				config.NativeRoutes(native)
@@ -105,7 +104,6 @@ func configureDefaultRateLimits(app core.App) {
 		{Label: "/bot/v1/", MaxRequests: 120, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/exchange", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/refresh", MaxRequests: 120, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
-		{Label: "POST /native/session/web/exchange", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "PUT /native/user/notifications/apns", MaxRequests: 60, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/user/notifications/apns/test", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /user/bot-keys", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
