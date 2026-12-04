@@ -45,6 +45,13 @@ handoff 문서다. 이 API는 이제 전체 게임 목록을 `games[]`로 다시
 - `modify`는 partial patch가 아니다. 생략한 필드는 기존 값을 유지한다는 의미가 아니라,
   해당 필드의 유효한 새 값을 보내지 않은 것이다.
 - `remove`는 `arcade_game_id` 문자열 배열이다.
+- 선택 필드 `remove_reasons`는 `remove` id → 사유 map이다. 사유는 `gone`(매장에서
+  빠짐), `wrong`(잘못 등록), `other` 중 하나다. `remove`에 없는 id나 다른 값은 `400`.
+  사유는 changelog의 `deleted` item `reason`에만 기록되고 삭제 동작은 바꾸지 않는다.
+- `add` item의 선택 필드 `restore_id`는 이 arcade의 inactive `arcade_game_id`를 같은
+  identity로 되살린다(철거 직후 되돌리기 등). 같은 canonical series여야 하고, 현재
+  active이거나 다른 arcade·다른 series·없는 id면 `400`. cabinet이 비어 있어도 재사용하며,
+  changelog의 `added` item에 `restored: true`가 붙는다. `modify`에는 보낼 수 없다.
 
 Game object:
 
@@ -308,6 +315,7 @@ unverified cabinet이며, 삭제 후 재등록할 때 identity 재사용 대상�
 삭제 후 재추가 시 id를 무조건 새로 만들지 않는다. `add`의 version에서
 canonical series를 확인한 뒤 다음 순서로 처리한다.
 
+0. `add`에 `restore_id`가 있으면 아래 자동 탐색 없이 그 entry를 쓴다(2절 규칙).
 1. 요청 cabinet이 비어 있으면 재사용하지 않고 새 entry를 만든다.
 2. 현재 active batch와 충돌하는 entry를 제외한다.
 3. 같은 arcade + 같은 canonical series + 같은 canonical cabinet을 가진 과거
@@ -379,6 +387,9 @@ flag는 `arcade_flag.game_id`에 durable `arcade_game_id`를 저장한다.
 - `updated`: 같은 entry의 값이 실제로 달라짐
 - `unchanged`: modify/상태 materialize 결과 값이 동일함
 - `deleted`: 이전 state에 있고 새 state에서 제거됨
+
+선택 필드: `deleted` item의 `reason`(요청의 `remove_reasons` 값), `restore_id`로
+되살린 `added` item의 `restored: true`.
 
 `before`/`after`는 history snapshot이므로 후속 변경에도 과거 로그가 변하지
 않는다. 로그의 `state_from`/`state_to`는 immutable batch id다.
