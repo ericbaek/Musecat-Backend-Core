@@ -44,6 +44,7 @@ import (
 	subwayhandler "github.com/ericbaek/musecat-backend-core/handlers/subway"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/service/appbeta"
 )
 
 // Config contains dependencies selected by the executable. Configure never reads
@@ -345,6 +346,11 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	authNotifications.PUT("/device", usernotifications.SaveDevice).Bind(apis.BodyLimit(16384))
 	authNotifications.DELETE("/device", usernotifications.DeleteDevice).Bind(apis.BodyLimit(4096))
 	authUser.GET("/me", userhandler.GetMe)
+	appBeta := se.Router.Group("/user/app-beta").Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser())
+	appBeta.GET("", userhandler.GetAppBeta).Bind(firstPartyAuth...)
+	appBeta.PUT("", userhandler.SaveAppBetaInterest).Bind(firstPartyAuth...).Bind(apis.BodyLimit(4096))
+	appBeta.DELETE("", userhandler.DeleteAppBetaInterest).Bind(firstPartyAuth...)
+	appBeta.PUT("/level-alert", userhandler.SaveAppBetaLevelAlert).Bind(firstPartyAuth...)
 	authUser.PUT("/profile", userhandler.UpdateProfile).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser(), apis.BodyLimit(35<<20))
 	authUser.PUT("/game-preferences", userhandler.UpdateGamePreferences).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser(), apis.BodyLimit(128<<10))
 	authUser.POST("/signup", userhandler.SignUp)
@@ -481,6 +487,7 @@ func RegisterDomainHooks(app core.App) {
 	arcadearea.RegisterHooks(app)
 	arcadequery.RegisterCandidateSnapshotHooks(app)
 	userhandler.RegisterHooks(app)
+	appbeta.RegisterHooks(app)
 }
 
 // startArcadeAreaRefresh decodes the embedded admin areas off the request path
