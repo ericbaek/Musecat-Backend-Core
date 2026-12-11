@@ -1350,6 +1350,44 @@ components:
         - type: string
         - type: 'null'
         - $ref: '#/components/schemas/ArcadePhotoExpanded'
+    DelegatedArcadeSummary:
+      type: object
+      description: Public arcade metadata. Member account ids (creator, official accounts) and moderation settings are never returned to OAuth clients.
+      required: [id, public, closed, country, timezone, created, updated]
+      properties:
+        id:
+          type: string
+        public:
+          type: boolean
+        closed:
+          type: boolean
+        country:
+          type: string
+        timezone:
+          type: string
+        created:
+          type: string
+        updated:
+          type: string
+    DelegatedArcadeValueResponse:
+      description: Public arcade detail served to OAuth clients.
+      type: object
+      required: [admin, basic, hour, sns, gtk, game, photo]
+      properties:
+        admin:
+          $ref: '#/components/schemas/DelegatedArcadeSummary'
+        basic:
+          $ref: '#/components/schemas/ArcadeBasicValue'
+        hour:
+          $ref: '#/components/schemas/ArcadeHourValue'
+        sns:
+          $ref: '#/components/schemas/ArcadeSnsValue'
+        gtk:
+          $ref: '#/components/schemas/ArcadeGtkValue'
+        game:
+          $ref: '#/components/schemas/ArcadeGameValue'
+        photo:
+          $ref: '#/components/schemas/ArcadePhotoValue'
     ArcadeValueResponse:
       type: object
       required: [admin, basic, hour, sns, gtk, game, photo]
@@ -3678,6 +3716,17 @@ components:
     InquiryBotNode: {"type":"object","properties":{"id":{"type":"string","maxLength":64},"text":{"type":"string","maxLength":2000},"choices":{"type":"array","maxItems":6,"items":{"$ref":"#/components/schemas/InquiryBotChoice"}}},"required":["id","text","choices"]}
     InquiryBotConfig: {"type":"object","properties":{"enabled":{"type":"boolean"},"start":{"type":"string"},"nodes":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/InquiryBotNode"}}},"required":["enabled","start","nodes"]}
     InquiryBotPreview: {"type": "object", "required": ["text", "choices", "revision", "createdAt"], "properties": {"text": {"type": "string"}, "choices": {"type": "array", "items": {"$ref": "#/components/schemas/InquiryBotChoice"}}, "revision": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}}}
+    DelegatedProfile:
+      type: object
+      required: [sub, musecat_level]
+      properties:
+        sub: {type: string, description: App-specific stable subject.}
+        preferred_username: {type: string, description: Musecat username; also part of the profile link.}
+        nickname: {type: string}
+        picture: {type: string, format: uri, description: Absolute public avatar URL, omitted when no avatar is set.}
+        profile: {type: string, format: uri, description: Public Musecat profile page.}
+        musecat_level: {type: integer}
+        musecat_country: {type: string, description: Primary profile country (ISO 3166-1 alpha-2), omitted when unset.}
 paths:
   /community/post/view:
     put:
@@ -12351,6 +12400,979 @@ paths:
 
 
 
+  /developer/sign-in-with-musecat.md:
+    get:
+      tags: [OAuth delegation]
+      summary: Sign in with Musecat integration guide and runnable partner example
+      responses:
+        '200': {description: Markdown guide, content: {text/markdown: {schema: {type: string}}}}
+  /.well-known/openid-configuration:
+    get:
+      tags: [OAuth delegation]
+      summary: Discover Sign in with Musecat endpoints and RS256 profile
+      responses:
+        '200': {description: OIDC discovery with issuer, authorization/token/userinfo endpoints, jwks_uri, pairwise subjects and RS256. Cache-Control no-store., content: {application/json: {schema: {type: object}}}}
+        '503': {description: OAuth or OIDC signing keys are not configured.}
+  /oauth/jwks:
+    get:
+      tags: [OAuth delegation]
+      summary: Public RSA signing keys for Musecat ID tokens
+      responses:
+        '200': {description: Public JWK Set. Private key fields are never included., content: {application/json: {schema: {type: object, required: [keys], properties: {keys: {type: array, items: {type: object, required: [kty, use, alg, kid, n, e]}}}}}}}
+        '503': {description: OIDC signing keys are not configured.}
+  /oauth/userinfo:
+    get:
+      tags: [OAuth delegation]
+      security: [{delegatedOAuth: [openid]}]
+      summary: Verified login identity and approved basic profile
+      description: Requires an opaque bearer access token with explicitly granted openid scope. Returns app-specific sub and, only with profile, preferred_username, nickname, optional picture, profile link, musecat_level and optional musecat_country. No email or global user id. Live revocation and account restrictions apply. No query parameters or body allowed. Cache-Control no-store.
+      responses:
+        '200': {description: UserInfo, content: {application/json: {schema: {$ref: '#/components/schemas/DelegatedProfile'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Invalid, expired or revoked bearer token.}
+        '403': {description: Missing explicit openid scope.}
+    post:
+      tags: [OAuth delegation]
+      security: [{delegatedOAuth: [openid]}]
+      summary: Read UserInfo with an empty POST and bearer Authorization header
+      responses:
+        '200': {description: Same UserInfo as GET. Cache-Control no-store.}
+        '400': {description: Query or non-empty body is not accepted.}
+        '401': {description: Invalid or revoked token.}
+        '403': {description: Missing explicit openid scope.}
+  /.well-known/oauth-authorization-server:
+    get:
+      tags:
+      - OAuth delegation
+      summary: Discover the configured OAuth endpoints and supported capabilities
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+  /oauth/authorize:
+    get:
+      description: Authorization Code with PKCE S256. OpenID requests additionally require nonce (16-512 non-whitespace characters) and an application approved for login. The readonly login bundle is openid profile arcade:read. Optional response_mode must be query. Unsupported authorization parameters are rejected.
+      tags:
+      - OAuth delegation
+      summary: Start authorization and redirect to the Musecat consent application
+      responses:
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '302':
+          description: Consent-page redirect, or a protocol error redirected only to the registered callback. Invalid clients, callbacks and ambiguous input remain local errors.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+      parameters:
+      - name: nonce
+        in: query
+        description: Required for openid. Random value bound to the partner login session and returned unchanged in the ID token.
+        schema: {type: string, minLength: 16, maxLength: 512}
+      - name: response_mode
+        in: query
+        schema: {type: string, enum: [query]}
+      - name: client_id
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: redirect_uri
+        in: query
+        required: true
+        schema:
+          format: uri
+          type: string
+      - name: response_type
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - code
+      - name: scope
+        in: query
+        required: false
+        schema:
+          description: 'Space-separated registered scopes: openid, profile, games:read, favorites:read, visits:read, arcade:read. profile requires openid. Empty or unregistered scopes return invalid_scope.'
+          type: string
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - name: code_challenge
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+      - name: code_challenge_method
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - S256
+  /oauth/consent:
+    get:
+      tags:
+      - OAuth delegation
+      summary: Read and bind the pending request to the current Musecat session
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - client_id
+                - name
+                - description
+                - redirect_uri
+                - publication
+                - requested_scopes
+                - expires_at
+                properties:
+                  client_id:
+                    type: string
+                  name:
+                    type: string
+                  description:
+                    type: string
+                  redirect_uri:
+                    type: string
+                    format: uri
+                    description: Exact registered callback selected by this validated pending request.
+                  publication:
+                    type: string
+                    enum: [development, production]
+                    description: Development applications are limited to the owner and designated testers. Static executable registrations default to production.
+                  expires_at:
+                    type: string
+                    format: date-time
+                  requested_scopes:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - description
+                      properties:
+                        id:
+                          type: string
+                        description:
+                          type: string
+                  logo_uri: {type: string, format: uri}
+                  policy_uri: {type: string, format: uri}
+                  tos_uri: {type: string, format: uri}
+                  approved:
+                    type: boolean
+                    description: This account already granted every requested scope under the current client configuration; the consent page may continue without asking again.
+                  preview:
+                    type: object
+                    description: The account's actual values per requested scope. `private` marks items hidden on the user's public profile that the app would still receive.
+                    properties:
+                      profile: {$ref: '#/components/schemas/DelegatedProfile'}
+                      games: {type: object, properties: {count: {type: integer}, names: {type: array, items: {type: string}}, private: {type: boolean}}}
+                      favorites: {type: object, properties: {count: {type: integer}, names: {type: array, items: {type: string}}, private: {type: boolean}}}
+                      visits: {type: object, properties: {distinct_arcades: {type: integer}, total_visits: {type: integer}, private: {type: boolean}}}
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+      parameters:
+      - name: request
+        in: query
+        required: true
+        schema:
+          type: string
+      security:
+      - bearerAuth: []
+    post:
+      tags:
+      - OAuth delegation
+      summary: Approve selected permissions or deny the request
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - redirect_uri
+                properties:
+                  redirect_uri:
+                    type: string
+                    format: uri
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - request
+              - approve
+              properties:
+                request:
+                  type: string
+                approve:
+                  type: boolean
+                scopes:
+                  type: array
+                  uniqueItems: true
+                  items:
+                    type: string
+      description: Musecat UI/BFF only. Requires a prior consent read and the same
+        user session. Approve a nonempty subset; denial does not replace existing
+        consent. Do not forward a caller-selected callback URI.
+      security:
+      - bearerAuth: []
+  /oauth/token:
+    post:
+      tags:
+      - OAuth delegation
+      summary: Exchange a one-use PKCE authorization code or rotate a refresh token
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - access_token
+                - refresh_token
+                - token_type
+                - expires_in
+                - scope
+                properties:
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+                  token_type:
+                    type: string
+                    enum:
+                    - Bearer
+                  expires_in:
+                    type: integer
+                    maximum: 600
+                  id_token:
+                    type: string
+                    description: RS256 login ID token, only for an explicitly approved openid authorization-code exchange. Validate signature, issuer, audience, expiry and original nonce. Never use as an API bearer token.
+                  scope:
+                    type: string
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - grant_type
+              properties:
+                grant_type:
+                  type: string
+                  enum:
+                  - authorization_code
+                  - refresh_token
+                code:
+                  type: string
+                redirect_uri:
+                  type: string
+                  format: uri
+                code_verifier:
+                  type: string
+                  minLength: 43
+                  maxLength: 128
+                refresh_token:
+                  type: string
+      description: Client authentication is HTTP Basic only. authorization_code requires
+        code, redirect_uri and code_verifier; refresh_token requires only refresh_token.
+        Reject duplicates and query parameters. Refresh replay revokes the current
+        grant. Tokens are opaque and usable only on /developer/v1/*.
+      security:
+      - oauthClientBasic: []
+  /oauth/revoke:
+    post:
+      tags:
+      - OAuth delegation
+      summary: Revoke this client’s grant using its access or refresh token
+      responses:
+        '200':
+          description: Revoked, unknown token, or token owned by another client; no
+            token-validity oracle.
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - token
+              properties:
+                token:
+                  type: string
+                token_type_hint:
+                  type: string
+      security:
+      - oauthClientBasic: []
+  /user/authorizations:
+    get:
+      tags:
+      - OAuth delegation
+      summary: List the current user’s approved apps, including disabled clients
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - client_id
+                      - name
+                      - scopes
+                      - created
+                      - updated
+                      properties:
+                        id:
+                          type: string
+                        client_id:
+                          type: string
+                        name:
+                          type: string
+                        created:
+                          type: string
+                        updated:
+                          type: string
+                        scopes:
+                          type: array
+                          items:
+                            type: string
+                required:
+                - items
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+      security:
+      - bearerAuth: []
+  /user/authorizations/{id}:
+    delete:
+      tags:
+      - OAuth delegation
+      summary: Revoke an owned app and cancel its user-bound pending attempts
+      responses:
+        '400':
+          description: Invalid request or invalid grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '401':
+          description: Invalid session, client or delegated token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '403':
+          description: Restricted user or insufficient scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '429':
+          description: Rate limited.
+        '503':
+          description: OAuth is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string}
+        '204':
+          description: App revoked.
+        '404':
+          description: Missing or another user’s grant.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - bearerAuth: []
+  /developer/v1/me:
+    get:
+      tags:
+      - Delegated resources
+      summary: Read the app-specific subject and approved profile
+      description: Same profile claims as UserInfo. No email, global user ID, roles,
+        bio, credentials or tokens. The subject is stable for the user/client
+        registration across revocation and reapproval.
+      security:
+      - delegatedOAuth:
+        - profile
+      responses:
+        '200':
+          description: Profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DelegatedProfile'
+        '401': {description: Invalid, expired or revoked bearer token.}
+        '403': {description: Restricted user or insufficient scope.}
+        '429': {description: Rate limited.}
+  /developer/v1/me/games:
+    get:
+      tags:
+      - Delegated resources
+      summary: Read the games the account plays
+      description: Shared after consent even when the user hides games on their
+        public profile.
+      security:
+      - delegatedOAuth:
+        - games:read
+      responses:
+        '200':
+          description: Games.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub, items]
+                properties:
+                  sub: {type: string}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        short_name: {type: string}
+        '401': {description: Invalid, expired or revoked bearer token.}
+        '403': {description: Restricted user or insufficient scope.}
+        '429': {description: Rate limited.}
+  /developer/v1/me/favorites:
+    get:
+      tags:
+      - Delegated resources
+      summary: Read the account's favorite arcades in the user's order
+      description: Shared after consent even when favorites are private on the
+        public profile. Private arcades are never included. At most 100 items.
+      security:
+      - delegatedOAuth:
+        - favorites:read
+      responses:
+        '200':
+          description: Favorite arcades.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub, items]
+                properties:
+                  sub: {type: string}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, closed]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        address: {type: string}
+                        country: {type: string}
+                        closed: {type: boolean}
+        '401': {description: Invalid, expired or revoked bearer token.}
+        '403': {description: Restricted user or insufficient scope.}
+        '429': {description: Rate limited.}
+  /developer/v1/me/visits:
+    get:
+      tags:
+      - Delegated resources
+      summary: Read the account's arcade visit summary
+      description: Per-arcade visit counts and the latest visit day. Individual
+        visit days, times and the visit timeline are never shared. Shared after
+        consent regardless of the public visit visibility setting.
+      security:
+      - delegatedOAuth:
+        - visits:read
+      responses:
+        '200':
+          description: Visit summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub, total_visits, distinct_arcades, countries, arcades]
+                properties:
+                  sub: {type: string}
+                  total_visits: {type: integer}
+                  distinct_arcades: {type: integer}
+                  countries:
+                    type: array
+                    items:
+                      type: object
+                      required: [country, arcade_count, visit_count]
+                      properties:
+                        country: {type: string}
+                        arcade_count: {type: integer}
+                        visit_count: {type: integer}
+                  arcades:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, visit_count]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        country: {type: string}
+                        visit_count: {type: integer}
+                        last_visit_day: {type: string, format: date}
+        '401': {description: Invalid, expired or revoked bearer token.}
+        '403': {description: Restricted user or insufficient scope.}
+        '429': {description: Rate limited.}
+  /developer/v1/arcade:
+    get:
+      tags:
+      - Delegated resources
+      summary: GET /developer/v1/arcade
+      description: |
+        Requires arcade:read. Returns one public arcade (open or closed) exactly as an anonymous Musecat visitor sees it; private or unknown ids return `404`. The token's account never unlocks extra fields.
+        Relation ids are returned by default; use `expand` for full sections. Anonymous redaction applies: `tag` is null, `location` and `updated` are empty strings, `price` keeps only representative items with `hasHiddenPrices=true` and `accept=null`, and `expand=hour` returns only today's schedule in the arcade timezone.
+      parameters:
+      - name: id
+        in: query
+        schema:
+          type: string
+        description: Arcade id.
+      - name: arcade
+        in: query
+        schema:
+          type: string
+        description: Alias for `id`.
+      - name: expand
+        in: query
+        schema:
+          type: string
+        description: |
+          `none` or empty returns relation ids only. `all` expands every section.
+          Comma-separated values such as `basic,hour` expand only the requested sections.
+      responses:
+        '200':
+          description: Arcade metadata with relation ids or expanded relation payloads.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/DelegatedArcadeValueResponse"
+              examples:
+                idsOnly:
+                  value:
+                    admin:
+                      id: arcade_123
+                      public: true
+                      closed: false
+                      country: AU
+                      timezone: Australia/Sydney
+                      createdBy: user_123
+                      created: '2026-04-01 12:00:00.000Z'
+                      updated: '2026-04-10 09:00:00.000Z'
+                    basic: basic_rel
+                    hour: hour_rel
+                    sns: sns_rel
+                    gtk: gtk_rel
+                    game: game_rel
+                    photo: photo_rel
+                expanded:
+                  value:
+                    admin:
+                      id: arcade_123
+                      public: true
+                      closed: false
+                      country: AU
+                      timezone: Australia/Sydney
+                      createdBy: user_123
+                      created: '2026-04-01 12:00:00.000Z'
+                      updated: '2026-04-10 09:00:00.000Z'
+                    basic:
+                      id: basic_rel
+                      name: Sydney Arcade
+                      address: 123 George St, Sydney NSW
+                      direction: Level 2
+                      nickname:
+                      - Town Hall
+                      subway_line:
+                      - T1
+                      location:
+                        lat: -33.8708
+                        lon: 151.2062
+                    hour:
+                      id: hour_rel
+                      Monday:
+                        start: 1000
+                        end: 2300
+                      Thursday:
+                        start: 0
+                        end: 0
+                      Sunday: 499
+                      Note: Late night on Thursdays
+                    sns:
+                      id: sns_rel
+                      items:
+                      - type: instagram
+                        link: https://instagram.com/example
+                        name: Official account
+                    gtk:
+                      id: gtk_rel
+                      items:
+                      - type: smoking
+                        bool: false
+                    game:
+                      id: game_rel
+                      items:
+                      - id: atom_123
+                        updated: '2026-04-10 09:00:00.000Z'
+                        version:
+                          id: version_123
+                          series: series_123
+                          released_on: '2025-01-01'
+                          en: Version A
+                          kr: Version A
+                          jp: Version A
+                          price_default:
+                        series:
+                          id: series_123
+                          seriesNumber: 1
+                          en: Series A
+                          kr: Series A
+                          jp: Series A
+                          en_short: A
+                          kr_short: A
+                          jp_short: A
+                          manufacturer:
+                        location: 2F
+                        quantity: 1
+                        price:
+                          currency: KRW
+                          type: custom
+                          list:
+                          - value: 500
+                          accept:
+                          - Cash
+                        tag: []
+                    photo:
+                      id: photo_rel
+        '400':
+          description: Missing target arcade id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          description: Arcade not found.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '401':
+          description: Invalid, expired, revoked or wrong-kind delegated access token.
+        '403':
+          description: Missing approved scope or existing domain permission denied.
+        '429':
+          description: Rate limited.
+      security:
+      - delegatedOAuth:
+        - arcade:read
 x-musecat-joint-connection:
   status: implemented
   public-endpoints-enabled: true
