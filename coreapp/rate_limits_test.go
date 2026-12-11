@@ -37,10 +37,10 @@ func TestConfigureDefaultRateLimitsPreservesExistingRules(t *testing.T) {
 			if !config.Enabled || !reflect.DeepEqual(config.Rules[:len(existing)], existing) {
 				t.Fatal("must enable limits and preserve existing rules")
 			}
-			if len(config.Rules) != len(existing)+12 {
-				t.Fatalf("expected twelve missing all-user rules, got %v", config.Rules)
+			if len(config.Rules) != len(existing)+19 {
+				t.Fatalf("expected nineteen missing all-user rules, got %v", config.Rules)
 			}
-			for _, label := range []string{"/bot/v1/", "POST /user/bot-keys", "GET /geo", "GET /geocode", "GET /reverse_geocode", "POST /support_feedback", "POST /guest/conversations", "POST /guest/feedback/thread", "POST /user/feedback/thread", "POST /native/session/exchange", "POST /native/session/refresh", "PUT /native/user/notifications/apns", "POST /native/user/notifications/apns/test"} {
+			for _, label := range []string{"/bot/v1/", "POST /user/bot-keys", "GET /geo", "GET /geocode", "GET /reverse_geocode", "POST /support_feedback", "POST /guest/conversations", "POST /guest/feedback/thread", "POST /user/feedback/thread", "POST /native/session/exchange", "POST /native/session/refresh", "PUT /native/user/notifications/apns", "POST /native/user/notifications/apns/test", "GET /oauth/authorize", "POST /oauth/token", "POST /oauth/consent", "GET /oauth/consent", "POST /oauth/revoke", "/developer/v1/", "/oauth/userinfo"} {
 				if _, ok := config.FindRateLimitRule([]string{label}, core.RateLimitRuleAudienceAll, core.RateLimitRuleAudienceAuth); !ok {
 					t.Errorf("no authenticated limit for %s", label)
 				}

@@ -187,7 +187,7 @@ func TestNativeSharedAccountRoutesFailClosedAndKeepUnselectedScope(t *testing.T)
 		want         int
 	}{
 		{"GET", "/user/connections", 404}, {"DELETE", "/user/connections/missingconnection", 404},
-		{"POST", "/user/connections/start", 404}, {"POST", "/user/connections/complete", 404}, {"GET", "/user/authorizations", 404},
+		{"POST", "/user/connections/start", 404}, {"POST", "/user/connections/complete", 404}, {"GET", "/user/authorizations", 401},
 		{"GET", "/user/joint", 404}, {"POST", "/user/joint/begin", 404}, {"POST", "/user/signup", 401},
 		{"PUT", "/arcade/report-subscription", 401}, {"PUT", "/user/notifications/device", 401},
 		{"GET", "/user/me", 401}, {"POST", "/user/joint/lookup", 404},

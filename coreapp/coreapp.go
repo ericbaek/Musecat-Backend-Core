@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/ericbaek/musecat-backend-core/arcadearea"
+	"github.com/ericbaek/musecat-backend-core/delegation"
 	"github.com/ericbaek/musecat-backend-core/docs"
 	"github.com/ericbaek/musecat-backend-core/geo"
 	"github.com/ericbaek/musecat-backend-core/handlers"
@@ -36,6 +37,7 @@ import (
 	arcadesns "github.com/ericbaek/musecat-backend-core/handlers/arcade/sns"
 	arcadeversion "github.com/ericbaek/musecat-backend-core/handlers/arcade/version"
 	communityhandler "github.com/ericbaek/musecat-backend-core/handlers/community"
+	delegationhandler "github.com/ericbaek/musecat-backend-core/handlers/delegation"
 	gamecataloghandler "github.com/ericbaek/musecat-backend-core/handlers/gamecatalog"
 	messaginghandler "github.com/ericbaek/musecat-backend-core/handlers/messaging"
 	rankinghandler "github.com/ericbaek/musecat-backend-core/handlers/ranking"
@@ -60,6 +62,8 @@ type Config struct {
 	// native-session guarded group. It is not called when native routes are disabled.
 	NativeRoutes func(*router.RouterGroup[*core.RequestEvent])
 
+	// Delegation is the optional "Sign in with Musecat" OAuth/OIDC server. Nil disables it.
+	Delegation            *delegation.Manager
 	GeoResolver           *geo.OfflineResolver
 	Documentation         DocumentationConfig
 	ClientIPForwardSecret string
@@ -85,6 +89,10 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		configureDefaultRateLimits(se.App)
 		RegisterDocumentationRoutes(se, config.Documentation)
 		registerAPIRoutes(se, config.NativeAuthClients)
+		if err := delegation.SynchronizeClients(se.App, config.Delegation); err != nil {
+			return err
+		}
+		delegationhandler.RegisterRoutes(se, config.Delegation)
 		if native := nativeauth.RegisterRoutes(se, config.NativeAuthClients); native != nil {
 			usernotifications.RegisterNativeAPNSRoutes(native, config.NativeAPNs, config.NativeAuthClients)
 			if config.NativeRoutes != nil {
@@ -108,6 +116,15 @@ func configureDefaultRateLimits(app core.App) {
 		{Label: "PUT /native/user/notifications/apns", MaxRequests: 60, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/user/notifications/apns/test", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /user/bot-keys", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /oauth/authorize", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /oauth/token", MaxRequests: 300, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /oauth/consent", MaxRequests: 20, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /oauth/consent", MaxRequests: 60, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /oauth/revoke", MaxRequests: 300, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		// Token, revoke, userinfo and /developer/v1 are called from a partner's
+		// server, so one IP carries all of that app's users: keep these generous.
+		{Label: "/developer/v1/", MaxRequests: 600, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/oauth/userinfo", MaxRequests: 600, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /reverse_geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /geo", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},

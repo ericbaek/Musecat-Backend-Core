@@ -25,17 +25,25 @@ import (
 // - Default: returns relation ids basic/hour/sns/gtk/game/photo
 // - With expand=all: returns full objects for each relation in a frontend-friendly shape.
 func GetArcadeValues(re *core.RequestEvent) error {
-	return getArcadeValues(re, false)
+	return getArcadeValues(re, false, false)
+}
+
+// GetDelegatedArcadeValues serves GET /developer/v1/arcade to OAuth clients.
+// It is the anonymous public detail minus member account ids (creator, official
+// accounts) and admin-only fields, and partner-supplied analytics hints are ignored.
+func GetDelegatedArcadeValues(re *core.RequestEvent) error {
+	re.Auth = nil
+	return getArcadeValues(re, false, true)
 }
 
 // GetArcadeDraft handles an authenticated private-draft read. Only the creator
 // and strict reviewers may read non-public records; public records remain
 // available through GET /arcade.
 func GetArcadeDraft(re *core.RequestEvent) error {
-	return getArcadeValues(re, true)
+	return getArcadeValues(re, true, false)
 }
 
-func getArcadeValues(re *core.RequestEvent, allowDraft bool) error {
+func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	q := re.Request.URL.Query()
 	id := q.Get("id")
 
@@ -94,7 +102,11 @@ func getArcadeValues(re *core.RequestEvent, allowDraft bool) error {
 		}
 		// Analytics is deliberately best effort and never changes the public
 		// detail response if event persistence is temporarily unavailable.
-		_ = arcadeanalytics.RecordPageView(re.App, rec.Id, q.Get("source"), q["game_series"])
+		if delegated {
+			_ = arcadeanalytics.RecordPageView(re.App, rec.Id, "", nil)
+		} else {
+			_ = arcadeanalytics.RecordPageView(re.App, rec.Id, q.Get("source"), q["game_series"])
+		}
 	}
 
 	officialAccounts, err := re.App.FindRecordsByFilter("user", "owns ~ {:arcade} && tags ~ 'arcade_owner' && withdrawn = false", "created,id", 0, 0, dbx.Params{"arcade": rec.Id})
@@ -129,6 +141,17 @@ func getArcadeValues(re *core.RequestEvent, allowDraft bool) error {
 		"createdBy":          rec.GetString("createdBy"),
 		"created":            rec.Get("created"),
 		"updated":            rec.Get("updated"),
+	}
+	if delegated {
+		admin = map[string]any{
+			"id":       rec.Id,
+			"public":   true,
+			"closed":   rec.GetBool("closed"),
+			"country":  rec.GetString("country"),
+			"timezone": rec.GetString("timezone"),
+			"created":  rec.Get("created"),
+			"updated":  rec.Get("updated"),
+		}
 	}
 
 	// id-only base response

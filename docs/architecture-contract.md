@@ -1486,3 +1486,26 @@ Achievement captions also maintain `community_post.arcades`, a server-derived, d
 Developers may read another account's bot console through `GET /user/bot-keys?user=<id>` and `/user/changelog?user=<id>&bot=all|<key-id>`. Bot names remain owner-only; foreign key metadata omits the name and never includes secrets. Other roles cannot inspect foreign consoles. Issuance and revocation remain scoped to the authenticated owner. Public user-history summaries retain redacted bot attribution for activity badges without exposing edit details.
 
 Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before saving. Each photo is limited to 10 MiB and 64,000,000 pixels. Header-only dimension validation avoids allocating the decoded image; ordinary 48MP photos remain supported. The pixel bound complements optimized thumbnails and does not re-encode the original.
+
+## Sign in with Musecat (OIDC pilot)
+
+`delegation` owns confidential configured clients, consent requests, opaque grants,
+registration epochs, one-use PKCE codes, rotating refresh families and optional RS256
+OpenID identity tokens. `handlers/delegation` owns the HTTP surface and the projection
+of account data. The wire contract is `developer-openapi.yaml`; `developer-api.md` and
+`sign-in-with-musecat.md` describe the protocol and operator configuration.
+
+The pilot scope set is read-only: `openid`, `profile`, `games:read`, `favorites:read`,
+`visits:read`, `arcade:read`. Configuring any other scope fails startup. Consent
+shares the account's own data regardless of its public visibility settings; the
+consent response previews the values and flags private ones. Owner-only fields
+(owned arcade IDs, warp, individual visit days, timeline) are never projected.
+`arcade:read` covers single public arcade detail (`GET /developer/v1/arcade`) only and
+runs as an anonymous reader; nearby search is not exposed to delegated apps.
+
+A grant is reused, not rotated, when the same account approves again under the same
+client configuration: other sessions stay valid and scopes are widened. Revocation,
+code or refresh replay, configuration changes, account restrictions and token-key
+changes still invalidate the generation. Withdrawal deletes delegation state in the
+same transaction. Full pins the exact Core revision and owns the guarded OAuth,
+OIDC nonce and usage-ledger migrations; Core migrations initialize fresh databases only.
