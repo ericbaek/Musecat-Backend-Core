@@ -13,6 +13,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 const (
@@ -70,12 +72,15 @@ func SetVisitNowForTest(nowFn func() time.Time) func() {
 	return func() { visitNow = prev }
 }
 
-func visitRadiusMeters(auth *core.Record) float64 {
+func visitRadiusMeters(app core.App, auth *core.Record) float64 {
 	for _, tag := range parseUserTag(auth) {
 		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "supporter", "founding_supporter", "moderator", "developer":
+		case "moderator", "developer":
 			return 300
 		}
+	}
+	if awards.HasSupporterPerks(app, auth, awards.Now()) {
+		return 300
 	}
 	return 100
 }
@@ -115,7 +120,7 @@ func VisitArcade(re *core.RequestEvent) error {
 		return re.JSON(http.StatusConflict, map[string]any{"error": "arcade location unavailable"})
 	}
 	distance := visitDistanceMeters(in.Lat, in.Lon, lat, lon)
-	if distance > visitRadiusMeters(re.Auth) {
+	if distance > visitRadiusMeters(re.App, re.Auth) {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": "outside visit radius", "distance_meters": distance})
 	}
 	loc, err := time.LoadLocation(strings.TrimSpace(arcade.GetString("timezone")))

@@ -8,12 +8,20 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 func CreateSupporterRequest(re *core.RequestEvent) error {
 	if re.Auth == nil || strings.TrimSpace(re.Auth.Id) == "" {
 		return re.JSON(http.StatusUnauthorized, map[string]any{
 			"error": "authentication required",
+		})
+	}
+
+	if awards.Launched(awards.Now()) {
+		return re.JSON(http.StatusGone, map[string]any{
+			"error":   "founding supporter requests are closed",
+			"details": "season supporters are awarded automatically from 2027",
 		})
 	}
 

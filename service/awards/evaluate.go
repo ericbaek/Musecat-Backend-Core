@@ -1,0 +1,204 @@
+package awards
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+)
+
+// Options carries checks that live in packages awards may not import.
+type Options struct {
+	// IsActive reports whether the account is not withdrawn or banned.
+	IsActive func(app core.App, user *core.Record) bool
+}
+
+var options Options
+
+// Configure installs the account check used before supporter awards.
+func Configure(o Options) { options = o }
+
+// TierChange is one award row whose tier rose during an evaluation.
+type TierChange struct {
+	Award  string `json:"award"`
+	Season string `json:"season"`
+	Tier   Tier   `json:"tier"`
+}
+
+// Evaluate brings one user's awards up to date for the season containing now.
+// Tiers only rise: points later lost (a deleted report, a revoked reaction) do
+// not take back an award. Revoked rows are never re-issued. quiet marks awards
+// found by the bulk reconcile, which the app summarizes instead of celebrating.
+func Evaluate(app core.App, userID string, now time.Time, quiet bool) ([]TierChange, error) {
+	if !Launched(now) {
+		return nil, nil
+	}
+	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err != nil {
+		return nil, nil
+	}
+	user, err := app.FindRecordById("user", userID)
+	if err != nil {
+		return nil, err
+	}
+	if user.GetBool("withdrawn") {
+		return nil, nil
+	}
+	season := SeasonAt(now)
+	criteria := CriteriaFor(season)
+	sum, err := LoadSummary(app, userID, season)
+	if err != nil {
+		return nil, err
+	}
+	progress := sum.Progress(criteria)
+
+	var changes []TierChange
+	record := func(award, seasonID string, tier Tier, meta map[string]any, perksUntil time.Time) error {
+		changed, err := raiseTier(app, userID, award, seasonID, tier, meta, perksUntil, now, quiet)
+		if err != nil {
+			return fmt.Errorf("%s: %w", award, err)
+		}
+		if changed {
+			changes = append(changes, TierChange{Award: award, Season: seasonID, Tier: tier})
+		}
+		return nil
+	}
+
+	for _, p := range progress {
+		if p.Tier == TierNone {
+			continue
+		}
+		if err := record(SeasonDomainAward(p.Domain), season.ID, p.Tier, map[string]any{"points": p.Points, "distinct": p.Distinct}, time.Time{}); err != nil {
+			return changes, err
+		}
+	}
+	for _, m := range Milestones {
+		value := sum.Lifetime[m.Metric]
+		if tier := m.TierFor(value); tier > TierNone {
+			if err := record(m.Key, "", tier, map[string]any{"value": value}, time.Time{}); err != nil {
+				return changes, err
+			}
+		}
+	}
+
+	if !eligibleAccount(app, user, now, criteria) {
+		return changes, nil
+	}
+	if QualifiesSupporter(criteria, progress) {
+		snapshot := map[string]any{"criteria": criteria.Version, "progress": progress, "exp": sum.Exp}
+		if err := record(AwardSeasonSupporter, season.ID, TierBronze, snapshot, SupporterPerksUntil(season)); err != nil {
+			return changes, err
+		}
+	}
+	return changes, nil
+}
+
+func eligibleAccount(app core.App, user *core.Record, now time.Time, c Criteria) bool {
+	if strings.TrimSpace(user.GetString("username")) == "" || user.GetBool("withdrawn") {
+		return false
+	}
+	if created := user.GetDateTime("created").Time(); !created.IsZero() && now.Sub(created) < time.Duration(c.MinAccountAgeDays)*24*time.Hour {
+		return false
+	}
+	if options.IsActive != nil && !options.IsActive(app, user) {
+		return false
+	}
+	return true
+}
+
+// raiseTier creates the award row or raises its tier; it reports whether the
+// tier changed.
+func raiseTier(app core.App, userID, award, season string, tier Tier, meta map[string]any, perksUntil, now time.Time, quiet bool) (bool, error) {
+	rec, err := findAward(app, userID, award, season)
+	if err != nil {
+		return false, err
+	}
+	if rec != nil && (!rec.GetDateTime("revoked_at").IsZero() || Tier(rec.GetInt("tier")) >= tier) {
+		return false, nil
+	}
+	history := []map[string]any{}
+	if rec == nil {
+		col, err := app.FindCollectionByNameOrId(CollectionUserAward)
+		if err != nil {
+			return false, err
+		}
+		rec = core.NewRecord(col)
+		rec.Set("user", userID)
+		rec.Set("award", award)
+		rec.Set("season", season)
+		rec.Set("source", SourceAuto)
+		rec.Set("earned_at", now)
+		if !perksUntil.IsZero() {
+			rec.Set("perks_until", perksUntil)
+		}
+	} else {
+		var old struct {
+			History []map[string]any `json:"tier_history"`
+		}
+		_ = rec.UnmarshalJSONField("meta", &old)
+		history = old.History
+	}
+	history = append(history, map[string]any{"tier": tier, "at": now.UTC().Format(time.RFC3339)})
+	meta["tier_history"] = history
+	rec.Set("tier", int(tier))
+	rec.Set("meta", meta)
+	rec.Set("quiet", quiet)
+	if quiet {
+		rec.Set("seen_at", now)
+	} else {
+		rec.Set("seen_at", "")
+	}
+	return true, app.Save(rec)
+}
+
+// findAward uses plain SQL: PocketBase filters do not match an empty season
+// the way the unique (user, award, season) index does.
+func findAward(app core.App, userID, award, season string) (*core.Record, error) {
+	var id string
+	err := app.DB().NewQuery("SELECT id FROM " + CollectionUserAward + " WHERE user = {:user} AND award = {:award} AND season = {:season} LIMIT 1").
+		Bind(dbx.Params{"user": userID, "award": award, "season": season}).Row(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return app.FindRecordById(CollectionUserAward, id)
+}
+
+func parseLedgerTime(s string) (time.Time, error) {
+	dt, err := types.ParseDateTime(s)
+	return dt.Time(), err
+}
+
+// ReconcileAll re-evaluates every user with ledger activity, quietly. It runs
+// daily and once right after launch, so a missed hook or a late deploy only
+// delays awards instead of losing them.
+func ReconcileAll(app core.App, now time.Time) (int, error) {
+	if !Launched(now) {
+		return 0, nil
+	}
+	var ids []string
+	if err := app.DB().NewQuery("SELECT DISTINCT user FROM " + xp.CollectionUserLevelLog).Column(&ids); err != nil {
+		return 0, err
+	}
+	issued := 0
+	for _, id := range ids {
+		err := app.RunInTransaction(func(tx core.App) error {
+			changes, err := Evaluate(tx, id, now, true)
+			issued += len(changes)
+			return err
+		})
+		if err != nil {
+			app.Logger().Error("award reconcile failed", slog.String("user", id), slog.String("error", err.Error()))
+		}
+	}
+	return issued, nil
+}

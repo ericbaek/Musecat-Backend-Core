@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -39,11 +40,13 @@ type SupporterLatestRequest struct {
 }
 
 type SupporterScoreResponse struct {
-	TotalExp      int                     `json:"total_exp"`
-	AttendanceExp int                     `json:"attendance_exp"`
-	Qualified     bool                    `json:"qualified"`
-	Threshold     int                     `json:"threshold"`
-	CanRequest    bool                    `json:"can_request"`
+	TotalExp      int  `json:"total_exp"`
+	AttendanceExp int  `json:"attendance_exp"`
+	Qualified     bool `json:"qualified"`
+	Threshold     int  `json:"threshold"`
+	CanRequest    bool `json:"can_request"`
+	// Closed is true once founding supporter requests ended (season launch).
+	Closed        bool                    `json:"closed"`
 	Entries       []SupporterLedgerEntry  `json:"entries"`
 	LatestRequest *SupporterLatestRequest `json:"latest_request,omitempty"`
 }
@@ -213,7 +216,8 @@ ORDER BY created DESC, id DESC
 	if latestRequest != nil {
 		out.LatestRequest = latestRequest
 	}
-	out.CanRequest = out.Qualified && (latestRequest == nil || (latestRequest.Status != "pending" && latestRequest.Status != "approved"))
+	out.Closed = awards.Launched(awards.Now())
+	out.CanRequest = !out.Closed && out.Qualified && (latestRequest == nil || (latestRequest.Status != "pending" && latestRequest.Status != "approved"))
 
 	return out, nil
 }

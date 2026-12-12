@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -108,6 +109,9 @@ func ReviewSupporterRequest(re *core.RequestEvent) error {
 			}
 			applicant.Set("tags", tags)
 			if err := app.Save(applicant); err != nil {
+				return err
+			}
+			if err := awards.EnsureFoundingAwardTx(app, applicant.Id); err != nil {
 				return err
 			}
 		}

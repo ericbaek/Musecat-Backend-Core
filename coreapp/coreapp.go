@@ -47,6 +47,7 @@ import (
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/ericbaek/musecat-backend-core/service/appbeta"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 // Config contains dependencies selected by the executable. Configure never reads
@@ -426,6 +427,20 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	)
 	arcadeAccountCreation.POST("/arcade-account", userhandler.CreateArcadeAccount).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
 
+	se.Router.GET("/awards/catalog", awards.GetCatalog)
+	se.Router.GET("/awards/user", awards.GetUserAwards).Bind(firstPartyAuth...)
+	authAwards := se.Router.Group("/awards").Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser())
+	authAwards.GET("/me", awards.GetMyAwards).Bind(firstPartyAuth...)
+	authAwards.POST("/seen", awards.MarkAwardsSeen).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+	awardReview := se.Router.Group("/moderation/awards").Bind(
+		apis.RequireAuth("user"),
+		userhandler.RequireActiveUser(),
+		arcadequery.RequireStrictReviewerAccess(),
+	)
+	awardReview.GET("/recent", awards.ListRecentSupporterAwards).Bind(firstPartyAuth...)
+	awardReview.POST("/revoke", awards.RevokeAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+	awardReview.POST("/grant", awards.GrantVeteranAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+
 	authSupporter := se.Router.Group("/supporter").Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
@@ -505,6 +520,10 @@ func RegisterDomainHooks(app core.App) {
 	arcadequery.RegisterCandidateSnapshotHooks(app)
 	userhandler.RegisterHooks(app)
 	appbeta.RegisterHooks(app)
+	awards.Configure(awards.Options{IsActive: func(app core.App, user *core.Record) bool {
+		return userhandler.CheckActiveUser(app, user) == nil
+	}})
+	awards.RegisterHooks(app)
 }
 
 // startArcadeAreaRefresh decodes the embedded admin areas off the request path

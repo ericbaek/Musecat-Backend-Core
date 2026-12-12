@@ -7,6 +7,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -20,11 +21,6 @@ var moderatorAccessTags = map[string]struct{}{
 var strictReviewerAccessTags = map[string]struct{}{
 	"developer": {},
 	"moderator": {},
-}
-
-var gameToolsSupporterTags = map[string]struct{}{
-	"supporter":          {},
-	"founding_supporter": {},
 }
 
 // RequireModeratorAccess allows only authenticated users whose tag set contains an allowed role.
@@ -115,7 +111,7 @@ func HasGameToolsAccess(app core.App, auth *core.Record) bool {
 	if HasStrictReviewerAccess(auth) {
 		return true
 	}
-	if !hasAnyTag(auth, gameToolsSupporterTags) {
+	if !awards.HasSupporterPerks(app, auth, awards.Now()) {
 		return false
 	}
 

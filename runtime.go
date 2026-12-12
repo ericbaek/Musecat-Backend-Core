@@ -13,6 +13,7 @@ import (
 	arcadeflag "github.com/ericbaek/musecat-backend-core/handlers/arcade/flag"
 	"github.com/ericbaek/musecat-backend-core/handlers/community"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 // configureRuntime is the composition root: select resources and scheduled jobs
@@ -52,6 +53,7 @@ func configureRuntime(app *pocketbase.PocketBase) error {
 	delegation.RegisterCleanupCron(app)
 	arcadeflag.RegisterAutoSolveCron(app)
 	community.RegisterTranslationCron(app, translator)
+	awards.RegisterReconcileCron(app)
 	return nil
 }
 

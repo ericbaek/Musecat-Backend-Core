@@ -1,0 +1,306 @@
+package awards_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+	"github.com/ericbaek/musecat-backend-core/testutil"
+)
+
+var kst = time.FixedZone("KST", 9*60*60)
+
+func TestSeasonBoundariesAndLaunch(t *testing.T) {
+	last := time.Date(2026, 12, 31, 23, 59, 59, 0, kst)
+	first := time.Date(2027, 1, 1, 0, 0, 0, 0, kst)
+	if got := awards.SeasonAt(last).ID; got != "2026-s2" {
+		t.Fatalf("last second of 2026 = %s", got)
+	}
+	s1 := awards.SeasonAt(first)
+	if s1.ID != "2027-s1" || !s1.End.Equal(time.Date(2027, 7, 1, 0, 0, 0, 0, kst)) {
+		t.Fatalf("2027 S1 = %+v", s1)
+	}
+	if got := awards.SupporterPerksUntil(s1); !got.Equal(time.Date(2028, 1, 1, 0, 0, 0, 0, kst)) {
+		t.Fatalf("S1 perks end %v, want end of S2", got)
+	}
+	if awards.Launched(last) || !awards.Launched(first) {
+		t.Fatal("launch must flip exactly at 2027-01-01 00:00 KST")
+	}
+	t.Setenv(awards.DisableEnv, "off")
+	if awards.Launched(first) {
+		t.Fatal("kill switch must turn the system off")
+	}
+	if s, ok := awards.ParseSeason("2027-s2"); !ok || s.Half != 2 {
+		t.Fatal("parse season")
+	}
+}
+
+func TestClassifyKind(t *testing.T) {
+	cases := map[string]awards.Domain{
+		"xp:arcade-edit:basic:a1":          awards.DomainArchive,
+		"xp:arcade-edit:hour:a1":           awards.DomainArchive,
+		"xp:arcade-edit:game:a1:2027":      awards.DomainCatalog,
+		"xp:arcade-edit:photo:a1":          awards.DomainPhoto,
+		"xp:arcade-public:a1":              awards.DomainPioneer,
+		"xp:arcade-photo:a1:atom":          awards.DomainPhoto,
+		"xp:arcade-photo-submission:a1":    awards.DomainPhoto,
+		"xp:flag:f1":                       awards.DomainMaintenance,
+		"xp:flag-reaction-delete:r1":       awards.DomainMaintenance,
+		"xp:arcade-visit:v1":               awards.DomainExplorer,
+		"xp:community:post:e1":             awards.DomainCommunity,
+		"xp:community-revoke:reaction:1":   awards.DomainCommunity,
+		"xp:attendance:service:2027-01-01": "",
+		"xp:campaign:c1":                   "",
+		"xp:admin":                         "",
+	}
+	for kind, want := range cases {
+		if got := awards.ClassifyKind(kind); got != want {
+			t.Errorf("%s = %q, want %q", kind, got, want)
+		}
+	}
+}
+
+func TestTiersAndSupporterRule(t *testing.T) {
+	c := awards.CriteriaV1
+	explorer := c.Domains[5]
+	if explorer.Domain != awards.DomainExplorer {
+		t.Fatal("criteria order changed")
+	}
+	if got := explorer.TierFor(1000, 2); got != awards.TierNone {
+		t.Fatalf("revisits alone must not reach bronze, got %d", got)
+	}
+	if got := explorer.TierFor(300, 24); got != awards.TierSilver {
+		t.Fatalf("gold needs 25 distinct arcades, got %d", got)
+	}
+	gold := func(d awards.Domain) []awards.DomainProgress {
+		return []awards.DomainProgress{{Domain: d, Tier: awards.TierGold}}
+	}
+	for _, d := range []awards.Domain{awards.DomainCommunity, awards.DomainExplorer, awards.DomainMaintenance} {
+		if awards.QualifiesSupporter(c, gold(d)) {
+			t.Fatalf("%s gold alone must not make a supporter", d)
+		}
+	}
+	if !awards.QualifiesSupporter(c, gold(awards.DomainPhoto)) {
+		t.Fatal("photo gold alone makes a supporter")
+	}
+	two := []awards.DomainProgress{{Domain: awards.DomainCommunity, Tier: awards.TierSilver}, {Domain: awards.DomainArchive, Tier: awards.TierSilver}}
+	if !awards.QualifiesSupporter(c, two) || awards.QualifiesSupporter(c, two[:1]) {
+		t.Fatal("two silvers rule")
+	}
+}
+
+func newUser(t *testing.T, app *tests.TestApp, tags []string, ageDays int) *core.Record {
+	t.Helper()
+	col, err := app.FindCollectionByNameOrId("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := core.NewRecord(col)
+	n := time.Now().UnixNano()
+	rec.SetEmail(fmt.Sprintf("award_%d@example.com", n))
+	rec.Set("username", fmt.Sprintf("award_%d", n))
+	rec.SetPassword("secret123")
+	rec.Set("tags", tags)
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().AddDate(0, 0, -ageDays).UTC().Format("2006-01-02 15:04:05.000Z")
+	if _, err := app.DB().NewQuery("UPDATE user SET created = {:c} WHERE id = {:id}").Bind(dbx.Params{"c": created, "id": rec.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = app.FindRecordById("user", rec.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func grant(t *testing.T, app *tests.TestApp, userID, kind string, exp int) {
+	t.Helper()
+	if err := app.RunInTransaction(func(tx core.App) error {
+		_, _, err := xp.AwardExpTx(tx, userID, kind, exp, 0)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func award(t *testing.T, app *tests.TestApp, userID, key, season string) *core.Record {
+	t.Helper()
+	var id string
+	if err := app.DB().NewQuery("SELECT id FROM user_award WHERE user = {:u} AND award = {:a} AND season = {:s}").
+		Bind(dbx.Params{"u": userID, "a": key, "s": season}).Row(&id); err != nil {
+		return nil
+	}
+	rec, err := app.FindRecordById(awards.CollectionUserAward, id)
+	if err != nil {
+		return nil
+	}
+	return rec
+}
+
+func TestLedgerHookIssuesSeasonAwardsAndPerks(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+	season := awards.SeasonAt(time.Now()).ID
+
+	user := newUser(t, app, nil, 30)
+	if awards.HasSupporterPerks(app, user, time.Now()) {
+		t.Fatal("new user has perks")
+	}
+	for i := 0; i < 6; i++ {
+		grant(t, app, user.Id, fmt.Sprintf("xp:arcade-public:pub%d", i), 5)
+	}
+	if rec := award(t, app, user.Id, "season_pioneer", season); rec == nil || rec.GetInt("tier") != 2 || rec.GetBool("quiet") {
+		t.Fatal("pioneer silver not issued by the ledger hook")
+	}
+	if award(t, app, user.Id, awards.AwardSeasonSupporter, season) != nil {
+		t.Fatal("one silver must not make a supporter")
+	}
+	for i := 0; i < 23; i++ {
+		grant(t, app, user.Id, fmt.Sprintf("xp:arcade-edit:basic:arc%d", i), 2)
+	}
+	sup := award(t, app, user.Id, awards.AwardSeasonSupporter, season)
+	if sup == nil {
+		t.Fatal("two silvers must issue the season supporter award")
+	}
+	perks := awards.Perks(app, user, time.Now())
+	s, _ := awards.ParseSeason(season)
+	if !perks.Active || perks.Until == nil || !perks.Until.Equal(awards.SupporterPerksUntil(s)) {
+		t.Fatalf("perks = %+v", perks)
+	}
+
+	// Revocation ends perks and evaluation never re-issues the award.
+	sup.Set("revoked_at", time.Now())
+	if err := app.Save(sup); err != nil {
+		t.Fatal(err)
+	}
+	if awards.HasSupporterPerks(app, user, time.Now()) {
+		t.Fatal("revoked award still grants perks")
+	}
+	grant(t, app, user.Id, "xp:arcade-public:pub-extra", 5)
+	if again := award(t, app, user.Id, awards.AwardSeasonSupporter, season); again == nil || again.GetDateTime("revoked_at").IsZero() {
+		t.Fatal("revoked award was re-issued")
+	}
+}
+
+func TestLifetimeMilestoneUpgradesInPlace(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+	user := newUser(t, app, nil, 30)
+	for i := 0; i < 12; i++ {
+		grant(t, app, user.Id, fmt.Sprintf("xp:arcade-public:m%d", i), 5)
+	}
+	rec := award(t, app, user.Id, "milestone_pioneer", "")
+	if rec == nil || rec.GetInt("tier") != 1 {
+		t.Fatal("10 published arcades reach the first pioneer milestone")
+	}
+	if _, err := awards.Evaluate(app, user.Id, time.Now(), true); err != nil {
+		t.Fatal("re-evaluating a lifetime award must update, not duplicate:", err)
+	}
+	if n, err := app.CountRecords(awards.CollectionUserAward, dbx.HashExp{"user": user.Id, "award": "milestone_pioneer"}); err != nil || n != 1 {
+		t.Fatal("milestone rows", n, err)
+	}
+}
+
+func TestNewAccountsWaitForSupporter(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	user := newUser(t, app, nil, 3)
+	for i := 0; i < 15; i++ {
+		grant(t, app, user.Id, fmt.Sprintf("xp:arcade-public:new%d", i), 5)
+	}
+	changes, err := awards.Evaluate(app, user.Id, time.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	season := awards.SeasonAt(time.Now()).ID
+	if award(t, app, user.Id, "season_pioneer", season) == nil || award(t, app, user.Id, awards.AwardSeasonSupporter, season) != nil {
+		t.Fatalf("young account: domain award yes, supporter no; changes %+v", changes)
+	}
+}
+
+func TestPerksBeforeAndAfterLaunch(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	founder := newUser(t, app, []string{"founding_supporter"}, 400)
+	before := time.Date(2026, 12, 31, 12, 0, 0, 0, kst)
+	if !awards.HasSupporterPerks(app, founder, before) {
+		t.Fatal("legacy tag grants perks before launch")
+	}
+	if !awards.HasSupporterPerks(app, founder, time.Date(2027, 6, 30, 23, 0, 0, 0, kst)) {
+		t.Fatal("founding perks continue through 2027 S1")
+	}
+	if awards.HasSupporterPerks(app, founder, time.Date(2027, 7, 1, 0, 0, 0, 0, kst)) {
+		t.Fatal("founding perks end with 2027 S1")
+	}
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	if award(t, app, founder.Id, awards.AwardFoundingSupporter, "") == nil {
+		t.Fatal("backfill keeps the founding badge")
+	}
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal("backfill must be idempotent:", err)
+	}
+}
+
+func TestBackfillRolesAndMembers(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	dev := newUser(t, app, []string{"developer", "founding_supporter"}, 100)
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := app.FindFirstRecordByFilter(awards.CollectionStaffRole, "user = {:u}", dbx.Params{"u": dev.Id})
+	if err != nil || rec.GetString("role") != "admin" {
+		t.Fatal("developer tag becomes the admin staff role", err)
+	}
+}
+
+func TestVeteranIsInviteOnly(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+
+	user := newUser(t, app, []string{"founding_supporter"}, 400)
+	staff := newUser(t, app, nil, 400)
+	for i := 0; i < 40; i++ {
+		grant(t, app, user.Id, fmt.Sprintf("xp:arcade-public:vet%d", i), 5000)
+	}
+	if award(t, app, user.Id, awards.AwardVeteranSupporter, "") != nil {
+		t.Fatal("veteran must never be issued automatically")
+	}
+
+	rec, err := awards.GrantVeteran(app, user.Id, staff.Id, "long-time contributor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.GetString("source") != awards.SourceManual {
+		t.Fatalf("source = %q", rec.GetString("source"))
+	}
+	if perks := awards.Perks(app, user, time.Now()); !perks.Active || perks.Until != nil {
+		t.Fatalf("veteran perks = %+v", perks)
+	}
+	if _, err := awards.GrantVeteran(app, user.Id, staff.Id, "again"); !errors.Is(err, awards.ErrAlreadyVeteran) {
+		t.Fatalf("second grant err = %v", err)
+	}
+
+	rec.Set("revoked_at", time.Now())
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := awards.GrantVeteran(app, user.Id, staff.Id, "re-invited"); err != nil {
+		t.Fatalf("re-grant after revoke: %v", err)
+	}
+	if _, err := awards.GrantVeteran(app, "missing", staff.Id, "x"); !errors.Is(err, awards.ErrUserNotFound) {
+		t.Fatalf("missing user err = %v", err)
+	}
+}
