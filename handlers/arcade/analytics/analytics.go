@@ -13,6 +13,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
+
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 )
@@ -334,14 +336,7 @@ func hasRestrictedAccess(auth *core.Record, arcadeID string) bool {
 }
 
 func hasTag(auth *core.Record, target string) bool {
-	for _, values := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, value := range values {
-			if strings.EqualFold(strings.TrimSpace(value), target) {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.Has(auth, target)
 }
 
 func ownsArcade(auth *core.Record, arcadeID string) bool {

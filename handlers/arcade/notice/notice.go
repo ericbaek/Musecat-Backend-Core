@@ -19,6 +19,7 @@ import (
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -126,19 +127,7 @@ func hasAnyNoticeAccessTag(auth *core.Record) bool {
 		return false
 	}
 
-	for _, tag := range auth.GetStringSlice("tag") {
-		if _, ok := noticeAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	for _, tag := range auth.GetStringSlice("tags") {
-		if _, ok := noticeAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	return false
+	return usertags.HasAny(auth, noticeAccessTags)
 }
 
 func hasElevatedNoticeAccess(auth *core.Record) bool {
@@ -146,35 +135,14 @@ func hasElevatedNoticeAccess(auth *core.Record) bool {
 		return false
 	}
 
-	for _, tag := range auth.GetStringSlice("tag") {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "developer", "moderator":
-			return true
-		}
-	}
-
-	for _, tag := range auth.GetStringSlice("tags") {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "developer", "moderator":
-			return true
-		}
-	}
-
-	return false
+	return usertags.IsStaff(auth)
 }
 
 func hasNoticeTag(auth *core.Record, want string) bool {
 	if auth == nil {
 		return false
 	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if strings.EqualFold(strings.TrimSpace(tag), want) {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.Has(auth, want)
 }
 
 // isSupporter reports current supporter perks: the legacy tag before the

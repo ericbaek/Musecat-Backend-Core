@@ -17,6 +17,7 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/contribution"
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
@@ -208,13 +209,8 @@ func CanIssueKey(app core.App, owner *core.Record) bool {
 	if owner == nil {
 		return false
 	}
-	for _, tags := range [][]string{owner.GetStringSlice("tag"), owner.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "arcade_owner", "designer", "moderator", "developer":
-				return true
-			}
-		}
+	if usertags.Has(owner, "arcade_owner", "designer", "moderator", "developer") {
+		return true
 	}
 	return awards.HasSupporterPerks(app, owner, awards.Now())
 }
@@ -227,12 +223,5 @@ func CanInspectOwner(viewer *core.Record, ownerID string) bool {
 	if viewer.Id == ownerID {
 		return true
 	}
-	for _, tags := range [][]string{viewer.GetStringSlice("tag"), viewer.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if strings.ToLower(strings.TrimSpace(tag)) == "developer" {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.Has(viewer, "developer")
 }

@@ -2,9 +2,10 @@ package arcadeinternal
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 )
 
 var ErrArcadeWriteForbidden = errors.New("arcade editing is not permitted")
@@ -20,13 +21,5 @@ func CanWriteArcade(auth, arcade *core.Record) bool {
 	if arcade.GetBool("public") || arcade.GetString("createdBy") == auth.Id {
 		return true
 	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "developer", "moderator":
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.IsStaff(auth)
 }

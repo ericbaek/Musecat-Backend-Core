@@ -2,12 +2,12 @@ package query
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -124,19 +124,7 @@ func hasAnyModeratorAccessTag(auth *core.Record) bool {
 		return false
 	}
 
-	for _, tag := range auth.GetStringSlice("tag") {
-		if _, ok := moderatorAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	for _, tag := range auth.GetStringSlice("tags") {
-		if _, ok := moderatorAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	return false
+	return usertags.HasAny(auth, moderatorAccessTags)
 }
 
 func hasAnyTag(auth *core.Record, allowed map[string]struct{}) bool {
@@ -144,15 +132,7 @@ func hasAnyTag(auth *core.Record, allowed map[string]struct{}) bool {
 		return false
 	}
 
-	for _, values := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range values {
-			if _, ok := allowed[strings.ToLower(strings.TrimSpace(tag))]; ok {
-				return true
-			}
-		}
-	}
-
-	return false
+	return usertags.HasAny(auth, allowed)
 }
 
 // HasStrictReviewerAccess reports whether a user may operate the edit-report queue.
@@ -160,12 +140,5 @@ func HasStrictReviewerAccess(auth *core.Record) bool {
 	if auth == nil {
 		return false
 	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if _, ok := strictReviewerAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.HasAny(auth, strictReviewerAccessTags)
 }

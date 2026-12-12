@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
+
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 )
 
@@ -275,13 +277,5 @@ func hasStrictReviewerAccess(auth *core.Record) bool {
 	if auth == nil {
 		return false
 	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "developer", "moderator":
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.IsStaff(auth)
 }
