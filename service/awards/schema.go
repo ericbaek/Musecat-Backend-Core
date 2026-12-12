@@ -286,3 +286,42 @@ func countRows(app core.App, query string, params dbx.Params) (int, error) {
 	err := app.DB().NewQuery(query).Bind(params).Row(&n)
 	return n, err
 }
+
+var featIndexes = []struct{ collection, name, columns string }{
+	{"user_level_log", "idx_user_level_log_kind_created", "`kind`, `created`"},
+	{"arcade_photo", "idx_arcade_photo_arcade_created", "`arcade`, `created`"},
+	{"arcade_flag_reaction", "idx_arcade_flag_reaction_flag", "`flag`"},
+}
+
+// EnsureFeatIndexes adds the indexes the feat checks need after every XP
+// grant: when an arcade went public (ledger by kind), the first photo of an
+// arcade, and the reactions on a report. Tables missing on a build are
+// skipped. Core and Full both call it from a migration.
+func EnsureFeatIndexes(app core.App) error {
+	for _, idx := range featIndexes {
+		col, err := app.FindCollectionByNameOrId(idx.collection)
+		if err != nil || col.GetIndex(idx.name) != "" {
+			continue
+		}
+		col.AddIndex(idx.name, false, idx.columns, "")
+		if err := app.Save(col); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DropFeatIndexes undoes EnsureFeatIndexes.
+func DropFeatIndexes(app core.App) error {
+	for _, idx := range featIndexes {
+		col, err := app.FindCollectionByNameOrId(idx.collection)
+		if err != nil || col.GetIndex(idx.name) == "" {
+			continue
+		}
+		col.RemoveIndex(idx.name)
+		if err := app.Save(col); err != nil {
+			return err
+		}
+	}
+	return nil
+}
