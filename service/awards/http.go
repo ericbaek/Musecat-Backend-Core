@@ -3,6 +3,7 @@ package awards
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -111,9 +112,42 @@ func GetCatalog(re *core.RequestEvent) error {
 		"criteria":           CriteriaFor(season),
 		"milestones":         Milestones,
 		"feats":              Feats,
+		"discovered":         DiscoveredFeats(re.App),
 		"founding_perks_end": FoundingPerksEnd,
 		"supporter_awards":   []string{AwardFoundingSupporter, AwardSeasonSupporter, AwardVeteranSupporter},
 	})
+}
+
+// DiscoveredFeats lists the hidden feats someone holds. Clients get a hidden
+// feat's name and condition only once it is listed here: until then the text
+// stays out of every page.
+func DiscoveredFeats(app core.App) []string {
+	keys := []any{}
+	for _, f := range Feats {
+		if f.Hidden {
+			keys = append(keys, f.Key)
+		}
+	}
+	out := []string{}
+	if len(keys) == 0 {
+		return out
+	}
+	rows := []struct {
+		Award string `db:"award"`
+	}{}
+	err := app.DB().Select("award").Distinct(true).From(CollectionUserAward).
+		Where(dbx.In("award", keys...)).
+		AndWhere(dbx.NewExp("(revoked_at = '' OR revoked_at IS NULL)")).
+		All(&rows)
+	if err != nil {
+		slog.Warn("awards: discovered feats", "error", err)
+		return out
+	}
+	for _, r := range rows {
+		out = append(out, r.Award)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // GetUserAwards serves another user's unrevoked awards for their profile.

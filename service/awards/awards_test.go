@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -618,6 +619,11 @@ func TestFeats(t *testing.T) {
 		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" && (b.Step != 0 || b.Metal != "bronze") {
 			t.Fatalf("hidden feat badge leaks its step: %+v", b)
 		}
+	}
+	// Only hidden feats someone holds are discovered.
+	got := strings.Join(awards.DiscoveredFeats(app), ",")
+	if got != "feat_countdown,feat_first_step,feat_last_witness" {
+		t.Fatalf("discovered = %q", got)
 	}
 }
 
