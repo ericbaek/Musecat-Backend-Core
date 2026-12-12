@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/contribution"
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
@@ -66,7 +68,7 @@ func List(re *core.RequestEvent) error {
 
 func Create(re *core.RequestEvent) error {
 	noStore(re)
-	if !CanIssueKey(re.Auth) {
+	if !CanIssueKey(re.App, re.Auth) {
 		return re.ForbiddenError("An eligible API account role is required.", nil)
 	}
 	if re.Auth.GetString("username") == "" {
@@ -165,7 +167,7 @@ func RequireKey() *hook.Handler[*core.RequestEvent] {
 			if err != nil || subtle.ConstantTimeCompare([]byte(record.GetString("owner_key_hash")), []byte(digest(owner.TokenKey()))) != 1 {
 				return errInvalidKey
 			}
-			if owner.GetString("username") == "" || !CanIssueKey(owner) {
+			if owner.GetString("username") == "" || !CanIssueKey(re.App, owner) {
 				return errInvalidKey
 			}
 			now := time.Now().UTC()
@@ -201,20 +203,16 @@ func RequireKey() *hook.Handler[*core.RequestEvent] {
 	}}
 }
 
-// CanIssueKey is a role entitlement, independent of XP level.
-func CanIssueKey(owner *core.Record) bool {
+// CanIssueKey is a role entitlement, independent of XP level: staff, arcade
+// owners, and users with current supporter perks.
+func CanIssueKey(app core.App, owner *core.Record) bool {
 	if owner == nil {
 		return false
 	}
-	for _, tags := range [][]string{owner.GetStringSlice("tag"), owner.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "arcade_owner", "founding_supporter", "supporter", "designer", "moderator", "developer":
-				return true
-			}
-		}
+	if usertags.Has(owner, "arcade_owner", "designer", "moderator", "developer") {
+		return true
 	}
-	return false
+	return awards.HasSupporterPerks(app, owner, awards.Now())
 }
 
 // CanInspectOwner permits read-only developer inspection without revealing names.
@@ -225,12 +223,5 @@ func CanInspectOwner(viewer *core.Record, ownerID string) bool {
 	if viewer.Id == ownerID {
 		return true
 	}
-	for _, tags := range [][]string{viewer.GetStringSlice("tag"), viewer.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if strings.ToLower(strings.TrimSpace(tag)) == "developer" {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.Has(viewer, "developer")
 }

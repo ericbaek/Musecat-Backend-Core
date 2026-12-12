@@ -18,6 +18,8 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -125,19 +127,7 @@ func hasAnyNoticeAccessTag(auth *core.Record) bool {
 		return false
 	}
 
-	for _, tag := range auth.GetStringSlice("tag") {
-		if _, ok := noticeAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	for _, tag := range auth.GetStringSlice("tags") {
-		if _, ok := noticeAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-			return true
-		}
-	}
-
-	return false
+	return usertags.HasAny(auth, noticeAccessTags)
 }
 
 func hasElevatedNoticeAccess(auth *core.Record) bool {
@@ -145,43 +135,24 @@ func hasElevatedNoticeAccess(auth *core.Record) bool {
 		return false
 	}
 
-	for _, tag := range auth.GetStringSlice("tag") {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "developer", "moderator":
-			return true
-		}
-	}
-
-	for _, tag := range auth.GetStringSlice("tags") {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "developer", "moderator":
-			return true
-		}
-	}
-
-	return false
+	return usertags.IsStaff(auth)
 }
 
 func hasNoticeTag(auth *core.Record, want string) bool {
 	if auth == nil {
 		return false
 	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if strings.EqualFold(strings.TrimSpace(tag), want) {
-				return true
-			}
-		}
-	}
-	return false
+	return usertags.Has(auth, want)
 }
 
-func isSupporter(auth *core.Record) bool {
-	return hasNoticeTag(auth, "supporter") || hasNoticeTag(auth, "founding_supporter")
+// isSupporter reports current supporter perks: the legacy tag before the
+// season launch, unrevoked supporter awards with unexpired perks after it.
+func isSupporter(app core.App, auth *core.Record) bool {
+	return awards.HasSupporterPerks(app, auth, awards.Now())
 }
 
 func hasSupporterNoticeAccess(app core.App, auth *core.Record) bool {
-	if !isSupporter(auth) {
+	if !isSupporter(app, auth) {
 		return false
 	}
 
@@ -266,7 +237,7 @@ func noticeCreateAccess(app core.App, auth *core.Record, arcadeID string) error 
 	if auth == nil {
 		return noticeError(http.StatusUnauthorized, "authentication required")
 	}
-	if !hasAnyNoticeAccessTag(auth) {
+	if !hasAnyNoticeAccessTag(auth) && !isSupporter(app, auth) {
 		return noticeError(http.StatusForbidden, "notice access required")
 	}
 	if hasElevatedNoticeAccess(auth) {
@@ -275,7 +246,7 @@ func noticeCreateAccess(app core.App, auth *core.Record, arcadeID string) error 
 	if hasNoticeTag(auth, "arcade_owner") && ownsArcade(auth, arcadeID) {
 		return nil
 	}
-	if isSupporter(auth) {
+	if isSupporter(app, auth) {
 		if !hasSupporterNoticeAccess(app, auth) {
 			return noticeError(http.StatusForbidden, "supporter level 30 or staff access required")
 		}
@@ -317,7 +288,7 @@ func noticeMutationAccess(app core.App, auth *core.Record, rec *core.Record) err
 	if hasNoticeTag(auth, "arcade_owner") && ownsArcade(auth, arcade.Id) {
 		return nil
 	}
-	if isSupporter(auth) && !hasSupporterNoticeAccess(app, auth) {
+	if isSupporter(app, auth) && !hasSupporterNoticeAccess(app, auth) {
 		return noticeError(http.StatusForbidden, "supporter level 30 or staff access required")
 	}
 	return nil

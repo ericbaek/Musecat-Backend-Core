@@ -14,6 +14,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/service/awards"
+
 	photoread "github.com/ericbaek/musecat-backend-core/handlers/arcade/photo/read"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 )
@@ -49,6 +51,8 @@ type profile struct {
 	PrimaryCountry string   `json:"primary_country"`
 	Level          int      `json:"level"`
 	Tags           []string `json:"tags"`
+	// NameBadges are the badges shown next to the nickname.
+	NameBadges []awards.NameBadge `json:"name_badges"`
 }
 
 type rankingStats struct {
@@ -195,13 +199,13 @@ func scanUserEntry(rows interface{ Scan(dest ...any) error }, m metric) (entry, 
 	var item entry
 	var rankingScore int64
 	var exp int
-	var tags string
+	var tags, nameBadges string
 	var rank int
 	var leaderboardPosition int
 	item.Profile = &profile{}
 	var countries string
 	var countryMode, autoPrimaryCountry string
-	if err := rows.Scan(&rankingScore, &item.Profile.ID, &item.Profile.Nickname, &item.Profile.Username, &item.Profile.Avatar, &countries, &countryMode, &autoPrimaryCountry, &exp, &tags, &rank, &leaderboardPosition); err != nil {
+	if err := rows.Scan(&rankingScore, &item.Profile.ID, &item.Profile.Nickname, &item.Profile.Username, &item.Profile.Avatar, &countries, &countryMode, &autoPrimaryCountry, &exp, &tags, &nameBadges, &rank, &leaderboardPosition); err != nil {
 		return entry{}, 0, err
 	}
 	item.Score = rankingScore
@@ -210,6 +214,7 @@ func scanUserEntry(rows interface{ Scan(dest ...any) error }, m metric) (entry, 
 	profileCountries := userhandler.ProfileCountriesFromJSON(countries)
 	_, item.Profile.PrimaryCountry = userhandler.ResolveStoredProfileCountries(profileCountries, countryMode, autoPrimaryCountry)
 	item.Profile.Tags = parseTags(tags)
+	item.Profile.NameBadges = awards.ParseStoredNameBadges(nameBadges)
 	if m == metricExplorer {
 		item.Stats = &rankingStats{}
 	}
@@ -375,6 +380,7 @@ SELECT
   COALESCE(ui.auto_primary_country, '') AS auto_primary_country,
   COALESCE(ul.exp, 0) AS exp,
   %s AS tags,
+  %s AS name_badges,
   RANK() OVER (
     ORDER BY scores.score DESC
   ) AS rank,
@@ -390,9 +396,9 @@ LEFT JOIN user_level ul ON ul.user = u.id
 WHERE COALESCE(u.withdrawn, 0) = 0
   AND %s%s
 )
-SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, tags, rank, leaderboard_position
+SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, tags, name_badges, rank, leaderboard_position
 FROM ranked
-`, source, userTags, scoreFilter, visitVisibility), params
+`, source, userTags, awards.NameBadgesSQL(app, "u"), scoreFilter, visitVisibility), params
 }
 
 func attachExplorerDistances(app core.App, ctx context.Context, entries []entry, viewer *entry, start string) error {

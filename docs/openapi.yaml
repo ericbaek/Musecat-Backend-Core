@@ -5433,6 +5433,154 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /awards/catalog:
+    get:
+      tags: [Support]
+      summary: Season, criteria and award definitions
+      description: Public. Clients render season progress and award galleries from this instead of hard-coding thresholds.
+      responses:
+        '200':
+          description: Current season, its fixed criteria version, milestones, feats (fun badges; hidden ones carry no condition) and launch time.
+          content:
+            application/json:
+              schema:
+                type: object
+  /awards/user:
+    get:
+      tags: [Support]
+      summary: A user's unrevoked awards
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Awards for the profile, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Unknown or withdrawn user.
+  /awards/me:
+    get:
+      tags: [Support]
+      summary: Signed-in user's season progress, supporter paths, perks and awards
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Domain progress for the current season, supporter qualification, perk status and every award row including unseen and revoked ones.
+          content:
+            application/json:
+              schema:
+                type: object
+  /awards/seen:
+    post:
+      tags: [Support]
+      summary: Mark awards as seen
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items: { type: string }
+                  description: Award ids; empty marks every unseen award.
+      responses:
+        '200':
+          description: Number of awards marked.
+  /awards/name-badges:
+    get:
+      tags: [Support]
+      summary: The signed-in user's badges and nickname picks
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Owned badges (candidates), picks, whether picks are automatic, the badges shown now, and the slot count. Empty before launch.
+    post:
+      tags: [Support]
+      summary: Choose the badges shown next to the nickname
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                picks:
+                  type: array
+                  nullable: true
+                  items: { type: string }
+                  description: Badge ids in display order, including country:<CC> for one of the profile's shown countries; null returns to the automatic choice (primary country, then a supporter badge). Staff and designer badges are pinned and cannot be picked.
+      responses:
+        '200':
+          description: The updated badge state.
+        '400':
+          description: A pick is not owned, is pinned, or there are too many.
+        '409':
+          description: Badges are not open yet.
+  /moderation/awards/recent:
+    get:
+      tags: [Moderator]
+      summary: Recent automatic supporter awards with audit signals
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Season and veteran supporter awards, newest first, with reversal and busiest-day shares.
+  /moderation/awards/revoke:
+    post:
+      tags: [Moderator]
+      summary: Revoke an award with a reason
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, reason]
+              properties:
+                id: { type: string }
+                reason: { type: string }
+      responses:
+        '200':
+          description: The revoked award. Evaluation never re-issues it.
+        '409':
+          description: Already revoked.
+  /moderation/awards/grant:
+    post:
+      tags: [Moderator]
+      summary: Invite a user to the veteran supporter award
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, note]
+              properties:
+                user: { type: string }
+                note: { type: string, description: Internal reason; only staff views show it. }
+      responses:
+        '200':
+          description: The granted award. Perks have no end date.
+        '404':
+          description: User not found.
+        '409':
+          description: Already a veteran supporter.
   /supporter/score:
     get:
       tags: [Support]

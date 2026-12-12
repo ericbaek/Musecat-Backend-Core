@@ -304,6 +304,17 @@ func hasCountrySelectionAccess(app core.App, userRec *core.Record) bool {
 	return err == nil && LevelFromExp(exp) >= multiProfileCountriesLevel
 }
 
+// PublicProfileCountries lists the countries user shows to everyone, primary
+// first, as profiles resolve them.
+func PublicProfileCountries(app core.App, userRec *core.Record) []string {
+	info := findUserInfoRecord(app, userRec.Id)
+	if info == nil {
+		return nil
+	}
+	countries, _ := ResolveStoredProfileCountries(publicProfileCountries(app, userRec, info, false), ProfileCountryMode(info), AutoPrimaryProfileCountry(info))
+	return countries
+}
+
 func publicProfileCountries(app core.App, userRec, userInfoRec *core.Record, includePrivate bool) []string {
 	countries := profileCountriesFromRecord(userInfoRec)
 	if !includePrivate && !hasCountrySelectionAccess(app, userRec) && len(countries) > 1 {

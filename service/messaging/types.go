@@ -1,5 +1,7 @@
 package messaging
 
+import "github.com/ericbaek/musecat-backend-core/service/awards"
+
 import "github.com/pocketbase/pocketbase/tools/filesystem"
 
 type Party struct {
@@ -8,6 +10,8 @@ type Party struct {
 	Name      string   `json:"name"`
 	AvatarURL *string  `json:"avatarUrl"`
 	RoleTags  []string `json:"roleTags"`
+	// NameBadges are the badges shown next to a user's name.
+	NameBadges []awards.NameBadge `json:"nameBadges,omitempty"`
 }
 type Identity struct {
 	Type string `json:"type"`
