@@ -427,3 +427,58 @@ func TestNameBadgesWaitForLaunch(t *testing.T) {
 		t.Fatalf("before launch = %v", got)
 	}
 }
+
+func TestLaunchPassAtMidnight(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	awards.RegisterHooks(app)
+	clock := awards.LaunchAt.Add(-time.Minute)
+	awards.Now = func() time.Time { return clock }
+	t.Cleanup(func() { awards.Now = time.Now })
+
+	fan := newUser(t, app, []string{"founding_supporter"}, 400)
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	awards.RegisterReconcileCron(app)
+	// Tagged after the migration's backfill: the launch pass issues it.
+	late := newUser(t, app, []string{"founding_supporter"}, 400)
+	launchJob := func() func() {
+		for _, j := range app.Cron().Jobs() {
+			if j.Id() == awards.LaunchCronJobID {
+				return j.Run
+			}
+		}
+		return nil
+	}
+	run := launchJob()
+	if run == nil {
+		t.Fatal("launch job not registered before launch")
+	}
+	run()
+	if got := nameBadges(t, app, fan.Id); len(got) != 0 {
+		t.Fatalf("badges before launch = %v", badgeKinds(got))
+	}
+	if launchJob() == nil {
+		t.Fatal("launch job removed before launch")
+	}
+
+	clock = awards.LaunchAt.Add(5 * time.Second)
+	run()
+	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[founding_supporter]" {
+		t.Fatalf("badges at launch = %v", got)
+	}
+	if got := badgeKinds(nameBadges(t, app, late.Id)); fmt.Sprint(got) != "[founding_supporter]" {
+		t.Fatalf("late founding badge = %v", got)
+	}
+	if launchJob() != nil {
+		t.Fatal("launch job still registered after its pass")
+	}
+
+	if awards.InLaunchWindow(awards.LaunchAt.Add(-time.Second)) || !awards.InLaunchWindow(awards.LaunchAt) || awards.InLaunchWindow(awards.LaunchAt.Add(awards.LaunchWindow)) {
+		t.Fatal("InLaunchWindow bounds")
+	}
+	t.Setenv(awards.DisableEnv, "off")
+	if awards.InLaunchWindow(awards.LaunchAt) {
+		t.Fatal("launch window open while disabled")
+	}
+}

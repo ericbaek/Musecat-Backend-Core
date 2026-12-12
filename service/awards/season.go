@@ -26,6 +26,22 @@ var FoundingPerksEnd = time.Date(2027, time.July, 1, 0, 0, 0, 0, kst)
 // Now is the clock used by evaluation and perks. Tests replace it.
 var Now = time.Now
 
+// rehearsalOffset shifts Now in launch rehearsal builds only, set with
+// -ldflags "-X github.com/ericbaek/musecat-backend-core/service/awards.rehearsalOffset=<duration>".
+// Release builds leave it empty.
+var rehearsalOffset string
+
+func init() {
+	if rehearsalOffset == "" {
+		return
+	}
+	d, err := time.ParseDuration(rehearsalOffset)
+	if err != nil {
+		panic("awards: bad rehearsalOffset: " + err.Error())
+	}
+	Now = func() time.Time { return time.Now().Add(d) }
+}
+
 // PreviewEnv opens the system before LaunchAt for local review. Never set it in
 // production: it would issue awards and switch perks early.
 const PreviewEnv = "MUSECAT_SEASON_AWARDS_PREVIEW"
