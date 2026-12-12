@@ -17,6 +17,7 @@ import (
 
 	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 const maxSearchLimit = 100
@@ -219,6 +220,8 @@ SELECT
 	COALESCE(ui.country_mode, 'auto') AS country_mode,
 	COALESCE(ui.auto_primary_country, '') AS auto_primary_country,
 	COALESCE(ul.exp, 0) AS exp,
+	%s AS tags,
+	%s AS name_badges,
 	CASE
 		WHEN COALESCE(u.withdrawn, 0) THEN '1'
 		ELSE '0'
@@ -228,7 +231,7 @@ LEFT JOIN user_info ui ON ui.id = u.id
 LEFT JOIN user_level ul ON ul.user = u.id
 WHERE
 	u.id IN (%s)
-`, strings.Join(placeholders, ","))).Bind(params).Rows()
+`, userTagsSQL(app), awards.NameBadgesSQL(app, "u"), strings.Join(placeholders, ","))).Bind(params).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +272,9 @@ WHERE
 				_, primary := userhandler.ResolveStoredProfileCountries(countries, raw["country_mode"].String, raw["auto_primary_country"].String)
 				return primary
 			}(),
-			"level": userhandler.LevelFromExp(exp),
+			"level":       userhandler.LevelFromExp(exp),
+			"role_tags":   parseStringList(raw["tags"].String),
+			"name_badges": awards.ParseStoredNameBadges(raw["name_badges"].String),
 		}
 	}
 
@@ -594,4 +599,21 @@ func scanIDs(rows *dbx.Rows) ([]string, error) {
 		ids = append(ids, strings.TrimSpace(id.String))
 	}
 	return ids, nil
+}
+
+// userTagsSQL selects the legacy role tags, which the result returns so
+// clients need no per-user profile lookup.
+func userTagsSQL(app core.App) string {
+	if col, err := app.FindCollectionByNameOrId("user"); err == nil && col.Fields.GetByName("tags") != nil {
+		return "COALESCE(u.tags, '[]')"
+	}
+	return "'[]'"
+}
+
+func parseStringList(raw string) []string {
+	var out []string
+	if json.Unmarshal([]byte(raw), &out) != nil || out == nil {
+		return []string{}
+	}
+	return out
 }

@@ -304,3 +304,126 @@ func TestVeteranIsInviteOnly(t *testing.T) {
 		t.Fatalf("missing user err = %v", err)
 	}
 }
+
+func nameBadges(t *testing.T, app *tests.TestApp, userID string) []awards.NameBadge {
+	t.Helper()
+	user, err := app.FindRecordById("user", userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []awards.NameBadge
+	if err := user.UnmarshalJSONField(awards.FieldNameBadges, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func badgeKinds(list []awards.NameBadge) []string {
+	out := make([]string, len(list))
+	for i, b := range list {
+		out[i] = b.Kind
+		if b.Metal != "" {
+			out[i] += ":" + b.Domain + ":" + b.Metal
+		}
+	}
+	return out
+}
+
+func TestNameBadges(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+	now := time.Now()
+
+	// Automatic: founding sprout until a season trophy with live perks.
+	fan := newUser(t, app, []string{"founding_supporter"}, 400)
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	if err := awards.RefreshNameBadges(app, fan.Id, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[founding_supporter]" {
+		t.Fatalf("auto founding = %v", got)
+	}
+	for i := 0; i < 40; i++ {
+		grant(t, app, fan.Id, fmt.Sprintf("xp:arcade-edit:nb%d", i), 5)
+	}
+	if award(t, app, fan.Id, awards.AwardSeasonSupporter, awards.SeasonAt(now).ID) == nil {
+		t.Fatal("trophy not issued")
+	}
+	got := badgeKinds(nameBadges(t, app, fan.Id))
+	if len(got) != 1 || got[0] != "season_supporter:archive:gold" {
+		t.Fatalf("auto trophy = %v", got)
+	}
+	// Founding, the archive gold medal and the season trophy.
+	if n := awards.BadgeCount(app, fan.Id, now); n != 3 {
+		t.Fatalf("BadgeCount = %d, want 3", n)
+	}
+
+	// Picks: any owned badge, up to three, in the chosen order.
+	user, _ := app.FindRecordById("user", fan.Id)
+	state, err := awards.LoadNameBadgeState(app, user, now)
+	if err != nil || !state.Auto {
+		t.Fatalf("state = %+v, %v", state, err)
+	}
+	var medal, founding string
+	for _, b := range state.Candidates {
+		switch b.Kind {
+		case awards.BadgeSeason:
+			medal = b.ID
+		case awards.BadgeFounding:
+			founding = b.ID
+		}
+	}
+	if err := awards.SaveNamePicks(app, user, []string{medal, founding}, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[season:archive:gold founding_supporter]" {
+		t.Fatalf("picked = %v", got)
+	}
+	if err := awards.SaveNamePicks(app, user, []string{"someone-elses"}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
+		t.Fatalf("foreign pick err = %v", err)
+	}
+	if err := awards.SaveNamePicks(app, user, []string{medal, founding, medal, founding}, now); !errors.Is(err, awards.ErrTooManyNameBadges) {
+		t.Fatalf("too many err = %v", err)
+	}
+	if err := awards.SaveNamePicks(app, user, []string{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := nameBadges(t, app, fan.Id); len(got) != 0 {
+		t.Fatalf("empty picks = %v", got)
+	}
+
+	// Staff is pinned first and leaves two picks.
+	team := newUser(t, app, []string{"developer", "founding_supporter"}, 400)
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	team, _ = app.FindRecordById("user", team.Id)
+	team.Set("tags", []string{"developer", "founding_supporter", "arcade_owner"})
+	if err := app.Save(team); err != nil {
+		t.Fatal(err)
+	}
+	got = badgeKinds(nameBadges(t, app, team.Id))
+	if fmt.Sprint(got) != "[staff founding_supporter arcade_owner]" {
+		t.Fatalf("staff auto = %v", got)
+	}
+	team, _ = app.FindRecordById("user", team.Id)
+	if err := awards.SaveNamePicks(app, team, []string{"role:staff"}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
+		t.Fatalf("pinned pick err = %v", err)
+	}
+}
+
+func TestNameBadgesWaitForLaunch(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	awards.Now = func() time.Time { return awards.LaunchAt.Add(-time.Hour) }
+	t.Cleanup(func() { awards.Now = time.Now })
+	user := newUser(t, app, []string{"moderator"}, 400)
+	if err := awards.RefreshNameBadges(app, user.Id, awards.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := nameBadges(t, app, user.Id); len(got) != 0 {
+		t.Fatalf("before launch = %v", got)
+	}
+}

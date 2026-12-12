@@ -1,7 +1,6 @@
 package awards
 
 import (
-	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -17,18 +16,7 @@ type PerkStatus struct {
 }
 
 func hasLegacySupporterTag(user *core.Record) bool {
-	if user == nil {
-		return false
-	}
-	for _, field := range []string{"tag", "tags"} {
-		for _, tag := range user.GetStringSlice(field) {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "supporter", "founding_supporter":
-				return true
-			}
-		}
-	}
-	return false
+	return HasLegacyTag(user, "supporter", "founding_supporter")
 }
 
 // HasSupporterPerks reports whether user currently has supporter perks: the

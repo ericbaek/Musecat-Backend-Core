@@ -101,8 +101,35 @@ func EnsureSchema(app core.App) error {
 		}
 		members.AddIndex("idx_arcade_member_unique", true, "arcade, user", "")
 		members.AddIndex("idx_arcade_member_user", false, "user", "")
-		return tx.Save(members)
+		if err := tx.Save(members); err != nil {
+			return err
+		}
+		return ensureNameBadgeFields(tx, user)
 	})
+}
+
+// ensureNameBadgeFields adds the stored name badges (public) and the user's
+// picks (hidden; read through the awards API) to the user collection.
+func ensureNameBadgeFields(app core.App, user *core.Collection) error {
+	changed := false
+	for _, field := range []core.Field{
+		&core.JSONField{Name: FieldNameBadges, MaxSize: 4 << 10},
+		&core.JSONField{Name: FieldNameBadgePicks, MaxSize: 2 << 10, Hidden: true},
+	} {
+		old := user.Fields.GetByName(field.GetName())
+		if old == nil {
+			user.Fields.Add(field)
+			changed = true
+			continue
+		}
+		if old.Type() != field.Type() {
+			return fmt.Errorf("incompatible user.%s", field.GetName())
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return app.Save(user)
 }
 
 func ensureCollection(app core.App, name string, fields []core.Field) (*core.Collection, error) {

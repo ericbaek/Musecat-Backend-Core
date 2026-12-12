@@ -5495,6 +5495,39 @@ paths:
       responses:
         '200':
           description: Number of awards marked.
+  /awards/name-badges:
+    get:
+      tags: [Support]
+      summary: The signed-in user's badges and nickname picks
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Owned badges (candidates), picks, whether picks are automatic, the badges shown now, and the slot count. Empty before launch.
+    post:
+      tags: [Support]
+      summary: Choose the badges shown next to the nickname
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                picks:
+                  type: array
+                  nullable: true
+                  items: { type: string }
+                  description: Badge ids in display order; null returns to the automatic choice. Staff and designer badges are pinned and cannot be picked.
+      responses:
+        '200':
+          description: The updated badge state.
+        '400':
+          description: A pick is not owned, is pinned, or there are too many.
+        '409':
+          description: Badges are not open yet.
   /moderation/awards/recent:
     get:
       tags: [Moderator]
@@ -5525,6 +5558,29 @@ paths:
           description: The revoked award. Evaluation never re-issues it.
         '409':
           description: Already revoked.
+  /moderation/awards/grant:
+    post:
+      tags: [Moderator]
+      summary: Invite a user to the veteran supporter award
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, note]
+              properties:
+                user: { type: string }
+                note: { type: string, description: Internal reason; only staff views show it. }
+      responses:
+        '200':
+          description: The granted award. Perks have no end date.
+        '404':
+          description: User not found.
+        '409':
+          description: Already a veteran supporter.
   /supporter/score:
     get:
       tags: [Support]

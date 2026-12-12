@@ -7,6 +7,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 type ProfileSeries struct {
@@ -68,6 +70,8 @@ type Profile struct {
 	Background          string             `json:"background"`
 	BackgroundPosition  BackgroundPosition `json:"background_position"`
 	Tag                 []string           `json:"tag"`
+	NameBadges          []awards.NameBadge `json:"name_badges"`
+	BadgeCount          int                `json:"badge_count"`
 	Owns                *[]string          `json:"owns,omitempty"`
 	OwnedArcades        *[]OwnedArcade     `json:"owned_arcades,omitempty"`
 	FavoriteArcades     *[]FavoriteArcade  `json:"favorite_arcades,omitempty"`
@@ -129,6 +133,7 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 		ID:          userRec.Id,
 		Created:     userRec.GetString("created"),
 		Tag:         []string{},
+		NameBadges:  []awards.NameBadge{},
 		Countries:   []string{},
 		CountryMode: countryModeAuto,
 		SNS:         ProfileSNS{Items: []ProfileSNSItem{}},
@@ -187,6 +192,8 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 	out.Background = background
 	out.BackgroundPosition = backgroundPosition
 	out.Tag = tag
+	out.NameBadges = awards.StoredNameBadges(userRec)
+	out.BadgeCount = awards.BadgeCount(app, userRec.Id, awards.Now())
 	if includePrivateSeries {
 		owns := userRec.GetStringSlice("owns")
 		out.Owns = &owns

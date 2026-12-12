@@ -24,6 +24,8 @@ type AwardView struct {
 	Seen       bool       `json:"seen"`
 	Revoked    bool       `json:"revoked,omitempty"`
 	Meta       any        `json:"meta,omitempty"`
+	// Badge says how to draw the award; nil for awards without artwork.
+	Badge *NameBadge `json:"badge,omitempty"`
 }
 
 func viewOf(rec *core.Record, withMeta bool) AwardView {
@@ -45,6 +47,27 @@ func viewOf(rec *core.Record, withMeta bool) AwardView {
 		v.Meta = rec.Get("meta")
 	}
 	return v
+}
+
+// awardViews renders a user's awards with their badges. Season supporter
+// trophies take their art from the same season's medals, so the whole list is
+// needed.
+func awardViews(recs []*core.Record) []AwardView {
+	medals := map[string][]*core.Record{}
+	for _, rec := range recs {
+		if strings.HasPrefix(rec.GetString("award"), seasonDomainPrefix) && rec.GetDateTime("revoked_at").IsZero() {
+			medals[rec.GetString("season")] = append(medals[rec.GetString("season")], rec)
+		}
+	}
+	out := make([]AwardView, 0, len(recs))
+	for _, rec := range recs {
+		v := viewOf(rec, false)
+		if b, ok := awardBadge(rec, medals[rec.GetString("season")]); ok {
+			v.Badge = &b
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // awardIDs selects user_award ids with plain SQL, since PocketBase filters do
@@ -108,9 +131,7 @@ func GetUserAwards(re *core.RequestEvent) error {
 		if err != nil {
 			return re.InternalServerError("Failed to load awards.", err)
 		}
-		for _, rec := range recs {
-			out = append(out, viewOf(rec, false))
-		}
+		out = awardViews(recs)
 	}
 	return re.JSON(http.StatusOK, map[string]any{"awards": out})
 }
@@ -163,11 +184,7 @@ func GetMyAwards(re *core.RequestEvent) error {
 		if err != nil {
 			return re.InternalServerError("Failed to load awards.", err)
 		}
-		views := make([]AwardView, 0, len(recs))
-		for _, rec := range recs {
-			views = append(views, viewOf(rec, false))
-		}
-		resp["awards"] = views
+		resp["awards"] = awardViews(recs)
 	}
 	return re.JSON(http.StatusOK, resp)
 }
@@ -367,4 +384,35 @@ func GrantVeteran(app core.App, userID, staffID, note string) (*core.Record, err
 		return nil, err
 	}
 	return rec, nil
+}
+
+// GetNameBadges serves the signed-in user's badge editor state.
+func GetNameBadges(re *core.RequestEvent) error {
+	state, err := LoadNameBadgeState(re.App, re.Auth, Now())
+	if err != nil {
+		return re.InternalServerError("Failed to load name badges.", err)
+	}
+	return re.JSON(http.StatusOK, state)
+}
+
+// SaveNameBadges stores the badges shown next to the nickname. A null picks
+// value returns to the automatic choice.
+func SaveNameBadges(re *core.RequestEvent) error {
+	if !Launched(Now()) {
+		return re.JSON(http.StatusConflict, map[string]any{"error": "badges are not open yet"})
+	}
+	var body struct {
+		Picks []string `json:"picks"`
+	}
+	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+	}
+	err := SaveNamePicks(re.App, re.Auth, body.Picks, Now())
+	switch {
+	case errors.Is(err, ErrUnknownNameBadge), errors.Is(err, ErrTooManyNameBadges):
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
+	case err != nil:
+		return re.InternalServerError("Failed to save name badges.", err)
+	}
+	return GetNameBadges(re)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
@@ -53,6 +54,7 @@ func loadParties(app core.App, ids []Identity) (map[string]Party, error) {
 						p.RoleTags = append(p.RoleTags, tag)
 					}
 				}
+				p.NameBadges = awards.StoredNameBadges(r)
 			}
 			out["user:"+r.Id] = p
 		}
