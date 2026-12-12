@@ -23,11 +23,12 @@ const (
 	LaunchWindow = time.Hour
 )
 
-// RegisterHooks evaluates a user's awards inside the same transaction as each
-// new ledger row. Evaluation errors are logged, never returned: an award must
-// not block the XP grant, and the daily reconcile repairs anything missed.
+// RegisterHooks evaluates a user's awards once each new ledger row is
+// committed, outside the grant's transaction, so the evaluation's reads never
+// hold SQLite's writer and a failed award never rolls back XP. Errors are
+// logged, never returned; the daily reconcile repairs anything missed.
 func RegisterHooks(app core.App) {
-	app.OnRecordCreate(xp.CollectionUserLevelLog).Bind(&hook.Handler[*core.RecordEvent]{
+	app.OnRecordAfterCreateSuccess(xp.CollectionUserLevelLog).Bind(&hook.Handler[*core.RecordEvent]{
 		Id: "seasonAwardsEvaluate",
 		Func: func(e *core.RecordEvent) error {
 			if err := e.Next(); err != nil {

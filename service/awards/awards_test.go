@@ -600,10 +600,60 @@ func TestFeats(t *testing.T) {
 		}
 	}
 	if award(t, app, user.Id, "feat_regular", "") != nil {
-		t.Fatal("regular needs 30 days at one arcade")
+		t.Fatal("regular needs 20 days at one arcade")
 	}
 	if award(t, app, other.Id, "feat_first_step", "") != nil {
 		t.Fatal("second visitor is not a first step")
+	}
+	// first_step is hidden and tiered: its earned badge must not tell the steps.
+	rec, err := app.FindRecordById("user", user.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := awards.LoadNameBadgeState(app, rec, awards.LaunchAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range state.Candidates {
+		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" && (b.Step != 0 || b.Metal != "bronze") {
+			t.Fatalf("hidden feat badge leaks its step: %+v", b)
+		}
+	}
+}
+
+// A ledger row from the last second of a season still earns that season's
+// awards when it is evaluated in the first days of the next one.
+func TestClosingSeasonGrace(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	kst := time.FixedZone("KST", 9*60*60)
+	lastSecond := time.Date(2027, time.June, 30, 23, 59, 59, 0, kst)
+	closing := awards.SeasonAt(lastSecond)
+	late := func(userID string) {
+		for i := 0; i < 6; i++ {
+			grant(t, app, userID, fmt.Sprintf("xp:arcade-public:grace-%s-%d", userID, i), 5)
+		}
+		if _, err := app.DB().NewQuery("UPDATE user_level_log SET created = {:c} WHERE user = {:u}").
+			Bind(dbx.Params{"c": lastSecond.UTC().Format("2006-01-02 15:04:05.000Z"), "u": userID}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	inGrace := newUser(t, app, nil, 400)
+	late(inGrace.Id)
+	if _, err := awards.Evaluate(app, inGrace.Id, closing.End.Add(36*time.Hour), true); err != nil {
+		t.Fatal(err)
+	}
+	if rec := award(t, app, inGrace.Id, "season_pioneer", closing.ID); rec == nil || rec.GetInt("tier") != 2 {
+		t.Fatal("closing season medal not issued during the grace days")
+	}
+
+	tooLate := newUser(t, app, nil, 400)
+	late(tooLate.Id)
+	if _, err := awards.Evaluate(app, tooLate.Id, closing.End.Add(awards.SeasonGrace+time.Hour), true); err != nil {
+		t.Fatal(err)
+	}
+	if award(t, app, tooLate.Id, "season_pioneer", closing.ID) != nil {
+		t.Fatal("a season closed past the grace days must stay closed")
 	}
 }
 

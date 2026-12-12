@@ -1,7 +1,10 @@
 package awards
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -152,10 +155,10 @@ func (c *featContext) all() []featVisit {
 		Public    bool   `db:"public"`
 		Location  string `db:"location"`
 	}
-	_ = c.app.DB().NewQuery(`SELECT v.arcade, v.visit_day, v.visited_at, a.timezone, a.country, a.admin1, a.admin2, a.closed, a.public, COALESCE(b.location, '') AS location
+	c.logErr(c.app.DB().NewQuery(`SELECT v.arcade, v.visit_day, v.visited_at, a.timezone, a.country, a.admin1, a.admin2, a.closed, a.public, COALESCE(b.location, '') AS location
 		FROM arcade_visit v JOIN arcade a ON a.id = v.arcade LEFT JOIN arcade_basic b ON b.id = a.basic
 		WHERE v.user = {:user} ORDER BY v.visited_at`).
-		Bind(dbx.Params{"user": c.userID}).All(&rows)
+		Bind(dbx.Params{"user": c.userID}).All(&rows))
 	for _, r := range rows {
 		at, err := types.ParseDateTime(r.VisitedAt)
 		if err != nil || at.IsZero() {
@@ -187,9 +190,17 @@ func (c *featContext) anyLocal(match func(t time.Time) bool) bool {
 	return false
 }
 
+// logErr reports a failed feat query: a feat that silently never fires is
+// worse than a log line.
+func (c *featContext) logErr(err error) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		c.app.Logger().Warn("feat query failed", slog.String("user", c.userID), slog.String("error", err.Error()))
+	}
+}
+
 func (c *featContext) count(query string) int {
 	var n int
-	_ = c.app.DB().NewQuery(query).Bind(dbx.Params{"user": c.userID}).Row(&n)
+	c.logErr(c.app.DB().NewQuery(query).Bind(dbx.Params{"user": c.userID}).Row(&n))
 	return n
 }
 
@@ -287,9 +298,9 @@ func (c *featContext) completedDistricts() int {
 		District string `db:"admin2"`
 		N        int    `db:"n"`
 	}
-	_ = c.app.DB().Select("admin2", "COUNT(*) AS n").From("arcade").
+	c.logErr(c.app.DB().Select("admin2", "COUNT(*) AS n").From("arcade").
 		Where(dbx.In("admin2", districts...)).AndWhere(dbx.NewExp("public = 1 AND closed = 0")).
-		GroupBy("admin2").All(&sizes)
+		GroupBy("admin2").All(&sizes))
 	done := 0
 	for _, s := range sizes {
 		if s.N >= featDistrictMin && len(mine[s.District]) >= s.N {
@@ -426,9 +437,9 @@ func (c *featContext) lastWitness() bool {
 		Mine string `db:"mine"`
 		Last string `db:"last"`
 	}
-	_ = c.app.DB().NewQuery(`SELECT MAX(v.visited_at) AS mine, (SELECT MAX(visited_at) FROM arcade_visit WHERE arcade = v.arcade) AS last
+	c.logErr(c.app.DB().NewQuery(`SELECT MAX(v.visited_at) AS mine, (SELECT MAX(visited_at) FROM arcade_visit WHERE arcade = v.arcade) AS last
 		FROM arcade_visit v JOIN arcade a ON a.id = v.arcade WHERE v.user = {:user} AND a.closed = 1 GROUP BY v.arcade`).
-		Bind(dbx.Params{"user": c.userID}).All(&rows)
+		Bind(dbx.Params{"user": c.userID}).All(&rows))
 	for _, r := range rows {
 		mine, err1 := types.ParseDateTime(r.Mine)
 		last, err2 := types.ParseDateTime(r.Last)
@@ -456,8 +467,8 @@ func (c *featContext) openingWeek() bool {
 		Kind    string `db:"kind"`
 		Created string `db:"created"`
 	}
-	_ = c.app.DB().Select("kind", "MIN(created) AS created").From(xp.CollectionUserLevelLog).
-		Where(dbx.In("kind", kinds...)).GroupBy("kind").All(&rows)
+	c.logErr(c.app.DB().Select("kind", "MIN(created) AS created").From(xp.CollectionUserLevelLog).
+		Where(dbx.In("kind", kinds...)).GroupBy("kind").All(&rows))
 	for _, r := range rows {
 		if t, err := types.ParseDateTime(r.Created); err == nil {
 			opened[strings.TrimPrefix(r.Kind, "xp:arcade-public:")] = t.Time()
@@ -474,8 +485,8 @@ func (c *featContext) openingWeek() bool {
 // aprilFoolsEdit: an arcade edit that earned XP on April 1, Korea time.
 func (c *featContext) aprilFoolsEdit() bool {
 	var created []string
-	_ = c.app.DB().NewQuery(`SELECT created FROM ` + xp.CollectionUserLevelLog + ` WHERE user = {:user} AND kind LIKE 'xp:arcade-edit:%' AND diff_exp > 0`).
-		Bind(dbx.Params{"user": c.userID}).Column(&created)
+	c.logErr(c.app.DB().NewQuery(`SELECT created FROM ` + xp.CollectionUserLevelLog + ` WHERE user = {:user} AND kind LIKE 'xp:arcade-edit:%' AND diff_exp > 0`).
+		Bind(dbx.Params{"user": c.userID}).Column(&created))
 	for _, s := range created {
 		if t, err := types.ParseDateTime(s); err == nil {
 			k := t.Time().In(featDefault)
@@ -519,7 +530,7 @@ func featLocation(name string) *time.Location {
 
 // evaluateFeats issues or raises feats. Feats already at their top step are
 // skipped before any check runs.
-func evaluateFeats(app core.App, userID string, sum *Summary, record func(award string, tier Tier, value int) error) error {
+func evaluateFeats(app core.App, userID string, sum *Summary, record func(award string, tier Tier, value int)) error {
 	ctx := &featContext{app: app, userID: userID, sum: sum}
 	for _, f := range Feats {
 		existing, err := findAward(app, userID, f.Key, "")
@@ -531,9 +542,7 @@ func evaluateFeats(app core.App, userID string, sum *Summary, record func(award 
 		}
 		value := f.value(ctx)
 		if tier := f.TierFor(value); tier > TierNone {
-			if err := record(f.Key, tier, value); err != nil {
-				return err
-			}
+			record(f.Key, tier, value)
 		}
 	}
 	return nil

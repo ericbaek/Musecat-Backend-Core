@@ -55,58 +55,69 @@ func Evaluate(app core.App, userID string, now time.Time, quiet bool) ([]TierCha
 		return nil, nil
 	}
 	season := SeasonAt(now)
-	criteria := CriteriaFor(season)
-	sum, err := LoadSummary(app, userID, season)
-	if err != nil {
-		return nil, err
-	}
-	progress := sum.Progress(criteria)
-
 	var changes []TierChange
-	record := func(award, seasonID string, tier Tier, meta map[string]any, perksUntil time.Time) error {
+	var errs []error
+	// One failing award must not hold back the others: keep going, report all.
+	record := func(award, seasonID string, tier Tier, meta map[string]any, perksUntil time.Time) {
 		changed, err := raiseTier(app, userID, award, seasonID, tier, meta, perksUntil, now, quiet)
 		if err != nil {
-			return fmt.Errorf("%s: %w", award, err)
+			errs = append(errs, fmt.Errorf("%s: %w", award, err))
+			return
 		}
 		if changed {
 			changes = append(changes, TierChange{Award: award, Season: seasonID, Tier: tier})
 		}
-		return nil
 	}
 
-	for _, p := range progress {
-		if p.Tier == TierNone {
-			continue
-		}
-		if err := record(SeasonDomainAward(p.Domain), season.ID, p.Tier, map[string]any{"points": p.Points, "distinct": p.Distinct}, time.Time{}); err != nil {
-			return changes, err
+	sum, err := evaluateSeason(app, user, season, now, record)
+	if err != nil {
+		return changes, err
+	}
+	// A ledger row from the last seconds of a season, or a hook that failed
+	// then, is picked up for a few days after the season ends: the closing
+	// season is judged on its own ledger, criteria and account-age cut-off.
+	if prev := SeasonAt(season.Start.Add(-time.Nanosecond)); now.Sub(season.Start) < SeasonGrace && !prev.End.Before(LaunchAt.Add(time.Nanosecond)) {
+		if _, err := evaluateSeason(app, user, prev, prev.End.Add(-time.Nanosecond), record); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", prev.ID, err))
 		}
 	}
+
 	for _, m := range Milestones {
 		value := sum.Lifetime[m.Metric]
 		if tier := m.TierFor(value); tier > TierNone {
-			if err := record(m.Key, "", tier, map[string]any{"value": value}, time.Time{}); err != nil {
-				return changes, err
-			}
+			record(m.Key, "", tier, map[string]any{"value": value}, time.Time{})
 		}
 	}
-
-	if err := evaluateFeats(app, userID, &sum, func(award string, tier Tier, value int) error {
-		return record(award, "", tier, map[string]any{"value": value}, time.Time{})
+	if err := evaluateFeats(app, userID, &sum, func(award string, tier Tier, value int) {
+		record(award, "", tier, map[string]any{"value": value}, time.Time{})
 	}); err != nil {
-		return changes, err
+		errs = append(errs, err)
 	}
+	return changes, errors.Join(errs...)
+}
 
-	if !eligibleAccount(app, user, now, criteria) {
-		return changes, nil
+// SeasonGrace is how long after a season ends it is still evaluated.
+const SeasonGrace = 3 * 24 * time.Hour
+
+// evaluateSeason issues one season's medals and supporter award, judged as of
+// at, and returns the user's summary for that season.
+func evaluateSeason(app core.App, user *core.Record, season Season, at time.Time, record func(award, seasonID string, tier Tier, meta map[string]any, perksUntil time.Time)) (Summary, error) {
+	criteria := CriteriaFor(season)
+	sum, err := LoadSummary(app, user.Id, season)
+	if err != nil {
+		return sum, err
 	}
-	if QualifiesSupporter(criteria, progress) {
-		snapshot := map[string]any{"criteria": criteria.Version, "progress": progress, "exp": sum.Exp}
-		if err := record(AwardSeasonSupporter, season.ID, TierBronze, snapshot, SupporterPerksUntil(season)); err != nil {
-			return changes, err
+	progress := sum.Progress(criteria)
+	for _, p := range progress {
+		if p.Tier > TierNone {
+			record(SeasonDomainAward(p.Domain), season.ID, p.Tier, map[string]any{"points": p.Points, "distinct": p.Distinct}, time.Time{})
 		}
 	}
-	return changes, nil
+	if eligibleAccount(app, user, at, criteria) && QualifiesSupporter(criteria, progress) {
+		snapshot := map[string]any{"criteria": criteria.Version, "progress": progress, "exp": sum.Exp}
+		record(AwardSeasonSupporter, season.ID, TierBronze, snapshot, SupporterPerksUntil(season))
+	}
+	return sum, nil
 }
 
 func eligibleAccount(app core.App, user *core.Record, now time.Time, c Criteria) bool {
@@ -200,11 +211,11 @@ func ReconcileAll(app core.App, now time.Time) (int, error) {
 	}
 	issued := 0
 	for _, id := range ids {
-		err := app.RunInTransaction(func(tx core.App) error {
-			changes, err := Evaluate(tx, id, now, true)
-			issued += len(changes)
-			return err
-		})
+		// No wrapping transaction: reads run outside the writer and each award
+		// is its own short write, so the pass never holds SQLite's writer for
+		// a whole user and a partial failure keeps what did succeed.
+		changes, err := Evaluate(app, id, now, true)
+		issued += len(changes)
 		if err != nil {
 			app.Logger().Error("award reconcile failed", slog.String("user", id), slog.String("error", err.Error()))
 		}

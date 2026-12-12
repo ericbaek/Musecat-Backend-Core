@@ -174,7 +174,11 @@ func awardBadge(rec *core.Record, seasonMedals []*core.Record) (NameBadge, bool)
 		b.Kind, b.rank = BadgeVeteran, rankVeteran
 	case award == AwardSeasonSupporter:
 		b.Kind, b.rank = BadgeSeasonSup, rankSeasonSup
-		b.Domain, b.Metal = trophyOf(seasonMedals)
+		criteria := CriteriaV1
+		if season, ok := ParseSeason(b.Season); ok {
+			criteria = CriteriaFor(season)
+		}
+		b.Domain, b.Metal = trophyOf(criteria, seasonMedals)
 	case strings.HasPrefix(award, seasonDomainPrefix):
 		b.Kind = BadgeSeason
 		b.Domain = strings.TrimPrefix(award, seasonDomainPrefix)
@@ -191,7 +195,10 @@ func awardBadge(rec *core.Record, seasonMedals []*core.Record) (NameBadge, bool)
 		b.rank = 60
 		if tier := rec.GetInt("tier"); f.Tiered() && tier >= 1 && tier <= len(f.Steps) {
 			b.Metal = metalForTier(Tier(tier))
-			b.Step = f.Steps[tier-1]
+			// A hidden feat's steps stay secret even on its earned badge.
+			if !f.Hidden {
+				b.Step = f.Steps[tier-1]
+			}
 			b.rank += metalRank(b.Metal)
 		}
 		b.Season = ""
@@ -233,8 +240,7 @@ func metaInt(rec *core.Record, key string) int {
 // trophyOf picks the season supporter trophy's domain and colour from that
 // season's medals: gold for the best gold in a domain where gold alone
 // qualifies, otherwise silver for the best silver or better.
-func trophyOf(medals []*core.Record) (string, string) {
-	criteria := CriteriaV1
+func trophyOf(criteria Criteria, medals []*core.Record) (string, string) {
 	type medal struct {
 		domain string
 		tier   int
