@@ -482,3 +482,62 @@ func TestLaunchPassAtMidnight(t *testing.T) {
 		t.Fatal("launch window open while disabled")
 	}
 }
+
+func TestCountryNameBadges(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+	countries := []string{"KR", "JP"}
+	awards.Configure(awards.Options{Countries: func(core.App, *core.Record) []string { return countries }})
+	t.Cleanup(func() { awards.Configure(awards.Options{}) })
+	now := time.Now()
+
+	fan := newUser(t, app, []string{"founding_supporter"}, 400)
+	if err := awards.Backfill(app); err != nil {
+		t.Fatal(err)
+	}
+	if err := awards.RefreshNameBadges(app, fan.Id, now); err != nil {
+		t.Fatal(err)
+	}
+	// Automatic: the primary country, then the supporter badge.
+	got := nameBadges(t, app, fan.Id)
+	if fmt.Sprint(badgeKinds(got)) != "[country founding_supporter]" || got[0].Country != "KR" || got[0].ID != "country:KR" {
+		t.Fatalf("auto = %+v", got)
+	}
+
+	// Picks mix countries and badges in any order.
+	user, _ := app.FindRecordById("user", fan.Id)
+	state, err := awards.LoadNameBadgeState(app, user, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var founding string
+	for _, b := range state.Candidates {
+		if b.Kind == awards.BadgeFounding {
+			founding = b.ID
+		}
+	}
+	if err := awards.SaveNamePicks(app, user, []string{founding, "country:JP", "country:KR"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got = nameBadges(t, app, fan.Id)
+	if len(got) != 3 || got[0].Kind != awards.BadgeFounding || got[1].Country != "JP" || got[2].Country != "KR" {
+		t.Fatalf("picked = %+v", got)
+	}
+
+	// A country no longer shown drops out; one never claimed is refused.
+	countries = []string{"KR"}
+	if err := awards.RefreshNameBadges(app, fan.Id, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := nameBadges(t, app, fan.Id); len(got) != 2 || got[1].Country != "KR" {
+		t.Fatalf("after removing JP = %+v", got)
+	}
+	user, _ = app.FindRecordById("user", fan.Id)
+	if err := awards.SaveNamePicks(app, user, []string{"country:US"}, now); err != awards.ErrUnknownNameBadge {
+		t.Fatalf("unclaimed country err = %v", err)
+	}
+	if n := awards.BadgeCount(app, fan.Id, now); n != 1 {
+		t.Fatalf("BadgeCount counts countries: %d", n)
+	}
+}

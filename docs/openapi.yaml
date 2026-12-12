@@ -5520,7 +5520,7 @@ paths:
                   type: array
                   nullable: true
                   items: { type: string }
-                  description: Badge ids in display order; null returns to the automatic choice. Staff and designer badges are pinned and cannot be picked.
+                  description: Badge ids in display order, including country:<CC> for one of the profile's shown countries; null returns to the automatic choice (primary country, then a supporter badge). Staff and designer badges are pinned and cannot be picked.
       responses:
         '200':
           description: The updated badge state.

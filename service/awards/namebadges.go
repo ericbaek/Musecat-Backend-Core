@@ -36,6 +36,7 @@ const (
 	BadgeSeasonSup   = AwardSeasonSupporter
 	BadgeSeason      = "season"
 	BadgeMilestone   = "milestone"
+	BadgeCountry     = "country" // a profile country, drawn as its flag
 )
 
 // Metals name a badge's colour. They follow the art, not the tier number: a
@@ -48,12 +49,14 @@ const (
 
 // NameBadge is one badge a client can draw without any other data.
 type NameBadge struct {
-	// ID is the user_award id, or "role:<kind>" for roles.
+	// ID is the user_award id, "role:<kind>" for roles or "country:<CC>".
 	ID     string `json:"id"`
 	Kind   string `json:"kind"`
 	Domain string `json:"domain,omitempty"`
 	Metal  string `json:"metal,omitempty"`
 	Season string `json:"season,omitempty"`
+	// Country is the ISO 3166-1 alpha-2 code of a country badge.
+	Country string `json:"country,omitempty"`
 	// Pinned badges always come first and cannot be hidden.
 	Pinned bool `json:"pinned,omitempty"`
 
@@ -73,6 +76,10 @@ func roleBadge(kind string) NameBadge {
 	b := NameBadge{ID: "role:" + kind, Kind: kind, rank: rankRole}
 	b.Pinned = kind == BadgeStaff || kind == BadgeDesigner
 	return b
+}
+
+func countryBadge(code string) NameBadge {
+	return NameBadge{ID: "country:" + code, Kind: BadgeCountry, Country: code, rank: rankCountry}
 }
 
 func metalForTier(t Tier) string {
@@ -105,6 +112,11 @@ func candidateBadges(app core.App, user *core.Record) ([]NameBadge, error) {
 			out = append(out, roleBadge(kind))
 		}
 	}
+	if options.Countries != nil {
+		for _, code := range options.Countries(app, user) {
+			out = append(out, countryBadge(code))
+		}
+	}
 	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err != nil {
 		return out, nil
 	}
@@ -130,6 +142,7 @@ func candidateBadges(app core.App, user *core.Record) ([]NameBadge, error) {
 // Ranks order badges: roles, supporters, then medals and milestones by metal.
 const (
 	rankRole      = 1000
+	rankCountry   = 950
 	rankVeteran   = 900
 	rankSeasonSup = 800
 	rankFounding  = 700
@@ -327,6 +340,13 @@ func ResolveNameBadges(candidates []NameBadge, picks []string, picked bool, now 
 		}
 		return clean(out)
 	}
+	// The primary country first, as the flag always sat next to the name.
+	for _, b := range candidates {
+		if b.Kind == BadgeCountry {
+			add(b)
+			break
+		}
+	}
 	if b, ok := autoSupporterBadge(candidates, now); ok {
 		add(b)
 	}
@@ -449,8 +469,8 @@ func rawJSON(rec *core.Record, field string) string {
 	}
 }
 
-// RefreshAllNameBadges recomputes every user who has a role or an award, and
-// anyone with stored badges that may need clearing.
+// RefreshAllNameBadges recomputes every user who has a role, an award or a
+// profile country, and anyone with stored badges that may need clearing.
 func RefreshAllNameBadges(app core.App, now time.Time) (int, error) {
 	col, err := app.FindCollectionByNameOrId("user")
 	if err != nil || col.Fields.GetByName(FieldNameBadges) == nil {
@@ -460,6 +480,9 @@ func RefreshAllNameBadges(app core.App, now time.Time) (int, error) {
 	q := "SELECT id FROM user WHERE (tags != '' AND tags != '[]' AND tags IS NOT NULL) OR (" + FieldNameBadges + " != '' AND " + FieldNameBadges + " != '[]' AND " + FieldNameBadges + " IS NOT NULL)"
 	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err == nil {
 		q += " OR id IN (SELECT user FROM " + CollectionUserAward + ") OR id IN (SELECT user FROM " + CollectionStaffRole + ") OR id IN (SELECT user FROM " + CollectionArcadeMember + ")"
+	}
+	if info, err := app.FindCollectionByNameOrId("user_info"); err == nil && info.Fields.GetByName("countries") != nil && info.Fields.GetByName("country_mode") != nil && info.Fields.GetByName("auto_primary_country") != nil {
+		q += " OR id IN (SELECT id FROM user_info WHERE COALESCE(country_mode, '') != 'off' AND ((countries != '' AND countries != '[]' AND countries IS NOT NULL) OR COALESCE(auto_primary_country, '') != ''))"
 	}
 	if err := app.DB().NewQuery(q).Column(&ids); err != nil {
 		return 0, err
@@ -483,6 +506,8 @@ type NameBadgeState struct {
 	Auto       bool        `json:"auto"`
 	Current    []NameBadge `json:"current"`
 	Max        int         `json:"max"`
+	// Launched tells clients to edit countries here rather than separately.
+	Launched bool `json:"launched"`
 }
 
 // LoadNameBadgeState returns user's badges, picks and current list.
@@ -496,6 +521,7 @@ func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBad
 		return state, err
 	}
 	picks, picked := NamePicks(user)
+	state.Launched = true
 	state.Candidates = clean(candidates)
 	if picked {
 		state.Picks = picks

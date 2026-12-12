@@ -19,6 +19,9 @@ import (
 type Options struct {
 	// IsActive reports whether the account is not withdrawn or banned.
 	IsActive func(app core.App, user *core.Record) bool
+	// Countries lists the countries a user shows publicly, primary first.
+	// They are offered as country badges; nil offers none.
+	Countries func(app core.App, user *core.Record) []string
 }
 
 var options Options

@@ -61,6 +61,28 @@ func RegisterHooks(app core.App) {
 	app.OnRecordAfterCreateSuccess(owned...).Bind(&hook.Handler[*core.RecordEvent]{Id: "nameBadgesCreate", Func: refresh})
 	app.OnRecordAfterUpdateSuccess(owned...).Bind(&hook.Handler[*core.RecordEvent]{Id: "nameBadgesUpdate", Func: refresh})
 	app.OnRecordAfterDeleteSuccess(owned...).Bind(&hook.Handler[*core.RecordEvent]{Id: "nameBadgesDelete", Func: refresh})
+	// Country edits (user_info shares the user's id) change country badges.
+	app.OnRecordAfterUpdateSuccess("user_info").Bind(&hook.Handler[*core.RecordEvent]{
+		Id: "nameBadgesCountries",
+		Func: func(e *core.RecordEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+			orig := e.Record.Original()
+			changed := false
+			for _, f := range []string{"countries", "country_mode", "auto_primary_country"} {
+				if rawJSON(orig, f) != rawJSON(e.Record, f) {
+					changed = true
+				}
+			}
+			if changed {
+				if err := RefreshNameBadges(e.App, e.Record.Id, Now()); err != nil {
+					e.App.Logger().Error("name badge refresh failed", slog.String("user", e.Record.Id), slog.String("error", err.Error()))
+				}
+			}
+			return nil
+		},
+	})
 	// Legacy tag edits change roles during the transition; recompute in place.
 	app.OnRecordUpdate("user").Bind(&hook.Handler[*core.RecordEvent]{
 		Id: "nameBadgesTags",

@@ -522,9 +522,12 @@ func RegisterDomainHooks(app core.App) {
 	arcadequery.RegisterCandidateSnapshotHooks(app)
 	userhandler.RegisterHooks(app)
 	appbeta.RegisterHooks(app)
-	awards.Configure(awards.Options{IsActive: func(app core.App, user *core.Record) bool {
-		return userhandler.CheckActiveUser(app, user) == nil
-	}})
+	awards.Configure(awards.Options{
+		IsActive: func(app core.App, user *core.Record) bool {
+			return userhandler.CheckActiveUser(app, user) == nil
+		},
+		Countries: userhandler.PublicProfileCountries,
+	})
 	awards.RegisterHooks(app)
 }
 
