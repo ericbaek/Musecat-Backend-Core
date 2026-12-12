@@ -107,6 +107,7 @@ func GetCatalog(re *core.RequestEvent) error {
 	return re.JSON(http.StatusOK, map[string]any{
 		"launch_at":          LaunchAt,
 		"launched":           Launched(now),
+		"open":               Open(),
 		"season":             season,
 		"next_season":        season.Next(),
 		"criteria":           CriteriaFor(season),
@@ -161,7 +162,7 @@ func GetUserAwards(re *core.RequestEvent) error {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "user not found"})
 	}
 	out := []AwardView{}
-	if Launched(Now()) || hasLegacySupporterTag(user) {
+	if Open() || hasLegacySupporterTag(user) {
 		recs, err := listAwards(re.App, userID, false)
 		if err != nil {
 			return re.InternalServerError("Failed to load awards.", err)
@@ -182,6 +183,7 @@ func GetMyAwards(re *core.RequestEvent) error {
 	criteria := CriteriaFor(season)
 	resp := map[string]any{
 		"launched": Launched(now),
+		"open":     Open(),
 		"season":   season,
 		"perks":    Perks(re.App, re.Auth, now),
 		"awards":   []AwardView{},

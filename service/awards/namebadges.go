@@ -457,7 +457,7 @@ func refreshRecord(app core.App, user *core.Record, now time.Time, save bool) er
 		return nil
 	}
 	badges := []NameBadge{}
-	if Launched(now) && !user.GetBool("withdrawn") {
+	if Open() && !user.GetBool("withdrawn") {
 		candidates, err := candidateBadges(app, user)
 		if err != nil {
 			return err
@@ -528,14 +528,14 @@ type NameBadgeState struct {
 	Auto       bool        `json:"auto"`
 	Current    []NameBadge `json:"current"`
 	Max        int         `json:"max"`
-	// Launched tells clients to edit countries here rather than separately.
-	Launched bool `json:"launched"`
+	// Open tells clients to edit countries here rather than separately.
+	Open bool `json:"open"`
 }
 
 // LoadNameBadgeState returns user's badges, picks and current list.
 func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBadgeState, error) {
 	state := NameBadgeState{Candidates: []NameBadge{}, Picks: []string{}, Current: []NameBadge{}, Max: MaxNameBadges}
-	if !Launched(now) {
+	if !Open() {
 		return state, nil
 	}
 	candidates, err := candidateBadges(app, user)
@@ -543,7 +543,7 @@ func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBad
 		return state, err
 	}
 	picks, picked := NamePicks(user)
-	state.Launched = true
+	state.Open = true
 	state.Candidates = clean(candidates)
 	if picked {
 		state.Picks = picks
@@ -603,9 +603,9 @@ func NameBadgesSQL(app core.App, alias string) string {
 }
 
 // BadgeCount is how many badges a user has earned (unrevoked awards with
-// artwork), as the profile collection counts them. Zero before launch.
+// artwork), as the profile collection counts them. Zero while closed.
 func BadgeCount(app core.App, userID string, now time.Time) int {
-	if !Launched(now) {
+	if !Open() {
 		return 0
 	}
 	recs, err := listAwards(app, userID, false)

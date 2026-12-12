@@ -1,11 +1,14 @@
 package awards
 
 import (
+	"database/sql"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync/atomic"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 
@@ -14,13 +17,12 @@ import (
 
 const (
 	ReconcileCronJobID = "__seasonAwardsReconcile__"
-	// 00:10 KST daily, and therefore ten minutes after launch on 2027-01-01.
+	// 00:10 KST daily, and therefore ten minutes after the first season starts.
 	ReconcileCronExprUTC = "10 15 * * *"
 
-	LaunchCronJobID = "__seasonAwardsLaunch__"
-	// LaunchWindow is how long after LaunchAt a starting server still runs the
-	// launch pass, so a restart around midnight does not miss it.
-	LaunchWindow = time.Hour
+	// OpenCronJobID runs the first reconcile soon after the collection is
+	// deployed, so existing records show as badges without waiting for 00:10.
+	OpenCronJobID = "__seasonAwardsOpen__"
 )
 
 // RegisterHooks evaluates a user's awards once each new ledger row is
@@ -35,7 +37,7 @@ func RegisterHooks(app core.App) {
 				return err
 			}
 			now := Now()
-			if !Launched(now) {
+			if !Open() {
 				return nil
 			}
 			userID := e.Record.GetString("user")
@@ -99,8 +101,9 @@ func RegisterHooks(app core.App) {
 	})
 }
 
-// RegisterReconcileCron runs ReconcileAll daily, and the launch pass at
-// LaunchAt so badges switch on at midnight rather than at the 00:10 run.
+// RegisterReconcileCron runs ReconcileAll daily, and once a minute after
+// start if no lifetime award exists yet: the pass that fills the collection
+// from past records the first time it is deployed.
 func RegisterReconcileCron(app core.App) {
 	if rehearsalOffset != "" {
 		app.Logger().Warn("season awards clock shifted for rehearsal", slog.String("offset", rehearsalOffset), slog.Time("now", Now()))
@@ -110,32 +113,48 @@ func RegisterReconcileCron(app core.App) {
 	}); err != nil {
 		app.Logger().Error("register season award reconcile cron failed", slog.String("error", err.Error()))
 	}
-	if !InLaunchWindow(Now()) && Launched(Now()) {
-		return // launched long ago: the daily run covers it
+	if !Open() {
+		return
 	}
+	// The database is not ready while hooks are registered: check on the
+	// first tick instead.
 	var done atomic.Bool
-	if err := app.Cron().Add(LaunchCronJobID, "* * * * *", func() {
-		now := Now()
-		if done.Load() || !InLaunchWindow(now) {
-			if now.Sub(LaunchAt) >= LaunchWindow {
-				app.Cron().Remove(LaunchCronJobID)
-			}
+	if err := app.Cron().Add(OpenCronJobID, "* * * * *", func() {
+		if !done.CompareAndSwap(false, true) {
 			return
 		}
-		done.Store(true)
-		app.Logger().Info("season awards launch pass started")
-		reconcileAndRefresh(app, now)
-		app.Cron().Remove(LaunchCronJobID)
+		app.Cron().Remove(OpenCronJobID)
+		if !Open() || Filled(app) {
+			return
+		}
+		app.Logger().Info("season awards open pass started")
+		reconcileAndRefresh(app, Now())
 	}); err != nil {
-		app.Logger().Error("register season award launch cron failed", slog.String("error", err.Error()))
+		app.Logger().Error("register season award open cron failed", slog.String("error", err.Error()))
 	}
 }
 
-// InLaunchWindow reports whether t is within LaunchWindow after LaunchAt and
-// the system is on.
-func InLaunchWindow(t time.Time) bool {
-	d := t.Sub(LaunchAt)
-	return d >= 0 && d < LaunchWindow && Launched(t)
+// Filled reports whether any lifetime award (milestone or feat) has been
+// issued, that is whether the collection was reconciled at least once. An
+// error counts as filled: the daily run still covers it.
+func Filled(app core.App) bool {
+	keys := []any{}
+	for _, m := range Milestones {
+		keys = append(keys, m.Key)
+	}
+	for _, f := range Feats {
+		keys = append(keys, f.Key)
+	}
+	var id string
+	err := app.DB().Select("id").From(CollectionUserAward).
+		Where(dbx.In("award", keys...)).Limit(1).Row(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		slog.Warn("awards: filled check", "error", err)
+	}
+	return true
 }
 
 func reconcileAndRefresh(app core.App, now time.Time) {
@@ -150,7 +169,7 @@ func reconcileAndRefresh(app core.App, now time.Time) {
 		return
 	}
 	app.Logger().Info("season award reconcile finished", slog.Int("changes", issued))
-	// Default badges depend on time (perks end), and launch turns them on.
+	// Default badges depend on time (perks end, the first season).
 	if n, err := RefreshAllNameBadges(app, now); err != nil {
 		app.Logger().Error("name badge refresh failed", slog.Int("users", n), slog.String("error", err.Error()))
 	}

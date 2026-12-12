@@ -36,12 +36,14 @@ type TierChange struct {
 	Tier   Tier   `json:"tier"`
 }
 
-// Evaluate brings one user's awards up to date for the season containing now.
+// Evaluate brings one user's awards up to date: lifetime milestones and feats
+// once the collection is open, and the season containing now once seasons
+// have started.
 // Tiers only rise: points later lost (a deleted report, a revoked reaction) do
 // not take back an award. Revoked rows are never re-issued. quiet marks awards
 // found by the bulk reconcile, which the app summarizes instead of celebrating.
 func Evaluate(app core.App, userID string, now time.Time, quiet bool) ([]TierChange, error) {
-	if !Launched(now) {
+	if !Open() {
 		return nil, nil
 	}
 	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err != nil {
@@ -69,7 +71,13 @@ func Evaluate(app core.App, userID string, now time.Time, quiet bool) ([]TierCha
 		}
 	}
 
-	sum, err := evaluateSeason(app, user, season, now, record)
+	var sum Summary
+	if Launched(now) {
+		sum, err = evaluateSeason(app, user, season, now, record)
+	} else {
+		// Before the first season only the lifetime totals matter.
+		sum, err = LoadSummary(app, user.Id, season)
+	}
 	if err != nil {
 		return changes, err
 	}
@@ -199,10 +207,10 @@ func parseLedgerTime(s string) (time.Time, error) {
 }
 
 // ReconcileAll re-evaluates every user with ledger activity, quietly. It runs
-// daily and once right after launch, so a missed hook or a late deploy only
-// delays awards instead of losing them.
+// daily and once when the collection first opens, so a missed hook or a late
+// deploy only delays awards instead of losing them.
 func ReconcileAll(app core.App, now time.Time) (int, error) {
-	if !Launched(now) {
+	if !Open() {
 		return 0, nil
 	}
 	var ids []string

@@ -1,5 +1,7 @@
 // Package awards runs the seasonal supporter program and the profile award
-// collection that replaced the founding-supporter tag flow on 2027-01-01 KST.
+// collection. The collection (milestones, feats, name badges) opens as soon as
+// it is deployed; seasons, and with them the supporter program that replaces
+// the founding-supporter tags, start on 2027-01-01 KST.
 //
 // Seasons are calendar half-years in KST. Domain points are the net XP a user
 // earned in one season, grouped by the user_level_log kind prefix, so a season
@@ -16,8 +18,9 @@ import (
 
 var kst = time.FixedZone("KST", 9*60*60)
 
-// LaunchAt is when the seasonal system replaces the founding-supporter tags.
-// Before it, perks keep their legacy tag behaviour and nothing is evaluated.
+// LaunchAt is when the first season (2027 S1) starts and the seasonal
+// supporter program replaces the founding-supporter tags. Before it, perks keep
+// their legacy tag behaviour and no season medal is issued.
 var LaunchAt = time.Date(2027, time.January, 1, 0, 0, 0, 0, kst)
 
 // FoundingPerksEnd is when founding supporters' perks end; their badge stays.
@@ -42,17 +45,24 @@ func init() {
 	Now = func() time.Time { return time.Now().Add(d) }
 }
 
-// PreviewEnv opens the system before LaunchAt for local review. Never set it in
-// production: it would issue awards and switch perks early.
+// PreviewEnv starts seasons before LaunchAt for local review. Never set it in
+// production: it would issue season medals and switch perks early.
 const PreviewEnv = "MUSECAT_SEASON_AWARDS_PREVIEW"
 
-// DisableEnv hides and stops the system after launch without touching data;
-// perks fall back to the legacy tags until it is removed again.
+// DisableEnv hides and stops the whole system without touching data; perks
+// fall back to the legacy tags until it is removed again.
 const DisableEnv = "MUSECAT_SEASON_AWARDS"
 
-// Launched reports whether the seasonal system is active at t.
+// Open reports whether the award collection is on: milestones, feats and name
+// badges are issued and shown from the first deploy, ahead of the seasons.
+func Open() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv(DisableEnv)), "off")
+}
+
+// Launched reports whether seasons have started at t: season medals, the
+// season supporter award and award-based perks.
 func Launched(t time.Time) bool {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv(DisableEnv)), "off") {
+	if !Open() {
 		return false
 	}
 	if os.Getenv(PreviewEnv) == "1" {
