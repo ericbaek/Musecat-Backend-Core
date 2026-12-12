@@ -109,7 +109,7 @@ func RegisterReconcileCron(app core.App) {
 		app.Logger().Warn("season awards clock shifted for rehearsal", slog.String("offset", rehearsalOffset), slog.Time("now", Now()))
 	}
 	if err := app.Cron().Add(ReconcileCronJobID, ReconcileCronExprUTC, func() {
-		reconcileAndRefresh(app, Now())
+		reconcileAndRefresh(app, Now(), true)
 	}); err != nil {
 		app.Logger().Error("register season award reconcile cron failed", slog.String("error", err.Error()))
 	}
@@ -128,7 +128,8 @@ func RegisterReconcileCron(app core.App) {
 			return
 		}
 		app.Logger().Info("season awards open pass started")
-		reconcileAndRefresh(app, Now())
+		// Not quiet: the level page shows these as one "new badges" sheet.
+		reconcileAndRefresh(app, Now(), false)
 	}); err != nil {
 		app.Logger().Error("register season award open cron failed", slog.String("error", err.Error()))
 	}
@@ -157,13 +158,13 @@ func Filled(app core.App) bool {
 	return true
 }
 
-func reconcileAndRefresh(app core.App, now time.Time) {
+func reconcileAndRefresh(app core.App, now time.Time, quiet bool) {
 	// Tags granted after the migration (founding supporters, roles) still
 	// become records; Backfill skips what already exists.
 	if err := Backfill(app); err != nil {
 		app.Logger().Error("season award backfill failed", slog.String("error", err.Error()))
 	}
-	issued, err := ReconcileAll(app, now)
+	issued, err := ReconcileAll(app, now, quiet)
 	if err != nil {
 		app.Logger().Error("season award reconcile failed", slog.String("error", err.Error()))
 		return

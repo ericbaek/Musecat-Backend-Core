@@ -206,10 +206,12 @@ func parseLedgerTime(s string) (time.Time, error) {
 	return dt.Time(), err
 }
 
-// ReconcileAll re-evaluates every user with ledger activity, quietly. It runs
-// daily and once when the collection first opens, so a missed hook or a late
-// deploy only delays awards instead of losing them.
-func ReconcileAll(app core.App, now time.Time) (int, error) {
+// ReconcileAll re-evaluates every user with ledger activity. It runs daily and
+// once when the collection first opens, so a missed hook or a late deploy only
+// delays awards instead of losing them. The daily run is quiet (marked seen);
+// the first pass is not, so existing users find what their past records earned
+// waiting for them on the level page.
+func ReconcileAll(app core.App, now time.Time, quiet bool) (int, error) {
 	if !Open() {
 		return 0, nil
 	}
@@ -222,7 +224,7 @@ func ReconcileAll(app core.App, now time.Time) (int, error) {
 		// No wrapping transaction: reads run outside the writer and each award
 		// is its own short write, so the pass never holds SQLite's writer for
 		// a whole user and a partial failure keeps what did succeed.
-		changes, err := Evaluate(app, id, now, true)
+		changes, err := Evaluate(app, id, now, quiet)
 		issued += len(changes)
 		if err != nil {
 			app.Logger().Error("award reconcile failed", slog.String("user", id), slog.String("error", err.Error()))

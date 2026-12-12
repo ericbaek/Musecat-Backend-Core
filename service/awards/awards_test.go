@@ -773,3 +773,30 @@ func TestTieredAndCalendarFeats(t *testing.T) {
 		}
 	}
 }
+
+// The first pass leaves what past records earned unseen, for the level page's
+// "new badges" sheet; the daily pass stays quiet.
+func TestFirstReconcileIsNotQuiet(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	early := newUser(t, app, nil, 30)
+	later := newUser(t, app, nil, 30)
+	now := awards.LaunchAt.Add(-14 * 24 * time.Hour)
+	for i := 0; i < 12; i++ {
+		grant(t, app, early.Id, fmt.Sprintf("xp:arcade-public:e%d", i), 5)
+	}
+	if _, err := awards.ReconcileAll(app, now, false); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		grant(t, app, later.Id, fmt.Sprintf("xp:arcade-public:l%d", i), 5)
+	}
+	if _, err := awards.ReconcileAll(app, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if rec := award(t, app, early.Id, "milestone_pioneer", ""); rec == nil || !rec.GetDateTime("seen_at").IsZero() || rec.GetBool("quiet") {
+		t.Fatal("first pass award must wait unseen")
+	}
+	if rec := award(t, app, later.Id, "milestone_pioneer", ""); rec == nil || rec.GetDateTime("seen_at").IsZero() {
+		t.Fatal("daily pass award must be marked seen")
+	}
+}
