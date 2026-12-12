@@ -195,10 +195,8 @@ func awardBadge(rec *core.Record, seasonMedals []*core.Record) (NameBadge, bool)
 		b.rank = 60
 		if tier := rec.GetInt("tier"); f.Tiered() && tier >= 1 && tier <= len(f.Steps) {
 			b.Metal = metalForTier(Tier(tier))
-			// A hidden feat's steps stay secret even on its earned badge.
-			if !f.Hidden {
-				b.Step = f.Steps[tier-1]
-			}
+			// Earned, so its step is no secret: the summary names it.
+			b.Step = f.Steps[tier-1]
 			b.rank += metalRank(b.Metal)
 		}
 		b.Season = ""

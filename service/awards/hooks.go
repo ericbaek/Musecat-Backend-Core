@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
@@ -117,14 +118,16 @@ func RegisterReconcileCron(app core.App) {
 		return
 	}
 	// The database is not ready while hooks are registered: check on the
-	// first tick instead.
+	// first tick instead. Rows the XP hook issues after this start do not
+	// count, or one grant in the first minute would skip the whole pass.
+	boot := types.NowDateTime()
 	var done atomic.Bool
 	if err := app.Cron().Add(OpenCronJobID, "* * * * *", func() {
 		if !done.CompareAndSwap(false, true) {
 			return
 		}
 		app.Cron().Remove(OpenCronJobID)
-		if !Open() || Filled(app) {
+		if !Open() || FilledBefore(app, boot) {
 			return
 		}
 		app.Logger().Info("season awards open pass started")
@@ -135,10 +138,10 @@ func RegisterReconcileCron(app core.App) {
 	}
 }
 
-// Filled reports whether any lifetime award (milestone or feat) has been
-// issued, that is whether the collection was reconciled at least once. An
-// error counts as filled: the daily run still covers it.
-func Filled(app core.App) bool {
+// FilledBefore reports whether any lifetime award (milestone or feat) was
+// created before t, that is whether an earlier start already reconciled the
+// collection. An error counts as filled: the daily run still covers it.
+func FilledBefore(app core.App, t types.DateTime) bool {
 	keys := []any{}
 	for _, m := range Milestones {
 		keys = append(keys, m.Key)
@@ -148,7 +151,9 @@ func Filled(app core.App) bool {
 	}
 	var id string
 	err := app.DB().Select("id").From(CollectionUserAward).
-		Where(dbx.In("award", keys...)).Limit(1).Row(&id)
+		Where(dbx.In("award", keys...)).
+		AndWhere(dbx.NewExp("created < {:t}", dbx.Params{"t": t.String()})).
+		Limit(1).Row(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}

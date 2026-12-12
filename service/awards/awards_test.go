@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
@@ -463,6 +464,14 @@ func TestOpenPass(t *testing.T) {
 	if run == nil {
 		t.Fatal("open pass not registered on the first start")
 	}
+	// The XP hook issues a lifetime award in the first minute: the pass
+	// must still run.
+	other := newUser(t, app, nil, 400)
+	if _, err := app.DB().NewQuery("INSERT INTO " + awards.CollectionUserAward +
+		" (id, user, award, season, tier, created) VALUES ('openpasshook001', {:u}, 'feat_night_owl', '', 1, {:c})").
+		Bind(dbx.Params{"u": other.Id, "c": types.NowDateTime().Add(time.Second).String()}).Execute(); err != nil {
+		t.Fatal(err)
+	}
 	run()
 	if openJob() != nil {
 		t.Fatal("open pass still registered after it ran")
@@ -487,7 +496,7 @@ func TestOpenPass(t *testing.T) {
 		Bind(dbx.Params{"u": fan.Id}).Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !awards.Filled(app) {
+	if !awards.FilledBefore(app, types.NowDateTime().Add(time.Hour)) {
 		t.Fatal("a feat award fills the collection")
 	}
 	late := newUser(t, app, []string{"founding_supporter"}, 400)
@@ -639,8 +648,8 @@ func TestFeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range state.Candidates {
-		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" && (b.Step != 0 || b.Metal != "bronze") {
-			t.Fatalf("hidden feat badge leaks its step: %+v", b)
+		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" && (b.Step != 1 || b.Metal != "bronze") {
+			t.Fatalf("earned hidden feat badge must name its step: %+v", b)
 		}
 	}
 	// Only hidden feats someone holds are discovered.

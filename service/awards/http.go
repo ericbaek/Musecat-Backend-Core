@@ -436,7 +436,7 @@ func GetNameBadges(re *core.RequestEvent) error {
 // SaveNameBadges stores the badges shown next to the nickname. A null picks
 // value returns to the automatic choice.
 func SaveNameBadges(re *core.RequestEvent) error {
-	if !Launched(Now()) {
+	if !Open() {
 		return re.JSON(http.StatusConflict, map[string]any{"error": "badges are not open yet"})
 	}
 	var body struct {

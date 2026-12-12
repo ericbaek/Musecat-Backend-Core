@@ -177,8 +177,10 @@ func raiseTier(app core.App, userID, award, season string, tier Tier, meta map[s
 	meta["tier_history"] = history
 	rec.Set("tier", int(tier))
 	rec.Set("meta", meta)
-	rec.Set("quiet", quiet)
-	if quiet {
+	// A quiet raise must not swallow a celebration still waiting.
+	waiting := !rec.IsNew() && rec.GetDateTime("seen_at").IsZero()
+	rec.Set("quiet", quiet && !waiting)
+	if quiet && !waiting {
 		rec.Set("seen_at", now)
 	} else {
 		rec.Set("seen_at", "")
