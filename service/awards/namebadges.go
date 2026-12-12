@@ -57,6 +57,8 @@ type NameBadge struct {
 	Season string `json:"season,omitempty"`
 	// Country is the ISO 3166-1 alpha-2 code of a country badge.
 	Country string `json:"country,omitempty"`
+	// Step is the threshold a tiered feat's tier stands for, e.g. 3 countries.
+	Step int `json:"step,omitempty"`
 	// Pinned badges always come first and cannot be hidden.
 	Pinned bool `json:"pinned,omitempty"`
 
@@ -179,6 +181,20 @@ func awardBadge(rec *core.Record, seasonMedals []*core.Record) (NameBadge, bool)
 		b.Metal = metalForTier(Tier(rec.GetInt("tier")))
 		b.rank = 100 + metalRank(b.Metal)
 		b.points = metaInt(rec, "points")
+	case strings.HasPrefix(award, featPrefix):
+		f, ok := featByKey(award)
+		if !ok {
+			return b, false
+		}
+		b.Kind = BadgeFeat
+		b.Domain = strings.TrimPrefix(award, featPrefix)
+		b.rank = 60
+		if tier := rec.GetInt("tier"); f.Tiered() && tier >= 1 && tier <= len(f.Steps) {
+			b.Metal = metalForTier(Tier(tier))
+			b.Step = f.Steps[tier-1]
+			b.rank += metalRank(b.Metal)
+		}
+		b.Season = ""
 	default:
 		m, ok := milestoneByKey(award)
 		if !ok {

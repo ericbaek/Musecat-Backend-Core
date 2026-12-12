@@ -1,6 +1,7 @@
 package awards_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -539,5 +540,157 @@ func TestCountryNameBadges(t *testing.T) {
 	}
 	if n := awards.BadgeCount(app, fan.Id, now); n != 1 {
 		t.Fatalf("BadgeCount counts countries: %d", n)
+	}
+}
+
+func TestFeats(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	user := newUser(t, app, nil, 400)
+	other := newUser(t, app, nil, 400)
+	exec := func(q string, p dbx.Params) {
+		t.Helper()
+		if _, err := app.DB().NewQuery(q).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arcade := func(id, country, tz string, closed bool) {
+		exec("INSERT INTO arcade (id, country, timezone, closed) VALUES ({:id}, {:c}, {:tz}, {:closed})",
+			dbx.Params{"id": id, "c": country, "tz": tz, "closed": closed})
+	}
+	n := 0
+	visit := func(u, a, at string) {
+		n++
+		exec("INSERT INTO arcade_visit (id, user, arcade, visit_day, visited_at) VALUES ({:id}, {:u}, {:a}, {:d}, {:at})",
+			dbx.Params{"id": fmt.Sprintf("featvisit%06d", n), "u": u, "a": a, "d": at[:10], "at": at})
+	}
+	arcade("featarcadeseoul", "KR", "Asia/Seoul", false)
+	arcade("featarcadebusan", "KR", "Asia/Seoul", false)
+	arcade("featarcadetokyo", "JP", "Asia/Tokyo", false)
+	arcade("featarcadeshut1", "KR", "", true)
+
+	// 11:00 KST, before anyone else: a first step, not a night owl.
+	visit(user.Id, "featarcadeseoul", "2026-03-01 02:00:00.000Z")
+	visit(other.Id, "featarcadeseoul", "2026-03-02 02:00:00.000Z")
+	for _, f := range []string{"night_owl", "border", "triple", "countdown", "last_witness", "regular"} {
+		if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+			t.Fatal(err)
+		}
+		if award(t, app, user.Id, "feat_"+f, "") != nil {
+			t.Fatalf("feat_%s issued too early", f)
+		}
+	}
+	if award(t, app, user.Id, "feat_first_step", "") == nil {
+		t.Fatal("first verified visitor earns first_step")
+	}
+
+	visit(user.Id, "featarcadebusan", "2026-03-05 17:30:00.000Z") // 02:30 KST
+	visit(user.Id, "featarcadetokyo", "2026-03-06 03:00:00.000Z")
+	visit(user.Id, "featarcadeseoul", "2026-03-06 05:00:00.000Z")
+	visit(user.Id, "featarcadebusan", "2026-03-06 07:00:00.000Z")
+	visit(user.Id, "featarcadeshut1", "2026-04-01 05:00:00.000Z")
+	visit(other.Id, "featarcadeshut1", "2026-04-20 05:00:00.000Z")
+	visit(user.Id, "featarcadeseoul", "2026-12-31 14:30:00.000Z") // 23:30 KST
+	changes, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"night_owl", "border", "triple", "countdown", "last_witness"} {
+		if award(t, app, user.Id, "feat_"+f, "") == nil {
+			t.Fatalf("feat_%s not issued; changes %v", f, changes)
+		}
+	}
+	if award(t, app, user.Id, "feat_regular", "") != nil {
+		t.Fatal("regular needs 30 days at one arcade")
+	}
+	if award(t, app, other.Id, "feat_first_step", "") != nil {
+		t.Fatal("second visitor is not a first step")
+	}
+}
+
+func TestTieredAndCalendarFeats(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	user := newUser(t, app, nil, 400)
+	exec := func(q string, p dbx.Params) {
+		t.Helper()
+		if _, err := app.DB().NewQuery(q).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arcade := func(id, country, lat, lon string) {
+		exec("INSERT INTO arcade_basic (id, arcade, location) VALUES ({:b}, {:id}, {:loc})",
+			dbx.Params{"b": "b" + id[1:], "id": id, "loc": `{"lat":` + lat + `,"lon":` + lon + `}`})
+		exec("INSERT INTO arcade (id, country, timezone, basic, public) VALUES ({:id}, {:c}, 'Asia/Seoul', {:b}, 1)",
+			dbx.Params{"id": id, "c": country, "b": "b" + id[1:]})
+	}
+	n := 0
+	visit := func(a, at string) {
+		n++
+		exec("INSERT INTO arcade_visit (id, user, arcade, visit_day, visited_at) VALUES ({:id}, {:u}, {:a}, {:d}, {:at})",
+			dbx.Params{"id": fmt.Sprintf("tiervisit%06d", n), "u": user.Id, "a": a, "d": at[:10], "at": at})
+	}
+	arcade("aseoul000000001", "KR", "37.5", "127.0")
+	arcade("atokyo000000001", "JP", "35.7", "139.7")
+	arcade("ataipei00000001", "TW", "25.0", "121.5")
+
+	// Home in Seoul; a Friday the 13th (KST) in Tokyo, 1,150 km away.
+	visit("aseoul000000001", "2026-03-02 03:00:00.000Z")
+	visit("aseoul000000001", "2026-03-03 03:00:00.000Z")
+	visit("atokyo000000001", "2026-03-13 03:00:00.000Z")
+	if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+		t.Fatal(err)
+	}
+	tier := func(f string) int {
+		t.Helper()
+		if rec := award(t, app, user.Id, "feat_"+f, ""); rec != nil {
+			return rec.GetInt("tier")
+		}
+		return 0
+	}
+	if tier("border") != 1 || tier("friday13") != 1 || tier("expedition") != 3 {
+		t.Fatalf("border %d friday13 %d expedition %d", tier("border"), tier("friday13"), tier("expedition"))
+	}
+	if tier("xmas") != 0 {
+		t.Fatal("no Christmas visit yet")
+	}
+
+	// A third country raises the same badge to silver; Christmas Eve in Taipei.
+	visit("ataipei00000001", "2026-12-24 03:00:00.000Z")
+	if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+		t.Fatal(err)
+	}
+	if tier("border") != 2 || tier("xmas") != 1 {
+		t.Fatalf("border %d xmas %d", tier("border"), tier("xmas"))
+	}
+	rec, err := app.FindRecordById("user", user.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := awards.LoadNameBadgeState(app, rec, awards.LaunchAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, b := range state.Candidates {
+		if b.Kind == awards.BadgeFeat && b.Domain == "border" {
+			found = b.Metal == "silver" && b.Step == 3
+		}
+	}
+	if !found {
+		t.Fatalf("border badge should be silver at 3 countries: %+v", state.Candidates)
+	}
+
+	raw, err := json.Marshal(awards.Feats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	_ = json.Unmarshal(raw, &list)
+	for _, f := range list {
+		if f["hidden"] == true && f["steps"] != nil {
+			t.Fatalf("hidden feat %v leaks its steps", f["key"])
+		}
+		if f["key"] == "feat_border" && fmt.Sprint(f["steps"]) != "[2 3 5]" {
+			t.Fatalf("border steps = %v", f["steps"])
+		}
 	}
 }

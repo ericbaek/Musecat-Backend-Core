@@ -110,6 +110,7 @@ func GetCatalog(re *core.RequestEvent) error {
 		"next_season":        season.Next(),
 		"criteria":           CriteriaFor(season),
 		"milestones":         Milestones,
+		"feats":              Feats,
 		"founding_perks_end": FoundingPerksEnd,
 		"supporter_awards":   []string{AwardFoundingSupporter, AwardSeasonSupporter, AwardVeteranSupporter},
 	})
@@ -172,6 +173,7 @@ func GetMyAwards(re *core.RequestEvent) error {
 	}
 	resp["progress"] = progress
 	resp["lifetime"] = sum.Lifetime
+	resp["feat_values"] = FeatValues(re.App, re.Auth.Id, &sum)
 	resp["supporter"] = map[string]any{
 		"qualified":         QualifiesSupporter(criteria, progress),
 		"silvers":           silvers,

@@ -91,6 +91,12 @@ func Evaluate(app core.App, userID string, now time.Time, quiet bool) ([]TierCha
 		}
 	}
 
+	if err := evaluateFeats(app, userID, &sum, func(award string, tier Tier, value int) error {
+		return record(award, "", tier, map[string]any{"value": value}, time.Time{})
+	}); err != nil {
+		return changes, err
+	}
+
 	if !eligibleAccount(app, user, now, criteria) {
 		return changes, nil
 	}

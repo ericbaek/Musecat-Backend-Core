@@ -5440,7 +5440,7 @@ paths:
       description: Public. Clients render season progress and award galleries from this instead of hard-coding thresholds.
       responses:
         '200':
-          description: Current season, its fixed criteria version, milestones and launch time.
+          description: Current season, its fixed criteria version, milestones, feats (fun badges; hidden ones carry no condition) and launch time.
           content:
             application/json:
               schema:
