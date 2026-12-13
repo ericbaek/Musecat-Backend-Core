@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -263,11 +264,11 @@ func MarkAwardsSeen(re *core.RequestEvent) error {
 	return re.JSON(http.StatusOK, map[string]any{"marked": marked})
 }
 
-// ListRecentSupporterAwards serves automatic supporter issuances for staff
-// audit, with simple abuse signals.
+// ListRecentSupporterAwards serves supporter issuances and staff-granted
+// badges for staff audit, with simple abuse signals.
 func ListRecentSupporterAwards(re *core.RequestEvent) error {
-	recs, err := re.App.FindRecordsByFilter(CollectionUserAward, "award = {:season} || award = {:veteran}", "-earned_at", 200, 0,
-		dbx.Params{"season": AwardSeasonSupporter, "veteran": AwardVeteranSupporter})
+	recs, err := re.App.FindRecordsByFilter(CollectionUserAward, "award = {:season} || award = {:veteran} || award = {:developer}", "-earned_at", 200, 0,
+		dbx.Params{"season": AwardSeasonSupporter, "veteran": AwardVeteranSupporter, "developer": AwardDeveloper})
 	if err != nil {
 		return re.InternalServerError("Failed to load awards.", err)
 	}
@@ -351,28 +352,36 @@ func RevokeAward(re *core.RequestEvent) error {
 	return re.JSON(http.StatusOK, map[string]any{"award": viewOf(rec, true)})
 }
 
-// GrantVeteranAward issues the invite-only veteran supporter award. Staff pick
-// recipients by internal criteria that are not published; the note stays in
-// meta, which only staff views include.
-func GrantVeteranAward(re *core.RequestEvent) error {
+// GrantAward issues a staff-picked badge: the invite-only veteran supporter
+// trophy (the crown) or the developer badge. Staff pick recipients by internal
+// criteria; the note stays in meta, which only staff views include. user is an
+// id or a username.
+func GrantAward(re *core.RequestEvent) error {
 	var body struct {
-		User string `json:"user"`
-		Note string `json:"note"`
+		User  string `json:"user"`
+		Award string `json:"award"`
+		Note  string `json:"note"`
 	}
 	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 	}
-	body.User = strings.TrimSpace(body.User)
+	body.User = strings.TrimPrefix(strings.TrimSpace(body.User), "@")
 	body.Note = strings.TrimSpace(body.Note)
+	award := strings.TrimSpace(body.Award)
+	if award == "" {
+		award = AwardVeteranSupporter
+	}
 	if body.User == "" || body.Note == "" {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "user and note are required"})
 	}
-	rec, err := GrantVeteran(re.App, body.User, re.Auth.Id, body.Note)
+	rec, err := GrantManual(re.App, body.User, award, re.Auth.Id, body.Note)
 	switch {
+	case errors.Is(err, ErrNotGrantable):
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "award cannot be granted by staff"})
 	case errors.Is(err, ErrUserNotFound):
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "user not found"})
-	case errors.Is(err, ErrAlreadyVeteran):
-		return re.JSON(http.StatusConflict, map[string]any{"error": "already a veteran supporter"})
+	case errors.Is(err, ErrAlreadyGranted):
+		return re.JSON(http.StatusConflict, map[string]any{"error": "already granted"})
 	case err != nil:
 		return re.InternalServerError("Failed to grant award.", err)
 	}
@@ -381,22 +390,39 @@ func GrantVeteranAward(re *core.RequestEvent) error {
 
 var (
 	ErrUserNotFound   = errors.New("user not found")
-	ErrAlreadyVeteran = errors.New("already a veteran supporter")
+	ErrAlreadyGranted = errors.New("award already granted")
+	ErrNotGrantable   = errors.New("award cannot be granted by staff")
+	// ErrAlreadyVeteran is kept for callers of GrantVeteran.
+	ErrAlreadyVeteran = ErrAlreadyGranted
 )
 
-// GrantVeteran records an invitation to the veteran supporter award. A revoked
-// invitation can be granted again; an active one cannot.
+// ManualAwards are the awards only staff grant.
+var ManualAwards = []string{AwardVeteranSupporter, AwardDeveloper}
+
+// GrantVeteran records an invitation to the veteran supporter award.
 func GrantVeteran(app core.App, userID, staffID, note string) (*core.Record, error) {
-	user, err := app.FindRecordById("user", userID)
+	return GrantManual(app, userID, AwardVeteranSupporter, staffID, note)
+}
+
+// GrantManual records a staff grant of one of ManualAwards. A revoked grant
+// can be made again; an active one cannot. userRef is an id or a username.
+func GrantManual(app core.App, userRef, award, staffID, note string) (*core.Record, error) {
+	if !slices.Contains(ManualAwards, award) {
+		return nil, ErrNotGrantable
+	}
+	user, err := app.FindRecordById("user", userRef)
+	if err != nil {
+		user, err = app.FindFirstRecordByData("user", "username", userRef)
+	}
 	if err != nil || user.GetBool("withdrawn") {
 		return nil, ErrUserNotFound
 	}
-	rec, err := findAward(app, user.Id, AwardVeteranSupporter, "")
+	rec, err := findAward(app, user.Id, award, "")
 	if err != nil {
 		return nil, err
 	}
 	if rec != nil && rec.GetDateTime("revoked_at").IsZero() {
-		return nil, ErrAlreadyVeteran
+		return nil, ErrAlreadyGranted
 	}
 	if rec == nil {
 		col, err := app.FindCollectionByNameOrId(CollectionUserAward)
@@ -405,18 +431,23 @@ func GrantVeteran(app core.App, userID, staffID, note string) (*core.Record, err
 		}
 		rec = core.NewRecord(col)
 		rec.Set("user", user.Id)
-		rec.Set("award", AwardVeteranSupporter)
+		rec.Set("award", award)
 		rec.Set("season", "")
 	}
+	now := Now()
 	rec.Set("source", SourceManual)
 	rec.Set("tier", int(TierBronze))
-	rec.Set("earned_at", Now())
+	rec.Set("earned_at", now)
 	rec.Set("perks_until", "")
 	rec.Set("revoked_at", "")
 	rec.Set("revoked_by", "")
 	rec.Set("revoke_reason", "")
 	rec.Set("quiet", false)
 	rec.Set("seen_at", "")
+	if award == AwardDeveloper {
+		// A role badge: it shows next to the nickname with no unlock stage.
+		rec.Set("seen_at", now)
+	}
 	rec.Set("meta", map[string]any{"invited_by": staffID, "note": note})
 	if err := app.Save(rec); err != nil {
 		return nil, err

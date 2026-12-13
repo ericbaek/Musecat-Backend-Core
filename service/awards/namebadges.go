@@ -302,6 +302,12 @@ func userRoles(app core.App, user *core.Record) map[string]bool {
 			roles[BadgeDesigner] = true
 		}
 	}
+	var developers int
+	_ = app.DB().NewQuery("SELECT COUNT(*) FROM " + CollectionUserAward + " WHERE user = {:user} AND award = {:award} AND (revoked_at = '' OR revoked_at IS NULL)").
+		Bind(dbx.Params{"user": user.Id, "award": AwardDeveloper}).Row(&developers)
+	if developers > 0 {
+		roles[BadgeDeveloper] = true
+	}
 	var owners int
 	_ = app.DB().NewQuery("SELECT COUNT(*) FROM " + CollectionArcadeMember + " WHERE user = {:user} AND role = 'owner' AND (revoked_at = '' OR revoked_at IS NULL)").
 		Bind(dbx.Params{"user": user.Id}).Row(&owners)
