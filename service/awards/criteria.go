@@ -162,7 +162,11 @@ const (
 	AwardFoundingSupporter = "founding_supporter"
 	AwardSeasonSupporter   = "season_supporter"
 	AwardVeteranSupporter  = "veteran_supporter"
-	seasonDomainPrefix     = "season_"
+	// AwardDeveloper marks a Developer Program member, named by staff. It
+	// draws the developer badge and grants no permission; the legacy
+	// "developer" user tag meant the Musecat team and is unrelated.
+	AwardDeveloper     = "developer_program"
+	seasonDomainPrefix = "season_"
 )
 
 // SeasonDomainAward is the award key of a season domain badge.

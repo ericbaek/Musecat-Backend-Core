@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -807,5 +808,44 @@ func TestFirstReconcileIsNotQuiet(t *testing.T) {
 	}
 	if rec := award(t, app, later.Id, "milestone_pioneer", ""); rec == nil || rec.GetDateTime("seen_at").IsZero() {
 		t.Fatal("daily pass award must be marked seen")
+	}
+}
+
+func TestDeveloperBadgeIsStaffGranted(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	t.Setenv(awards.PreviewEnv, "1")
+	awards.RegisterHooks(app)
+	dev := newUser(t, app, nil, 400)
+	staff := newUser(t, app, nil, 400)
+
+	rec, err := awards.GrantManual(app, dev.GetString("username"), awards.AwardDeveloper, staff.Id, "Musecat API partner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.GetDateTime("seen_at").IsZero() {
+		t.Fatal("developer badge must not wait for an unlock stage")
+	}
+	if got := badgeKinds(nameBadges(t, app, dev.Id)); !slices.Contains(got, awards.BadgeDeveloper) {
+		t.Fatalf("badges = %v, want developer", got)
+	}
+	if got := badgeKinds(nameBadges(t, app, dev.Id)); slices.Contains(got, awards.BadgeStaff) {
+		t.Fatalf("developer badge must not make a team member: %v", got)
+	}
+	if perks := awards.Perks(app, dev, time.Now()); perks.Active {
+		t.Fatalf("developer badge must grant no supporter perks: %+v", perks)
+	}
+	if _, err := awards.GrantManual(app, dev.Id, awards.AwardDeveloper, staff.Id, "again"); !errors.Is(err, awards.ErrAlreadyGranted) {
+		t.Fatalf("second grant err = %v", err)
+	}
+
+	rec.Set("revoked_at", time.Now())
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeKinds(nameBadges(t, app, dev.Id)); slices.Contains(got, awards.BadgeDeveloper) {
+		t.Fatalf("revoked developer badge still shown: %v", got)
+	}
+	if _, err := awards.GrantManual(app, dev.Id, awards.AwardSeasonSupporter, staff.Id, "x"); !errors.Is(err, awards.ErrNotGrantable) {
+		t.Fatalf("season supporter grant err = %v", err)
 	}
 }

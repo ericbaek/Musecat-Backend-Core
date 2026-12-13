@@ -441,7 +441,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	)
 	awardReview.GET("/recent", awards.ListRecentSupporterAwards).Bind(firstPartyAuth...)
 	awardReview.POST("/revoke", awards.RevokeAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
-	awardReview.POST("/grant", awards.GrantVeteranAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+	awardReview.POST("/grant", awards.GrantAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
 
 	authSupporter := se.Router.Group("/supporter").Bind(
 		apis.RequireAuth("user"),
