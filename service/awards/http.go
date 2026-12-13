@@ -485,3 +485,39 @@ func SaveNameBadges(re *core.RequestEvent) error {
 	}
 	return GetNameBadges(re)
 }
+
+// ClaimPoster issues the poster feat to a user who opened a public, open
+// arcade from its poster QR (`?source=poster`). Page analytics keep no user
+// identity, so the web app calls this once the signed-in visitor lands. It
+// is idempotent and reports whether the badge was new.
+func ClaimPoster(app core.App, userID, arcadeID string, now time.Time) (bool, error) {
+	if !Open() {
+		return false, nil
+	}
+	arcade, err := app.FindRecordById("arcade", strings.TrimSpace(arcadeID))
+	if err != nil || !arcade.GetBool("public") || arcade.GetBool("closed") {
+		return false, errPosterArcade
+	}
+	return raiseTier(app, userID, FeatPoster, "", TierBronze, map[string]any{"value": 1, "arcade": arcade.Id}, time.Time{}, now, false)
+}
+
+var errPosterArcade = errors.New("arcade not found")
+
+// ClaimPosterFeat is the HTTP side of ClaimPoster.
+func ClaimPosterFeat(re *core.RequestEvent) error {
+	if re.Auth == nil {
+		return re.JSON(http.StatusUnauthorized, map[string]any{"error": "authentication required"})
+	}
+	var body struct {
+		Arcade string `json:"arcade"`
+	}
+	_ = json.NewDecoder(re.Request.Body).Decode(&body)
+	issued, err := ClaimPoster(re.App, re.Auth.Id, body.Arcade, Now())
+	if errors.Is(err, errPosterArcade) {
+		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
+	}
+	if err != nil {
+		return re.InternalServerError("Failed to issue award.", err)
+	}
+	return re.JSON(http.StatusOK, map[string]any{"issued": issued})
+}

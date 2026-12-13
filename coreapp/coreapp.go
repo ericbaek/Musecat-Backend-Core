@@ -432,6 +432,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	authAwards := se.Router.Group("/awards").Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser())
 	authAwards.GET("/me", awards.GetMyAwards).Bind(firstPartyAuth...)
 	authAwards.POST("/seen", awards.MarkAwardsSeen).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+	authAwards.POST("/poster", awards.ClaimPosterFeat).Bind(firstPartyAuth...).Bind(apis.BodyLimit(1 << 10))
 	authAwards.GET("/name-badges", awards.GetNameBadges).Bind(firstPartyAuth...)
 	authAwards.POST("/name-badges", awards.SaveNameBadges).Bind(firstPartyAuth...).Bind(apis.BodyLimit(4 << 10))
 	awardReview := se.Router.Group("/moderation/awards").Bind(

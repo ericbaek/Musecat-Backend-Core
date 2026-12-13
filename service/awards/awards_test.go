@@ -363,9 +363,9 @@ func TestNameBadges(t *testing.T) {
 	if len(got) != 1 || got[0] != "season_supporter:archive:gold" {
 		t.Fatalf("auto trophy = %v", got)
 	}
-	// Founding, the archive gold medal and the season trophy.
-	if n := awards.BadgeCount(app, fan.Id, now); n != 3 {
-		t.Fatalf("BadgeCount = %d, want 3", n)
+	// Founding, the archive gold medal, the season trophy and the first edit.
+	if n := awards.BadgeCount(app, fan.Id, now); n != 4 {
+		t.Fatalf("BadgeCount = %d, want 4", n)
 	}
 
 	// Picks: any owned badge, up to three, in the chosen order.
@@ -847,5 +847,168 @@ func TestDeveloperBadgeIsStaffGranted(t *testing.T) {
 	}
 	if _, err := awards.GrantManual(app, dev.Id, awards.AwardSeasonSupporter, staff.Id, "x"); !errors.Is(err, awards.ErrNotGrantable) {
 		t.Fatalf("season supporter grant err = %v", err)
+	}
+}
+
+func TestFirstStepFeats(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	newcomer := newUser(t, app, nil, 2)
+	veteran := newUser(t, app, nil, 400)
+	evaluate := func(userID string) {
+		t.Helper()
+		if _, err := awards.Evaluate(app, userID, awards.LaunchAt, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firsts := []string{"first_record", "first_pioneer", "first_report", "first_mission", "first_post", "first_week"}
+	evaluate(newcomer.Id)
+	for _, f := range firsts {
+		if award(t, app, newcomer.Id, "feat_"+f, "") != nil {
+			t.Fatalf("feat_%s issued with no activity", f)
+		}
+	}
+
+	// A reaction to someone else's report is not a report of one's own.
+	grant(t, app, newcomer.Id, "xp:flag-reaction:flagothers001", 1)
+	grant(t, app, newcomer.Id, "xp:community:reaction:like001", 1)
+	evaluate(newcomer.Id)
+	if award(t, app, newcomer.Id, "feat_first_report", "") != nil || award(t, app, newcomer.Id, "feat_first_post", "") != nil {
+		t.Fatal("reactions must not count as a first report or post")
+	}
+
+	grant(t, app, newcomer.Id, "xp:arcade-edit:game:firstarcade01:batch1", 2)
+	grant(t, app, newcomer.Id, "xp:arcade-public:firstarcade02", 5)
+	evaluate(newcomer.Id)
+	if award(t, app, newcomer.Id, "feat_first_record", "") == nil || award(t, app, newcomer.Id, "feat_first_pioneer", "") == nil {
+		t.Fatal("first edit and first public arcade earn their badges")
+	}
+	if award(t, app, newcomer.Id, "feat_first_week", "") != nil {
+		t.Fatal("first_week needs three different first steps")
+	}
+	grant(t, app, newcomer.Id, "xp:flag:firstflag001", 3)
+	grant(t, app, newcomer.Id, "xp:campaign:firstcampaign:check001", 2)
+	grant(t, app, newcomer.Id, "xp:community:post:post001", 2)
+	evaluate(newcomer.Id)
+	for _, f := range firsts {
+		if award(t, app, newcomer.Id, "feat_"+f, "") == nil {
+			t.Fatalf("feat_%s not issued", f)
+		}
+	}
+
+	// The same three steps long after signing up are not a first week.
+	grant(t, app, veteran.Id, "xp:arcade-edit:basic:firstarcade01:batch2", 2)
+	grant(t, app, veteran.Id, "xp:flag:firstflag002", 3)
+	grant(t, app, veteran.Id, "xp:community:post:post002", 2)
+	evaluate(veteran.Id)
+	if award(t, app, veteran.Id, "feat_first_record", "") == nil {
+		t.Fatal("a first edit counts at any time")
+	}
+	if award(t, app, veteran.Id, "feat_first_week", "") != nil {
+		t.Fatal("first_week only counts the first seven days")
+	}
+}
+
+func TestPosterFeat(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	user := newUser(t, app, nil, 2)
+	for _, a := range []struct {
+		id             string
+		public, closed bool
+	}{{"posterarcade01", true, false}, {"posterhidden01", false, false}, {"posterclosed01", true, true}} {
+		if _, err := app.DB().NewQuery("INSERT INTO arcade (id, public, closed) VALUES ({:id}, {:p}, {:c})").
+			Bind(dbx.Params{"id": a.id, "p": a.public, "c": a.closed}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"posterhidden01", "posterclosed01", "missing"} {
+		if _, err := awards.ClaimPoster(app, user.Id, id, awards.LaunchAt); err == nil {
+			t.Fatalf("claim from %s must fail", id)
+		}
+	}
+	if award(t, app, user.Id, awards.FeatPoster, "") != nil {
+		t.Fatal("poster feat issued without a public arcade")
+	}
+	if issued, err := awards.ClaimPoster(app, user.Id, "posterarcade01", awards.LaunchAt); err != nil || !issued {
+		t.Fatalf("first claim: issued=%v err=%v", issued, err)
+	}
+	if issued, err := awards.ClaimPoster(app, user.Id, "posterarcade01", awards.LaunchAt); err != nil || issued {
+		t.Fatalf("second claim must be a no-op: issued=%v err=%v", issued, err)
+	}
+	if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := award(t, app, user.Id, awards.FeatPoster, ""); rec == nil || rec.GetInt("tier") != 1 {
+		t.Fatal("poster feat must survive evaluation")
+	}
+}
+
+func TestBreakdownSeriesFeats(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	reporter := newUser(t, app, nil, 400)
+	reactor := newUser(t, app, nil, 400)
+	bystander := newUser(t, app, nil, 400)
+	exec := func(q string, p dbx.Params) {
+		t.Helper()
+		if _, err := app.DB().NewQuery(q).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, en := range map[string]string{"seriessdvx0001": "Sound Voltex Valkyrie", "seriesmaimai01": "maimai DX", "seriestaiko001": "Taiko no Tatsujin"} {
+		exec("INSERT INTO game_series (id, en) VALUES ({:id}, {:en})", dbx.Params{"id": id, "en": en})
+		exec("INSERT INTO arcade_game_id (id, arcade, series) VALUES ({:id}, 'flagarcade0001', {:s})", dbx.Params{"id": "g" + id[:14], "s": id})
+	}
+	flag := func(id, user, series string) {
+		exec("INSERT INTO arcade_flag (id, arcade, createdBy, game_id) VALUES ({:id}, 'flagarcade0001', {:u}, {:g})",
+			dbx.Params{"id": id, "u": user, "g": "g" + series[:14]})
+	}
+	flag("flagsdvx000001", reporter.Id, "seriessdvx0001")
+	flag("flagtaiko00001", bystander.Id, "seriestaiko001")
+	flag("flagmaimai0001", bystander.Id, "seriesmaimai01")
+	exec("INSERT INTO arcade_flag_reaction (id, flag, createdBy, reaction) VALUES ('reactmaimai001', 'flagmaimai0001', {:u}, 'issue_persist')",
+		dbx.Params{"u": reactor.Id})
+
+	for _, u := range []string{reporter.Id, reactor.Id, bystander.Id} {
+		if _, err := awards.Evaluate(app, u, awards.LaunchAt, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(user, feat string) bool { return award(t, app, user, "feat_"+feat, "") != nil }
+	if !has(reporter.Id, "sdvx_knob") || has(reporter.Id, "maimai_washer") {
+		t.Fatal("a SOUND VOLTEX report earns only the knob")
+	}
+	if !has(reactor.Id, "maimai_washer") || has(reactor.Id, "sdvx_knob") {
+		t.Fatal("a reaction to a maimai report earns only the washer")
+	}
+	if !has(bystander.Id, "maimai_washer") || !has(bystander.Id, "taiko_drum") || has(bystander.Id, "sdvx_knob") {
+		t.Fatal("each series earns only its own badge")
+	}
+	if has(reporter.Id, "taiko_drum") || has(reactor.Id, "taiko_drum") {
+		t.Fatal("taiko_drum needs a Taiko no Tatsujin report")
+	}
+
+	// Calling a report wrong is not a breakdown of one's own.
+	doubter := newUser(t, app, nil, 400)
+	exec("INSERT INTO arcade_flag_reaction (id, flag, createdBy, reaction) VALUES ('reactsdvxwrong', 'flagsdvx000001', {:u}, 'wrong')",
+		dbx.Params{"u": doubter.Id})
+	if _, err := awards.Evaluate(app, doubter.Id, awards.LaunchAt, false); err != nil {
+		t.Fatal(err)
+	}
+	if has(doubter.Id, "sdvx_knob") {
+		t.Fatal("a 'wrong' reaction must not earn the knob")
+	}
+
+	// Every supported series earns its own badge from one report.
+	for i, c := range []struct{ en, feat string }{{"PUMP IT UP PHOENIX", "piu_panel"}, {"EZ2DJ", "ez2_turntable"}, {"CHUNITHM NEW", "chunithm_air"}, {"beatmania IIDX Lightning", "iidx_keys"}} {
+		user := newUser(t, app, nil, 400)
+		series := fmt.Sprintf("seriesextra%03d", i)
+		exec("INSERT INTO game_series (id, en) VALUES ({:id}, {:en})", dbx.Params{"id": series, "en": c.en})
+		exec("INSERT INTO arcade_game_id (id, arcade, series) VALUES ({:id}, 'flagarcade0001', {:s})", dbx.Params{"id": "g" + series[:14], "s": series})
+		flag(fmt.Sprintf("flagextra00%03d", i), user.Id, series)
+		if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+			t.Fatal(err)
+		}
+		if !has(user.Id, c.feat) || has(user.Id, "sdvx_knob") {
+			t.Fatalf("a %s report earns only %s", c.en, c.feat)
+		}
 	}
 }

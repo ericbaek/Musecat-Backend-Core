@@ -5495,6 +5495,29 @@ paths:
       responses:
         '200':
           description: Number of awards marked.
+  /awards/poster:
+    post:
+      tags: [Support]
+      summary: Claim the poster badge
+      description: Issues feat_poster once to a user who opened a public, open arcade from its poster QR (`?source=poster`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arcade]
+              properties:
+                arcade:
+                  type: string
+                  description: The arcade the poster belongs to.
+      responses:
+        '200':
+          description: Whether the badge was newly issued.
+        '404':
+          description: The arcade is missing, private or closed.
   /awards/name-badges:
     get:
       tags: [Support]
