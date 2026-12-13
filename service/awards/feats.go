@@ -37,6 +37,9 @@ type Feat struct {
 
 const featPrefix = "feat_"
 
+// FeatPoster is earned by opening an arcade page from a poster QR code.
+const FeatPoster = featPrefix + "poster"
+
 // BadgeFeat is the name badge kind of a feat; its domain is the feat name.
 const BadgeFeat = "feat"
 
@@ -53,6 +56,16 @@ var once = []int{1}
 
 // Feats lists every feat in display order: public ones first.
 var Feats = []Feat{
+	// First steps: one each, so a newcomer's first contribution is celebrated.
+	{Key: featPrefix + "first_record", Steps: once, value: single(func(c *featContext) bool { return c.ledger("xp:arcade-edit:%") > 0 })},
+	{Key: featPrefix + "first_pioneer", Steps: once, value: single(func(c *featContext) bool { return c.ledger("xp:arcade-public:%") > 0 })},
+	{Key: featPrefix + "first_report", Steps: once, value: single(func(c *featContext) bool { return c.ledger("xp:flag:%") > 0 })},
+	{Key: featPrefix + "first_mission", Steps: once, value: single(func(c *featContext) bool { return c.ledger("xp:campaign:%") > 0 })},
+	{Key: featPrefix + "first_post", Steps: once, value: single(func(c *featContext) bool { return c.ledger("xp:community:post:%") > 0 })},
+	{Key: featPrefix + "first_week", Steps: once, value: single((*featContext).firstWeek)},
+	// Issued by ClaimPoster when a signed-in user opens an arcade from a
+	// poster QR; there is nothing in the ledger to evaluate.
+	{Key: FeatPoster, Steps: once, value: func(*featContext) int { return 0 }},
 	{Key: featPrefix + "night_owl", Steps: once, value: single((*featContext).nightOwl)},
 	{Key: featPrefix + "regular", Steps: []int{20, 50, 100}, value: (*featContext).regularDays},
 	{Key: featPrefix + "border", Steps: []int{2, 3, 5}, value: (*featContext).countries},
@@ -75,6 +88,13 @@ var Feats = []Feat{
 	{Key: featPrefix + "leap", Hidden: true, Steps: once, value: single((*featContext).leapDay)},
 	{Key: featPrefix + "april_fools", Hidden: true, Steps: once, value: single((*featContext).aprilFoolsEdit)},
 	{Key: featPrefix + "jackpot", Hidden: true, Steps: once, value: single((*featContext).jackpot)},
+	{Key: featPrefix + "sdvx_knob", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("sound voltex") })},
+	{Key: featPrefix + "maimai_washer", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("maimai") })},
+	{Key: featPrefix + "taiko_drum", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("taiko") })},
+	{Key: featPrefix + "piu_panel", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("pump it up") })},
+	{Key: featPrefix + "ez2_turntable", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("ez2") })},
+	{Key: featPrefix + "chunithm_air", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("chunithm") })},
+	{Key: featPrefix + "iidx_keys", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("beatmania iidx") })},
 }
 
 // Feat conditions that are not steps.
@@ -86,7 +106,15 @@ const (
 	featStreakDays             = 100
 	featHalfGlobeKm            = 20000
 	featJackpotLevel           = 77
+	featFirstWeekWindow        = 7 * 24 * time.Hour
+	featFirstWeekKinds         = 3 // different first steps within the window
 )
+
+// featFirstSteps are the activities first_week counts, by ledger kind.
+var featFirstSteps = []string{
+	"xp:arcade-edit:%", "xp:arcade-public:%", "xp:arcade-photo%", "xp:flag:%",
+	"xp:campaign:%", "xp:arcade-visit:%", "xp:community:post:%",
+}
 
 // TierFor is the tier value reaches.
 func (f Feat) TierFor(value int) Tier {
@@ -136,6 +164,9 @@ type featContext struct {
 	sum    *Summary
 	visits []featVisit
 	loaded bool
+
+	series       []string
+	seriesLoaded bool
 }
 
 func (c *featContext) all() []featVisit {
@@ -412,6 +443,39 @@ func (c *featContext) seriesSeen() int {
 		WHERE a.id IN (SELECT DISTINCT arcade FROM arcade_visit WHERE user = {:user}) AND g.series != ''`)
 }
 
+// ledger counts the user's XP grants of a kind pattern. A capped or reversed
+// action leaves no positive row, so only real contributions count.
+func (c *featContext) ledger(pattern string) int {
+	var n int
+	c.logErr(c.app.DB().NewQuery(`SELECT COUNT(*) FROM ` + xp.CollectionUserLevelLog + ` WHERE user = {:user} AND kind LIKE {:kind} AND diff_exp > 0`).
+		Bind(dbx.Params{"user": c.userID, "kind": pattern}).Row(&n))
+	return n
+}
+
+// firstWeek: three different first steps within seven days of signing up.
+func (c *featContext) firstWeek() bool {
+	user, err := c.app.FindRecordById("user", c.userID)
+	if err != nil {
+		c.logErr(err)
+		return false
+	}
+	joined := user.GetDateTime("created")
+	if joined.IsZero() {
+		return false
+	}
+	from, until := ledgerTime(joined.Time()), ledgerTime(joined.Time().Add(featFirstWeekWindow))
+	kinds := 0
+	for _, pattern := range featFirstSteps {
+		var n int
+		c.logErr(c.app.DB().NewQuery(`SELECT COUNT(*) FROM ` + xp.CollectionUserLevelLog + ` WHERE user = {:user} AND kind LIKE {:kind} AND diff_exp > 0 AND created >= {:from} AND created < {:until}`).
+			Bind(dbx.Params{"user": c.userID, "kind": pattern, "from": from, "until": until}).Row(&n))
+		if n > 0 {
+			kinds++
+		}
+	}
+	return kinds >= featFirstWeekKinds
+}
+
 // firstVisits: arcades where the user was the first verified visitor.
 func (c *featContext) firstVisits() int {
 	return c.count(`SELECT COUNT(DISTINCT v.arcade) FROM arcade_visit v WHERE v.user = {:user}
@@ -496,6 +560,39 @@ func (c *featContext) aprilFoolsEdit() bool {
 		}
 	}
 	return false
+}
+
+// breakdownOn: the user reported a breakdown of a cabinet in one game family,
+// or confirmed or disputed someone's report of one ("wrong" does not count).
+// A family is an English series-name prefix, so every version counts: "maimai"
+// covers maimai DX, "chunithm" CHUNITHM NEW, "ez2" both EZ2AC and EZ2DJ. Names
+// are the same in every environment, unlike ids.
+func (c *featContext) breakdownOn(family string) bool {
+	for _, name := range c.reportedSeries() {
+		if strings.HasPrefix(name, family) {
+			return true
+		}
+	}
+	return false
+}
+
+// reportedSeries lists, once per evaluation, the lower-cased English names of
+// the series the user reported or reacted to, starting from the user's own
+// rows so the createdBy indexes apply.
+func (c *featContext) reportedSeries() []string {
+	if c.seriesLoaded {
+		return c.series
+	}
+	c.seriesLoaded = true
+	c.logErr(c.app.DB().NewQuery(`SELECT DISTINCT LOWER(TRIM(s.en)) FROM (
+			SELECT game_id FROM arcade_flag WHERE createdBy = {:user}
+			UNION SELECT f.game_id FROM arcade_flag_reaction r JOIN arcade_flag f ON f.id = r.flag
+				WHERE r.createdBy = {:user} AND r.reaction != 'wrong'
+		) x
+		JOIN arcade_game_id g ON g.id = x.game_id
+		JOIN game_series s ON s.id = g.series`).
+		Bind(dbx.Params{"user": c.userID}).Column(&c.series))
+	return c.series
 }
 
 func (c *featContext) yearStreak() bool {
