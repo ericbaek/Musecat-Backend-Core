@@ -309,11 +309,11 @@ func TestRecapOpensAndClosesOnSchedule(t *testing.T) {
 	status := func(method, path string, h map[string]string, body string) int {
 		return doUserRequest(t, app, method, path, h, body).StatusCode
 	}
-	at("2026-12-21")
+	at("2026-12-14")
 	if status(http.MethodGet, "/user/recap?year=2026", headers, "") != 404 || status(http.MethodGet, "/recap/share/"+share.ID, nil, "") != 404 {
 		t.Fatal("recap readable before it opens")
 	}
-	at("2026-12-22")
+	at("2026-12-15")
 	if status(http.MethodGet, "/user/recap?year=2026", headers, "") != 200 || status(http.MethodGet, "/recap/share/"+share.ID, nil, "") != 200 {
 		t.Fatal("recap closed on its opening day")
 	}

@@ -26,7 +26,7 @@ var (
 	location = time.FixedZone("KST", 9*60*60)
 	// The owner's recap opens and closes on these days; share links open
 	// with it and stay viewable afterwards.
-	opensAt  = time.Date(2026, 12, 22, 0, 0, 0, 0, location)
+	opensAt  = time.Date(2026, 12, 15, 0, 0, 0, 0, location)
 	closesAt = time.Date(2027, 2, 1, 0, 0, 0, 0, location)
 	// Now is the clock the window reads; tests move it.
 	Now = time.Now
