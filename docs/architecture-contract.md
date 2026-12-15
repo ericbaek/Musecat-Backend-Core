@@ -829,9 +829,9 @@ not change arcade visibility, author/reviewer permissions, XP or history semanti
 `GET /user/recap?year=YYYY` returns the active owner's recap and share state;
 `PUT /user/recap/share` creates or updates the owner's single share for that year
 (`with_place` opt-in), and `DELETE /user/recap/share` removes it at any time. Reads
-and share saves are open only from 2026-12-22 00:00 to 2027-02-01 00:00 KST
+and share saves are open only from 2026-12-15 00:00 to 2027-02-01 00:00 KST
 (`MUSECAT_RECAP_PREVIEW=1` overrides this for local/dev only). Public
-`GET /recap/share/{id}` stays readable from 2026-12-22 with no end date and is
+`GET /recap/share/{id}` stays readable from 2026-12-15 with no end date and is
 no-store. Banned or withdrawn owners return 404. Shares live in the locked
 `user_recap_share` collection (unique user+year); ids are only ever returned to the owner.
 
