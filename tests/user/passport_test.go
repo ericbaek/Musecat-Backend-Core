@@ -108,7 +108,7 @@ func TestPassportPeriodsCitiesAndVisibility(t *testing.T) {
 	}
 }
 
-func TestPublicPassportSummaryRedactsEveryDateAndPrivateIsNotFound(t *testing.T) {
+func TestPublicPassportShowsDatesAndPendingOrPrivateIsNotFound(t *testing.T) {
 	app := newUserFetchTestApp(t)
 	token, u := createAuthUser(t, app, true)
 	a := seedVisitArcade(t, app, "Asia/Seoul")
@@ -122,22 +122,13 @@ func TestPublicPassportSummaryRedactsEveryDateAndPrivateIsNotFound(t *testing.T)
 		t.Fatal(err)
 	}
 	info, _ := app.FindRecordById("user_info", u.Id)
-	info.Set("visit_visibility", "summary")
-	if err := app.Save(info); err != nil {
-		t.Fatal(err)
+	if v := info.GetString("visit_visibility"); v != "" && v != "pending" {
+		t.Fatalf("new members wait for an answer, got %q", v)
 	}
 	for _, path := range []string{"/user/passport?user=", "/user/passport/stamps?user="} {
 		res := doUserRequest(t, app, http.MethodGet, path+u.Id, nil, "")
-		var out map[string]any
-		json.NewDecoder(res.Body).Decode(&out)
-		if res.StatusCode != 200 {
-			t.Fatalf("public status %d %#v", res.StatusCode, out)
-		}
-		raw, _ := json.Marshal(out)
-		for _, field := range []string{"first_visit_day", "last_visit_day", "visit_dates", "visited_at", "accuracy_meters"} {
-			if strings.Contains(string(raw), field) {
-				t.Fatalf("public summary leaked %s: %s", field, raw)
-			}
+		if res.StatusCode != 404 {
+			t.Fatalf("pending passport must stay hidden, got %d", res.StatusCode)
 		}
 	}
 	res := doUserRequest(t, app, http.MethodGet, "/user/passport/stamps?user="+u.Id, map[string]string{"Authorization": "Bearer " + token}, "")
@@ -147,9 +138,24 @@ func TestPublicPassportSummaryRedactsEveryDateAndPrivateIsNotFound(t *testing.T)
 	if !strings.Contains(string(raw), "first_visit_day") {
 		t.Fatal("owner dates removed")
 	}
-	info.Set("visit_visibility", "full")
-	if err := app.Save(info); err != nil {
-		t.Fatal(err)
+	res = doUserRequest(t, app, http.MethodGet, "/user/passport?user="+u.Id, map[string]string{"Authorization": "Bearer " + token}, "")
+	owner = map[string]any{}
+	json.NewDecoder(res.Body).Decode(&owner)
+	raw, _ = json.Marshal(owner["visit_sequence"])
+	if string(raw) != `[{"arcade":"`+a.Id+`","day":"2026-01-02"}]` {
+		t.Fatalf("visit sequence = %s", raw)
+	}
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", map[string]string{"Authorization": "Bearer " + token}, `{"visit_visibility":"public","notice_version":1}`)
+	if res.StatusCode != 200 {
+		t.Fatalf("choose public status %d", res.StatusCode)
+	}
+	info, _ = app.FindRecordById("user_info", u.Id)
+	if info.GetString("visit_visibility") != "public" || info.GetDateTime("visit_visibility_confirmed_at").IsZero() || info.GetInt("visit_visibility_notice") != 1 {
+		t.Fatalf("answer not recorded: %q %v %d", info.GetString("visit_visibility"), info.GetDateTime("visit_visibility_confirmed_at"), info.GetInt("visit_visibility_notice"))
+	}
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", map[string]string{"Authorization": "Bearer " + token}, `{"visit_visibility":"public","notice_version":99}`)
+	if res.StatusCode != 409 {
+		t.Fatalf("stale notice must be refused, got %d", res.StatusCode)
 	}
 	for _, path := range []string{"/user/passport?user=", "/user/passport/stamps?user="} {
 		res := doUserRequest(t, app, http.MethodGet, path+u.Id, nil, "")

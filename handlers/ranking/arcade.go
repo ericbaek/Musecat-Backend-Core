@@ -92,7 +92,7 @@ LEFT JOIN user_info ui ON ui.id = v.user
 WHERE v.arcade = {:arcade} AND `+userhandler.VisitAggregateCondition(app)+`
   AND {:metric} != 'edit'
   AND COALESCE(v.gained_exp, 0) > 0
-  AND COALESCE(NULLIF(ui.visit_visibility, ''), 'summary') IN ('summary', 'full')
+  AND COALESCE(ui.visit_visibility, '') != 'private'
 GROUP BY v.user
 UNION ALL
 SELECT l.user AS user_id, SUM(COALESCE(l.diff_exp, 0)) AS score

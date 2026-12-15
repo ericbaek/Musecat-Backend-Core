@@ -280,8 +280,8 @@ func TestListArcadeUpdates_IncludesOnlyPublicVisits(t *testing.T) {
 	setArcadeVisibilityAndUpdated(t, app, summaryArcade, true, false, base)
 	setArcadeVisibilityAndUpdated(t, app, fullArcade, true, false, base)
 	setArcadeVisibilityAndUpdated(t, app, privateArcade, true, false, base)
-	setVisitVisibility(t, app, summaryUser.Id, "summary")
-	setVisitVisibility(t, app, fullUser.Id, "full")
+	setVisitVisibility(t, app, summaryUser.Id, "pending")
+	setVisitVisibility(t, app, fullUser.Id, "public")
 	setVisitVisibility(t, app, privateUser.Id, "private")
 	seedArcadeVisit(t, app, summaryUser.Id, summaryArcade, base)
 	seedArcadeVisit(t, app, fullUser.Id, fullArcade, base.Add(-time.Minute))
@@ -327,7 +327,7 @@ func TestListArcadeUpdates_VisitTimelineOptOut(t *testing.T) {
 	arcade, _ := seedArcade(t, app, user.Id, arcadeSeed{Name: "Visit", Address: "A", Location: location{Lat: 37.1, Lon: 127.1}, Country: "KR"})
 	setArcadeVisibilityAndUpdated(t, app, arcade, true, false, base)
 	seedArcadeVisit(t, app, user.Id, arcade, base)
-	for _, visibility := range []string{"summary", "full", "private"} {
+	for _, visibility := range []string{"pending", "public", "private"} {
 		setVisitVisibility(t, app, user.Id, visibility)
 		for _, hidden := range []bool{false, true, false} {
 			info, err := app.FindRecordById("user_info", user.Id)

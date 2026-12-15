@@ -24,7 +24,7 @@ func TestRankings_MetricsAndVisibility(t *testing.T) {
 	_, privateVisitor := createAuthUser(t, app)
 	_, photographer := createAuthUser(t, app)
 	_, withdrawn := createAuthUser(t, app)
-	setVisitVisibility(t, app, explorer.Id, "summary")
+	setVisitVisibility(t, app, explorer.Id, "pending")
 	withdrawn.Set("withdrawn", true)
 	if err := app.Save(withdrawn); err != nil {
 		t.Fatalf("failed to withdraw user: %v", err)

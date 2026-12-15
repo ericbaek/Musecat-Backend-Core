@@ -36,7 +36,7 @@ func nativeSettingsOperations(t *testing.T, foreign, series, arcade string) []na
 		{"profile", "/user/profile", profile.String(), writer.FormDataContentType()},
 		{"countries", "/user/countries", fmt.Sprintf(`{"countries":[" kr "],"country_mode":"manual","user":%q}`, foreign), "application/json"},
 		{"game-preferences", "/user/game-preferences", fmt.Sprintf(`{"series":[" %s ","",%q],"series_public":false,"warp":true,"user":%q}`, series, series, foreign), "application/json"},
-		{"visit-visibility", "/user/visit-visibility", fmt.Sprintf(`{"visit_visibility":"summary","visit_timeline_hidden":true,"user":%q}`, foreign), "application/json"},
+		{"visit-visibility", "/user/visit-visibility", fmt.Sprintf(`{"visit_visibility":"public","visit_timeline_hidden":true,"notice_version":1,"user":%q}`, foreign), "application/json"},
 		{"favorite-visibility", "/user/favorite-visibility", fmt.Sprintf(`{"favorite_visibility":"public","user":%q}`, foreign), "application/json"},
 		{"favorite-order", "/arcade/favorite/order", fmt.Sprintf(`{"arcades":[" %s ",""],"user":%q}`, arcade, foreign), "application/json"},
 	}
@@ -94,7 +94,7 @@ func TestCanonicalNativeSettingsMatchWebMultipartAndOwnerScope(t *testing.T) {
 					t.Fatal("preference normalization changed")
 				}
 			case "visit-visibility":
-				if !reflect.DeepEqual(actual, map[string]any{"visit_visibility": "summary", "visit_timeline_hidden": true}) {
+				if !reflect.DeepEqual(actual, map[string]any{"visit_visibility": "public", "visit_timeline_hidden": true}) {
 					t.Fatal("timeline preference changed")
 				}
 			case "favorite-visibility":
@@ -174,7 +174,8 @@ func TestCanonicalNativeSettingsKeepEligibilityValidationAndLimits(t *testing.T)
 		t.Fatal("off mode destroyed stored country selection", err)
 	}
 	nativeReadRequest(t, app, "PUT", "/user/visit-visibility", token, map[string]any{"visit_visibility": "private", "visit_timeline_hidden": true}, 200)
-	response = nativeReadRequest(t, app, "PUT", "/user/visit-visibility", token, map[string]any{"visit_visibility": "full"}, 200)
+	nativeReadRequest(t, app, "PUT", "/user/visit-visibility", token, map[string]any{"visit_visibility": "full"}, 409)
+	response = nativeReadRequest(t, app, "PUT", "/user/visit-visibility", token, map[string]any{"visit_visibility": "public", "notice_version": userhandler.VisitVisibilityNoticeVersion}, 200)
 	if decodeJSON(t, response)["visit_timeline_hidden"] != true {
 		t.Fatal("omission reset timeline preference")
 	}

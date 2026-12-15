@@ -72,7 +72,7 @@ func TestArcadeVisitAwardsAndDeduplicatesByArcadeDay(t *testing.T) {
 	if !ok || visit["arcade"] != arcade.Id || visit["visit_day"] != "2026-07-01" {
 		t.Fatalf("unexpected visit echo: %#v", got["visit"])
 	}
-	for _, sensitive := range []string{"id", "visited_at", "distance_meters", "accuracy_meters", "gained_exp", "last_visit_day", "first_visit_day"} {
+	for _, sensitive := range []string{"id", "visited_at", "distance_meters", "accuracy_meters", "gained_exp"} {
 		if _, ok := visit[sensitive]; ok {
 			t.Fatalf("visit echo leaked %q: %#v", sensitive, visit)
 		}
@@ -194,8 +194,18 @@ func TestVisitVisibilityControlsPublicProfileStats(t *testing.T) {
 	res := doUserRequest(t, app, http.MethodGet, "/user?id="+userRec.Id, nil, "")
 	var profile map[string]any
 	_ = json.NewDecoder(res.Body).Decode(&profile)
+	if _, ok := profile["visit_stats"]; ok {
+		t.Fatalf("pending visibility must hide visit stats until answered: %#v", profile)
+	}
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"public","notice_version":1}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("public visibility status=%d", res.StatusCode)
+	}
+	res = doUserRequest(t, app, http.MethodGet, "/user?id="+userRec.Id, nil, "")
+	profile = map[string]any{}
+	_ = json.NewDecoder(res.Body).Decode(&profile)
 	if profile["visit_stats"] == nil {
-		t.Fatalf("summary visibility should expose visit stats: %#v", profile)
+		t.Fatalf("public visibility should expose visit stats: %#v", profile)
 	}
 	stats := profile["visit_stats"].(map[string]any)
 	if stats["total_visits"] != float64(4) || stats["distinct_arcades"] != float64(3) {
@@ -225,10 +235,7 @@ func TestVisitVisibilityControlsPublicProfileStats(t *testing.T) {
 	} {
 		item := arcades[index].(map[string]any)
 		if item["arcade"] != want.arcade || item["name"] != want.name || item["visit_count"] != want.count {
-			t.Fatalf("unexpected summary arcade at %d: %#v", index, item)
-		}
-		if _, ok := item["visit_days"]; ok {
-			t.Fatalf("summary must not expose every visit day: %#v", item)
+			t.Fatalf("unexpected public arcade at %d: %#v", index, item)
 		}
 		if want.arcade == arcadeA.Id {
 			if got := item["photo_url"]; got != "/arcade/photo/file?id="+firstPhotoID {
@@ -237,9 +244,9 @@ func TestVisitVisibilityControlsPublicProfileStats(t *testing.T) {
 		} else if _, ok := item["photo_url"]; ok {
 			t.Fatalf("unexpected photo URL for arcade without photos: %#v", item)
 		}
-		for _, sensitive := range []string{"id", "visited_at", "distance_meters", "accuracy_meters", "gained_exp", "last_visit_day", "first_visit_day"} {
+		for _, sensitive := range []string{"id", "visited_at", "distance_meters", "accuracy_meters", "gained_exp"} {
 			if _, ok := item[sensitive]; ok {
-				t.Fatalf("summary leaked %q: %#v", sensitive, item)
+				t.Fatalf("public stats leaked %q: %#v", sensitive, item)
 			}
 		}
 	}
@@ -247,7 +254,7 @@ func TestVisitVisibilityControlsPublicProfileStats(t *testing.T) {
 		t.Fatalf("profile should not expose a separate raw visit history: %#v", profile)
 	}
 
-	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"full"}`)
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"public","notice_version":1}`)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("full visibility status=%d", res.StatusCode)
 	}
@@ -295,9 +302,14 @@ func TestVisitVisibilityControlsPublicProfileStats(t *testing.T) {
 	if err := app.Save(arcadeB); err != nil {
 		t.Fatalf("make arcade private: %v", err)
 	}
+	// The retired "full" name cannot widen visibility any more.
 	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"full"}`)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("legacy full visibility status=%d", res.StatusCode)
+	}
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"public","notice_version":1}`)
 	if res.StatusCode != http.StatusOK {
-		t.Fatalf("restore full visibility status=%d", res.StatusCode)
+		t.Fatalf("restore public visibility status=%d", res.StatusCode)
 	}
 	res = doUserRequest(t, app, http.MethodGet, "/user?id="+userRec.Id, nil, "")
 	profile = map[string]any{}
@@ -400,8 +412,8 @@ func TestVisitTimelineVisibilitySetting(t *testing.T) {
 	seedProfileVisit(t, app, user.Id, arcade.Id, "2026-07-22", time.Date(2026, 7, 22, 1, 0, 0, 0, time.UTC))
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	for _, body := range []string{
-		`{"visit_visibility":"summary","visit_timeline_hidden":true}`,
-		`{"visit_visibility":"full"}`,
+		`{"visit_visibility":"private","visit_timeline_hidden":true}`,
+		`{"visit_visibility":"public","notice_version":1}`,
 	} {
 		res := doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, body)
 		if res.StatusCode != 200 {
@@ -419,7 +431,7 @@ func TestVisitTimelineVisibilitySetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if profile["visit_timeline_hidden"] != true || profile["visit_visibility"] != "full" {
+	if profile["visit_timeline_hidden"] != true || profile["visit_visibility"] != "public" {
 		t.Fatalf("settings missing: %#v", profile)
 	}
 	res = doUserRequest(t, app, http.MethodGet, "/user?id="+user.Id, nil, "")
@@ -431,14 +443,14 @@ func TestVisitTimelineVisibilitySetting(t *testing.T) {
 	if profile["visit_stats"] == nil {
 		t.Fatal("timeline opt-out must preserve public profile visits")
 	}
-	for _, body := range []string{`{"visit_visibility":"full","visit_timeline_hidden":"false"}`, `{"visit_visibility":"invalid","visit_timeline_hidden":false}`} {
+	for _, body := range []string{`{"visit_visibility":"public","visit_timeline_hidden":"false"}`, `{"visit_visibility":"invalid","visit_timeline_hidden":false}`, `{"visit_visibility":"pending"}`, `{}`} {
 		res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, body)
 		res.Body.Close()
 		if res.StatusCode != 400 {
 			t.Fatalf("invalid body status=%d", res.StatusCode)
 		}
 	}
-	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"full","visit_timeline_hidden":false}`)
+	res = doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, `{"visit_visibility":"public","visit_timeline_hidden":false,"notice_version":1}`)
 	res.Body.Close()
 	if res.StatusCode != 200 {
 		t.Fatalf("restore status=%d", res.StatusCode)
@@ -474,5 +486,51 @@ func TestArcadeVisitRoleRadius(t *testing.T) {
 				t.Fatalf("got %d want %d", res.StatusCode, tc.status)
 			}
 		})
+	}
+}
+
+func TestVisitVisibilityNoticeAndRetiredSummary(t *testing.T) {
+	app := newUserFetchTestApp(t)
+	token, user := createAuthUser(t, app, true)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	put := func(body string) int {
+		res := doUserRequest(t, app, http.MethodPut, "/user/visit-visibility", headers, body)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	info := func() *core.Record {
+		rec, err := app.FindRecordById("user_info", user.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	// Going public without naming the notice is refused; private is not.
+	if status := put(`{"visit_visibility":"public"}`); status != http.StatusConflict {
+		t.Fatalf("public without notice status=%d", status)
+	}
+	if status := put(`{"visit_visibility":"private"}`); status != http.StatusOK {
+		t.Fatalf("private status=%d", status)
+	}
+	if rec := info(); rec.GetInt("visit_visibility_notice") != 0 || rec.GetDateTime("visit_visibility_confirmed_at").IsZero() {
+		t.Fatalf("private answer: notice=%d confirmed=%v", rec.GetInt("visit_visibility_notice"), rec.GetDateTime("visit_visibility_confirmed_at"))
+	}
+	// Answering the notice records its version; a stale version is refused.
+	if status := put(`{"visit_visibility":"public","notice_version":1}`); status != http.StatusOK {
+		t.Fatalf("notice status=%d", status)
+	}
+	if got := info().GetInt("visit_visibility_notice"); got != 1 {
+		t.Fatalf("notice=%d, want 1", got)
+	}
+	if status := put(`{"visit_visibility":"public","notice_version":99}`); status != http.StatusConflict {
+		t.Fatalf("stale notice status=%d", status)
+	}
+	// Older clients choosing the retired summary level never become public.
+	if status := put(`{"visit_visibility":"summary"}`); status != http.StatusOK {
+		t.Fatalf("summary status=%d", status)
+	}
+	if got := info().GetString("visit_visibility"); got != "private" {
+		t.Fatalf("summary mapped to %q, want private", got)
 	}
 }

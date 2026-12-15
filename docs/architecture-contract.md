@@ -324,10 +324,10 @@ The `GET /arcade` public endpoint MUST return `404`, rather than `403`, for ever
 
 Profile visit data is derived only from currently public arcades (open or
 closed), so a venue that later becomes private cannot leak through a visitor's
-profile. `visit_visibility=private` omits the public profile's visit summary;
-the owner receives it through `GET /user/me`. `summary` exposes one entry per
-arcade with its count but no visit dates, while `full` additionally
-exposes its last local visit day and complete local visit-day list. Neither form exposes
+profile. `visit_visibility` is `private`, `pending` or `public`; only `public`
+exposes the profile's visit summary to others (one entry per arcade with its
+count, last local visit day and complete local visit-day list). `private` and
+`pending` omit it; the owner receives it through `GET /user/me`. No form exposes
 raw GPS verification data, accuracy, XP, or visit-record ids. Arcade entries
 are ordered by descending visit count and then descending most-recent visit.
 Each entry may include `photo_url`, the first publicly readable photo in the
@@ -747,19 +747,28 @@ anonymous reading according to that user's visibility. Both APIs are no-store an
 use `LoadPassport`, as does legacy public `visit_stats`. Only current public arcades,
 including closed venues, are included. Private venues disappear from every aggregate.
 
-`private` returns 404 to other viewers except active developers and moderators,
+Anything other than `public` (`private`, or `pending` before the member has
+answered) returns 404 to other viewers except active developers and moderators,
 who receive the `full` projection. Banned and withdrawn staff have no override.
 Active developers and moderators may also read the owner-level profile fields
 (private series, favorites, visit statistics and settings) through `GET /user`
-by ID or username. These responses are private and no-store. `summary` exposes totals, country/city maps,
-period statistics, filters and venue stamps, but omits first/latest visit dates and
-all per-venue date arrays from both APIs (including top venues) and legacy profile
-stats. `full` additionally exposes first/latest dates and every selected-period local
-visit date in `visit_dates`, newest first. Select `year=all` for all dates. The owner
-has the same complete fields regardless of public visibility. Raw GPS, accuracy,
-precise timestamps and visit-record IDs remain private in every scope. Existing
-summary/full settings take the new scope immediately; there is no versioned opt-in.
-`visibility` in the response tells the web which projection was applied.
+by ID or username. These responses are private and no-store. A `public` passport
+exposes totals, country/city maps, period statistics, filters, venue stamps,
+first/latest dates, every selected-period local visit date in `visit_dates` (newest
+first; select `year=all` for all dates) and the year's `visit_sequence` (arcade and
+day only). The owner has the same complete fields regardless of visibility. Raw GPS,
+accuracy, precise timestamps and visit-record IDs remain private in every scope.
+
+Publishing is a versioned opt-in. `PUT /user/visit-visibility` accepts `private` or
+`public`; `public` requires `notice_version` equal to the current
+`VisitVisibilityNoticeVersion` and records `visit_visibility_confirmed_at` and
+`visit_visibility_notice` (409 otherwise). Legacy `full` is rejected with 409 and
+legacy `summary` is stored as `private`; `pending` cannot be chosen. New accounts
+start `pending`. The transition migration moves every stored value outside
+`private`/`public`/`pending` (legacy `summary`, `full`, empty) to `pending`, is
+rerun-safe, and a stored legacy `full` is read as `pending`. The record API cannot
+set the visibility or consent fields for non-superusers.
+`visibility` in the response (`owner` or `full`) tells the web which projection was applied.
 `city_catalog_available=false` distinguishes missing reference data from zero cities.
 
 Periods use stored local `visit_day`; active days deduplicate those date strings even
@@ -814,6 +823,26 @@ not change arcade visibility, author/reviewer permissions, XP or history semanti
 ### Profile background framing
 
 `background_position` stores x/y cover anchors (0–100), optional zoom (1–4, default 1), and clockwise rotation (0/90/180/270, default 0). Anchors apply after rotation. Preserve the full image; these are rendering transforms. Legacy x/y-only JSON remains valid within the existing 128-byte field, so no schema migration or data backfill is required. Publish this Core contract before updating Full’s pinned Core dependency and deploying frontend transform writes.
+
+## Year-end recap
+
+`GET /user/recap?year=YYYY` returns the active owner's recap and share state;
+`PUT /user/recap/share` creates or updates the owner's single share for that year
+(`with_place` opt-in), and `DELETE /user/recap/share` removes it at any time. Reads
+and share saves are open only from 2026-12-22 00:00 to 2027-02-01 00:00 KST
+(`MUSECAT_RECAP_PREVIEW=1` overrides this for local/dev only). Public
+`GET /recap/share/{id}` stays readable from 2026-12-22 with no end date and is
+no-store. Banned or withdrawn owners return 404. Shares live in the locked
+`user_recap_share` collection (unique user+year); ids are only ever returned to the owner.
+
+The public card and `story` are built from an allowlist. They never carry arcade
+ids, names or coordinates, visit dates or routes, username, level, per-domain XP,
+ranks, views, own photos, community or service data, and hidden badges are reduced
+to a count. Places are limited to cities (id, names, arcade count, city centre) and
+only appear while `with_place` is set and the passport is `public`; when visibility
+leaves `public`, `with_place` is cleared and needs a fresh opt-in. Photo counts are
+uploaded public photo atoms, not gallery revisions. Rate limits apply to the public
+share read, the owner read and share saves.
 
 ## Public aggregate execution
 

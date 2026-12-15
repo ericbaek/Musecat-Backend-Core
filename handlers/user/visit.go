@@ -252,26 +252,53 @@ func UpdateVisitVisibility(re *core.RequestEvent) error {
 	var body struct {
 		Visibility     string `json:"visit_visibility"`
 		TimelineHidden *bool  `json:"visit_timeline_hidden"`
+		NoticeVersion  int    `json:"notice_version"`
 	}
 	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 	}
-	v := visitVisibility(body.Visibility)
-	if strings.TrimSpace(body.Visibility) != v {
+	// Only an explicit answer is accepted; nobody can choose "pending". An
+	// empty visibility leaves it as is and only changes the home-feed toggle.
+	v := strings.TrimSpace(body.Visibility)
+	switch v {
+	case "full":
+		// The retired name never saw the current notice; it cannot widen
+		// to public. Clients must ask again with the notice.
+		return re.JSON(http.StatusConflict, map[string]any{"error": "visibility notice changed; reload and choose again"})
+	case "summary":
+		// The partial level was retired; never widen it to public.
+		v = VisitVisibilityPrivate
+	}
+	if v == "" && body.TimelineHidden == nil {
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "nothing to update"})
+	}
+	if v != "" && v != VisitVisibilityPublic && v != VisitVisibilityPrivate {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid visit_visibility"})
+	}
+	// Going public is consent to the current notice, so it must say which.
+	if (v == VisitVisibilityPublic && body.NoticeVersion != VisitVisibilityNoticeVersion) ||
+		(body.NoticeVersion != 0 && body.NoticeVersion != VisitVisibilityNoticeVersion) {
+		return re.JSON(http.StatusConflict, map[string]any{"error": "visibility notice changed; reload and choose again"})
 	}
 	rec, err := re.App.FindRecordById(CollectionUserInfo, re.Auth.Id)
 	if err != nil {
 		return re.JSON(http.StatusConflict, map[string]any{"error": "user_info is required"})
 	}
-	rec.Set("visit_visibility", v)
+	if v != "" {
+		// Record each explicit answer and the notice it answered.
+		rec.Set("visit_visibility_confirmed_at", pbtypes.NowDateTime())
+		if body.NoticeVersion != 0 {
+			rec.Set("visit_visibility_notice", body.NoticeVersion)
+		}
+		rec.Set("visit_visibility", v)
+	}
 	if body.TimelineHidden != nil {
 		rec.Set("visit_timeline_hidden", *body.TimelineHidden)
 	}
 	if err := re.App.Save(rec); err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to update visit visibility"})
 	}
-	return re.JSON(http.StatusOK, map[string]any{"visit_visibility": v, "visit_timeline_hidden": rec.GetBool("visit_timeline_hidden")})
+	return re.JSON(http.StatusOK, map[string]any{"visit_visibility": visitVisibility(rec.GetString("visit_visibility")), "visit_timeline_hidden": rec.GetBool("visit_timeline_hidden")})
 }
 
 func UpdateFavoriteVisibility(re *core.RequestEvent) error {
@@ -298,12 +325,34 @@ func UpdateFavoriteVisibility(re *core.RequestEvent) error {
 	}
 	return re.JSON(http.StatusOK, map[string]any{"favorite_visibility": v})
 }
+
+// Passport visibility. "pending" means the member has not answered the
+// visibility question since summary visibility was retired: the passport stays
+// hidden, while rankings and the home feed keep listing them as before.
+const (
+	VisitVisibilityPublic  = "public"
+	VisitVisibilityPrivate = "private"
+	VisitVisibilityPending = "pending"
+	// VisitVisibilityNoticeVersion identifies the consent text shown when a
+	// member chooses; bump it when that text changes.
+	VisitVisibilityNoticeVersion = 1
+)
+
+// VisitVisibility reads a stored passport visibility as private, pending or
+// public.
+func VisitVisibility(v string) string { return visitVisibility(v) }
+
+// visitVisibility reads a stored value. Legacy "full" and "summary" never saw
+// the current notice, and empty values never chose, so they all wait for an
+// answer.
 func visitVisibility(v string) string {
 	switch strings.TrimSpace(v) {
-	case "private", "summary", "full":
-		return strings.TrimSpace(v)
+	case VisitVisibilityPublic:
+		return VisitVisibilityPublic
+	case VisitVisibilityPrivate:
+		return VisitVisibilityPrivate
 	default:
-		return "summary"
+		return VisitVisibilityPending
 	}
 }
 

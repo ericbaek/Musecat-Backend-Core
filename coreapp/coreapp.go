@@ -48,6 +48,7 @@ import (
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/ericbaek/musecat-backend-core/service/appbeta"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/recap"
 )
 
 // Config contains dependencies selected by the executable. Configure never reads
@@ -129,6 +130,10 @@ func configureDefaultRateLimits(app core.App) {
 		{Label: "GET /geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /reverse_geocode", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "GET /geo", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		// The web server unfurls share links from one IP, so keep it generous.
+		{Label: "GET /recap/share/", MaxRequests: 600, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /user/recap", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "PUT /user/recap/share", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /guest/conversations", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /guest/feedback/thread", MaxRequests: 60, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /support_feedback", MaxRequests: 10, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
@@ -375,6 +380,10 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	authUser.POST("/check-in", userhandler.CheckIn).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
 	se.Router.GET("/user/passport", userhandler.GetMyPassport).Bind(firstPartyAuth...)
 	se.Router.GET("/user/passport/stamps", userhandler.GetMyPassportStamps).Bind(firstPartyAuth...)
+	authUser.GET("/recap", recap.GetMine).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
+	authUser.PUT("/recap/share", recap.SaveMyShare).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser(), apis.BodyLimit(4096))
+	authUser.DELETE("/recap/share", recap.DeleteMyShare).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
+	se.Router.GET("/recap/share/{id}", recap.GetShared)
 	authUser.GET("/visits", userhandler.GetMyVisits).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
 	authUser.PUT("/countries", userhandler.UpdateCountries).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
 	authUser.PUT("/visit-visibility", userhandler.UpdateVisitVisibility).Bind(firstPartyAuth...).Bind(userhandler.RequireActiveUser())
@@ -522,6 +531,7 @@ func RegisterDomainHooks(app core.App) {
 	arcadearea.RegisterHooks(app)
 	arcadequery.RegisterCandidateSnapshotHooks(app)
 	userhandler.RegisterHooks(app)
+	recap.RegisterHooks(app)
 	appbeta.RegisterHooks(app)
 	awards.Configure(awards.Options{
 		IsActive: func(app core.App, user *core.Record) bool {

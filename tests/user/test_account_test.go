@@ -71,7 +71,7 @@ func TestCreateTestAccount(t *testing.T) {
 	if result["password"] != nil || result["token"] != nil {
 		t.Fatal("credentials leaked")
 	}
-	if profile.GetString("nickname") != "테스트" || profile.GetString("country_mode") != "auto" || profile.GetString("visit_visibility") != "summary" || profile.GetString("favorite_visibility") != "private" {
+	if profile.GetString("nickname") != "테스트" || profile.GetString("country_mode") != "auto" || profile.GetString("visit_visibility") != "pending" || profile.GetString("favorite_visibility") != "private" {
 		t.Fatal("profile defaults incorrect")
 	}
 	request(token, payload, 409)
