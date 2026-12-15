@@ -123,7 +123,7 @@ func createManagedAccount(re *core.RequestEvent, official bool) error {
 		profile.Set("id", account.Id)
 		profile.Set("nickname", input.Nickname)
 		profile.Set("series_public", true)
-		profile.Set("visit_visibility", "summary")
+		profile.Set("visit_visibility", VisitVisibilityPending)
 		profile.Set("favorite_visibility", "private")
 		profile.Set("countries", []string{})
 		profile.Set("country_mode", countryModeAuto)

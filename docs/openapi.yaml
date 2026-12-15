@@ -1728,7 +1728,8 @@ components:
           description: Excludes this account's visits from the home update timeline independently of profile visibility.
         visit_visibility:
           type: string
-          enum: [private, summary, full]
+          enum: [private, pending, public]
+          description: pending waits for the passport notice answer and stays hidden like private.
         favorite_visibility:
           type: string
           enum: [private, public]
@@ -1803,7 +1804,16 @@ components:
       type: object
       required: [visibility, city_catalog_available, year, available_years, total_visits, distinct_arcades, distinct_cities, distinct_countries, new_arcades, visit_days, max_arcades_in_day, total_distance_meters, unclassified_arcades, countries, cities, months, weekdays, top_arcades]
       properties:
-        visibility: {type: string, enum: [owner, summary, full]}
+        visibility: {type: string, enum: [owner, full], description: "owner for the member themself; full for anyone else viewing a public passport (or active staff)."}
+        visit_sequence:
+          type: array
+          description: Every visit in the period oldest first, for the journey replay.
+          items:
+            type: object
+            required: [arcade, day]
+            properties:
+              arcade: {type: string}
+              day: {type: string, description: Local visit day (YYYY-MM-DD).}
         city_catalog_available: {type: boolean, description: False when city reference data has not been imported.}
         year: {type: string, description: all or a four-digit year.}
         available_years: {type: array, items: {type: integer}, description: Recorded local years descending.}
@@ -2209,9 +2219,14 @@ components:
           items: {$ref: '#/components/schemas/PhotoCampaignItem'}
     VisitVisibilityRequest:
       type: object
-      required: [visit_visibility]
       properties:
-        visit_visibility: {type: string, enum: [private, summary, full]}
+        visit_visibility:
+          type: string
+          enum: [private, public]
+          description: Optional when only visit_timeline_hidden changes. Legacy full returns 409; legacy summary saves private.
+        notice_version:
+          type: integer
+          description: Passport notice version the member answered. Required (and must be current) for public; a stale version returns 409.
         visit_timeline_hidden:
           type: boolean
           description: Optional. Omission preserves the saved setting; true hides existing and future visits from the home timeline.
@@ -9463,7 +9478,7 @@ paths:
                 type: object
                 required: [visit_visibility, visit_timeline_hidden]
                 properties:
-                  visit_visibility: {type: string, enum: [private, summary, full]}
+                  visit_visibility: {type: string, enum: [private, pending, public]}
                   visit_timeline_hidden: {type: boolean}
   /user/favorite-visibility:
     put:
@@ -9720,7 +9735,7 @@ paths:
     get:
       tags: [User]
       summary: Owner or shared passport
-      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous summary/full access; withdrawn profiles return 404. Private profiles return 404 except for active developers and moderators, who receive full visit dates. Summary omits every visit date. Existing visibility settings take the new scope immediately. No shared caching or raw verification metadata.
+      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active developers and moderators receive full visit dates. No shared caching or raw verification metadata.
       security: [{bearerAuth: []}, {}]
       parameters:
         - in: query
@@ -9745,7 +9760,7 @@ paths:
     get:
       tags: [User]
       summary: Owner or shared passport
-      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous summary/full access; withdrawn profiles return 404. Private profiles return 404 except for active developers and moderators, who receive full visit dates. Summary omits every visit date. Existing visibility settings take the new scope immediately. No shared caching or raw verification metadata.
+      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active developers and moderators receive full visit dates. No shared caching or raw verification metadata.
       security: [{bearerAuth: []}, {}]
       parameters:
         - in: query
@@ -13544,6 +13559,84 @@ paths:
       security:
       - delegatedOAuth:
         - arcade:read
+  /user/recap:
+    get:
+      tags: [User]
+      summary: Own year-end recap
+      description: The authenticated member's recap for a supported year, including their share link state. Private, never cached. 404 outside 22 Dec 2026 – 31 Jan 2027 KST.
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: query
+          name: year
+          required: true
+          schema: {type: integer}
+      responses:
+        '200':
+          description: Recap.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '401': {description: Authentication required.}
+        '404': {description: No recap for this year.}
+  /user/recap/share:
+    put:
+      tags: [User]
+      summary: Create or update the recap share link
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [year]
+              properties:
+                year: {type: integer}
+                with_place: {type: boolean, description: Whether friends see cities and the route.}
+      responses:
+        '200':
+          description: Share link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, with_place]
+                properties:
+                  id: {type: string}
+                  with_place: {type: boolean}
+        '400': {description: Invalid year.}
+        '401': {description: Authentication required.}
+    delete:
+      tags: [User]
+      summary: Turn off the recap share link
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: query
+          name: year
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: Share link removed; the old link returns 404.}
+        '400': {description: Invalid year.}
+        '401': {description: Authentication required.}
+  /recap/share/{id}:
+    get:
+      tags: [User]
+      summary: Shared recap card and story
+      description: Public, no-store. The friend-safe card plus an allowlisted story (no username, ranks, XP by domain, views, own photos, community or share state; hidden feats only as hidden entries). Places are cities only (centre and count, never arcades, coordinates of arcades, visit dates or the route) and only while the owner shares them with a public passport. 404 before the recap opens (22 Dec 2026 KST), for removed links and for banned or withdrawn owners; links stay viewable after the owner recap closes.
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Shared card.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404': {description: Not found.}
 x-musecat-joint-connection:
   status: implemented
   public-endpoints-enabled: true

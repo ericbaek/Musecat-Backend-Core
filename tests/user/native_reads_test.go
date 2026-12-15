@@ -103,23 +103,30 @@ func TestNativeReadsMatchCanonicalWireAndAccountVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, _ := app.FindRecordById("user_info", other.Id)
-	info.Set("visit_visibility", "summary")
+	info.Set("visit_visibility", "public")
 	if err := app.Save(info); err != nil {
 		t.Fatal(err)
 	}
-	summary := nativeReadRequest(t, app, "GET", "/user/passport/stamps?user="+other.Id, token, nil, 200)
+	public := nativeReadRequest(t, app, "GET", "/user/passport/stamps?user="+other.Id, token, nil, 200)
 	var shared map[string]any
-	if err := json.NewDecoder(summary.Body).Decode(&shared); err != nil {
+	if err := json.NewDecoder(public.Body).Decode(&shared); err != nil {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(shared)
 	if len(shared["items"].([]any)) != 1 {
-		t.Fatal("shared summary lost its visible stamp")
+		t.Fatal("shared passport lost its visible stamp")
 	}
-	for _, field := range []string{"first_visit_day", "last_visit_day", "visit_dates", "visited_at", "accuracy_meters"} {
+	for _, field := range []string{"visited_at", "accuracy_meters"} {
 		if strings.Contains(string(encoded), field) {
-			t.Fatal("native shared summary exposed visit detail")
+			t.Fatal("native shared passport exposed visit detail")
 		}
+	}
+	for _, hidden := range []string{"pending", "private"} {
+		info.Set("visit_visibility", hidden)
+		if err := app.Save(info); err != nil {
+			t.Fatal(err)
+		}
+		nativeReadRequest(t, app, "GET", "/user/passport/stamps?user="+other.Id, token, nil, 404)
 	}
 	info.Set("visit_visibility", "private")
 	if err := app.Save(info); err != nil {
@@ -175,6 +182,14 @@ func TestNativeReadCredentialBoundaryBanAndDisabledRoutes(t *testing.T) {
 	}
 	// Public guest reads retain their original audience, without device credentials.
 	nativeReadRequest(t, app, "GET", "/rankings?metric=xp&period=all", "", nil, 200)
+	ownerInfo, err := app.FindRecordById("user_info", owner.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerInfo.Set("visit_visibility", "public")
+	if err := app.Save(ownerInfo); err != nil {
+		t.Fatal(err)
+	}
 	nativeReadRequest(t, app, "GET", "/user/passport?user="+owner.Id, "", nil, 200)
 	for _, rejected := range []string{"", strings.Repeat("z", 43)} {
 		nativeReadRequest(t, app, "POST", "/user/notifications/read", rejected, map[string]any{"all": true}, 401)

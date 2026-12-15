@@ -180,7 +180,7 @@ func buildPreview(app core.App, m *delegation.Manager, u *core.Record, scopes []
 	}
 	if has(delegation.VisitsRead) {
 		v := projectVisits(p)
-		out.Visits = &previewVisits{DistinctArcades: v.DistinctArcades, TotalVisits: v.TotalVisits, Private: p.VisitVisibility == "private"}
+		out.Visits = &previewVisits{DistinctArcades: v.DistinctArcades, TotalVisits: v.TotalVisits, Private: p.VisitVisibility != "public"}
 	}
 	return out, nil
 }

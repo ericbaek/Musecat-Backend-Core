@@ -45,7 +45,7 @@ func TestConsentPreviewAndOwnDataEndpoints(t *testing.T) {
 	info.Id = f.user.Id
 	info.Set("nickname", "Pilot cat")
 	info.Set("favorite_visibility", "private")
-	info.Set("visit_visibility", "summary")
+	info.Set("visit_visibility", "public")
 	info.Set("series_public", true)
 	if err = f.app.Save(info); err != nil {
 		t.Fatal(err)

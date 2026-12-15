@@ -125,7 +125,7 @@ func SignUp(re *core.RequestEvent) error {
 		userInfoRec.Set("nickname", nickname)
 		userInfoRec.Set("bio", bio)
 		userInfoRec.Set("series_public", true)
-		userInfoRec.Set("visit_visibility", "summary")
+		userInfoRec.Set("visit_visibility", VisitVisibilityPending)
 		userInfoRec.Set("favorite_visibility", "private")
 		userInfoRec.Set("countries", []string{})
 		userInfoRec.Set("country_mode", countryModeAuto)

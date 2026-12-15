@@ -181,6 +181,36 @@ func registerUserBanHooks(app core.App) {
 		},
 	})
 
+	// Passport visibility is consent: only /user/visit-visibility, which
+	// checks the notice, may set it. The record API (create is open to the
+	// owner, update is superuser-only) cannot.
+	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordRequestEvent]{app.OnRecordCreateRequest, app.OnRecordUpdateRequest} {
+		bind(CollectionUserInfo).Bind(&hook.Handler[*core.RecordRequestEvent]{
+			Id: "blockVisitVisibilityViaRecordAPI",
+			Func: func(e *core.RecordRequestEvent) error {
+				if e.HasSuperuserAuth() {
+					return e.Next()
+				}
+				reqInfo, _ := e.RequestInfo()
+				if reqInfo != nil && reqInfo.Body != nil {
+					var errs validation.Errors
+					for _, field := range []string{"visit_visibility", "visit_visibility_confirmed_at", "visit_visibility_notice"} {
+						if _, exists := reqInfo.Body[field]; exists {
+							if errs == nil {
+								errs = validation.Errors{}
+							}
+							errs[field] = validation.NewError("validation_not_allowed", field+" is set through /user/visit-visibility")
+						}
+					}
+					if len(errs) > 0 {
+						return errs
+					}
+				}
+				return e.Next()
+			},
+		})
+	}
+
 	app.OnRecordCreateRequest(arcadeWriteProtectedCollections...).Bind(&hook.Handler[*core.RecordRequestEvent]{
 		Id:   "blockRestrictedArcadeCreateRequests",
 		Func: enforceArcadeWriteAllowed,
@@ -560,4 +590,11 @@ func DeleteUserBan(re *core.RequestEvent) error {
 		"user":    userID,
 		"deleted": true,
 	})
+}
+
+// AccountRestricted reports whether a user is withdrawn or under an active ban,
+// for public surfaces that must disappear with the account.
+func AccountRestricted(app core.App, user *core.Record) (bool, error) {
+	_, code, err := checkAccountRestrictionWithBan(app, user, userBanNow())
+	return code != "", err
 }

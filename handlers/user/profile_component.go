@@ -210,9 +210,10 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 		out.Series = loadProfileSeries(app, userInfoRec)
 	}
 	out.Countries, out.PrimaryCountry = ResolveStoredProfileCountries(profileCountries, countryMode, AutoPrimaryProfileCountry(userInfoRec))
-	if !out.Withdrawn && (includePrivateSeries || out.VisitVisibility != "private") {
-		includeVisitDays := includePrivateSeries || out.VisitVisibility == "full"
-		if stats, err := LoadVisitStats(app, userRec.Id, includeVisitDays); err == nil {
+	// Pending members have not answered the new notice yet: only the owner
+	// and staff see their visits until they choose public.
+	if !out.Withdrawn && (includePrivateSeries || out.VisitVisibility == VisitVisibilityPublic) {
+		if stats, err := LoadVisitStats(app, userRec.Id, true); err == nil {
 			out.VisitStats = &stats
 		}
 	}

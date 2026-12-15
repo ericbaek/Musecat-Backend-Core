@@ -93,7 +93,16 @@ type Passport struct {
 	Months               []PassportMonth   `json:"months"`
 	Weekdays             []PassportDay     `json:"weekdays"`
 	TopArcades           []PassportStamp   `json:"top_arcades"`
-	Stamps               []PassportStamp   `json:"-"`
+	// VisitSequence lists every visit in the period oldest first, in the order
+	// they were verified. It carries days only, never times or coordinates.
+	VisitSequence []PassportVisit `json:"visit_sequence"`
+	Stamps        []PassportStamp `json:"-"`
+}
+
+// PassportVisit is one verified visit in passport order.
+type PassportVisit struct {
+	Arcade string `json:"arcade"`
+	Day    string `json:"day"`
 }
 
 type passportRow struct {
@@ -111,7 +120,7 @@ func LoadPassport(app core.App, userID, year string) (Passport, error) {
 }
 
 func loadPassport(app core.App, userID, year string, includeTimeline bool) (Passport, error) {
-	out := Passport{Visibility: "owner", Year: year, AvailableYears: []int{}, Countries: []PassportCountry{}, Cities: []PassportCity{}, Months: []PassportMonth{}, Weekdays: []PassportDay{}, TopArcades: []PassportStamp{}, Stamps: []PassportStamp{}}
+	out := Passport{Visibility: "owner", Year: year, AvailableYears: []int{}, Countries: []PassportCountry{}, Cities: []PassportCity{}, Months: []PassportMonth{}, Weekdays: []PassportDay{}, TopArcades: []PassportStamp{}, VisitSequence: []PassportVisit{}, Stamps: []PassportStamp{}}
 	if includeTimeline {
 		out.timeline = []VisitTimelineEntry{}
 	}
@@ -196,6 +205,7 @@ func loadPassport(app core.App, userID, year string, includeTimeline bool) (Pass
 			}
 			out.timeline = append(out.timeline, VisitTimelineEntry{ID: r.arcade + ":" + r.day, Arcade: r.arcade, Name: r.name, VisitDay: r.day, Location: location})
 		}
+		out.VisitSequence = append(out.VisitSequence, PassportVisit{Arcade: r.arcade, Day: r.day})
 		firstInPeriod := stamp.VisitCount == 0
 		stamp.VisitCount++
 		stamp.lastAt = r.at
@@ -372,8 +382,10 @@ func passportAudience(re *core.RequestEvent) (string, string, int, error) {
 	if err != nil {
 		return "", "", 502, errors.New("failed to load passport")
 	}
+	// Only an explicit "public" shows the passport to others; "pending" stays
+	// hidden until the member answers.
 	visibility := visitVisibility(info.GetString("visit_visibility"))
-	if visibility == "private" {
+	if visibility != VisitVisibilityPublic {
 		isStaff, err := HasActiveStaffAccess(re.App, re.Auth)
 		if err != nil {
 			return "", "", 502, errors.New("failed to verify account restriction")
@@ -383,16 +395,10 @@ func passportAudience(re *core.RequestEvent) (string, string, int, error) {
 		}
 		return "", "", 404, errors.New("passport not found")
 	}
-	return id, visibility, 0, nil
+	return id, "full", 0, nil
 }
-func projectPassportStamp(stamp PassportStamp, visibility string) PassportStamp {
-	if visibility == "summary" {
-		stamp.FirstVisitDay = ""
-		stamp.LastVisitDay = ""
-		stamp.VisitDates = nil
-	} else {
-		stamp.VisitDates = append([]string(nil), stamp.days...)
-	}
+func projectPassportStamp(stamp PassportStamp, _ string) PassportStamp {
+	stamp.VisitDates = append([]string(nil), stamp.days...)
 	return stamp
 }
 func GetMyPassport(re *core.RequestEvent) error {

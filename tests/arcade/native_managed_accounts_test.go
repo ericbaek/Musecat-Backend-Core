@@ -50,7 +50,7 @@ func managedAccountProof(t *testing.T, app *tests.TestApp, v, result map[string]
 	if result["email"] != u.Email() || result["username"] != u.GetString("username") || result["nickname"] != "QA provisioned" || result["password"] != nil || result["token"] != nil {
 		t.Fatal("receipt contract changed")
 	}
-	if p.GetString("nickname") != "QA provisioned" || p.GetString("country_mode") != "auto" || p.GetString("visit_visibility") != "summary" || p.GetString("favorite_visibility") != "private" {
+	if p.GetString("nickname") != "QA provisioned" || p.GetString("country_mode") != "auto" || p.GetString("visit_visibility") != "pending" || p.GetString("favorite_visibility") != "private" {
 		t.Fatal("profile defaults changed")
 	}
 	if official {

@@ -359,7 +359,7 @@ FROM (
 	}
 	visitVisibility := ""
 	if m == metricExplorer || m == metricVisits {
-		visitVisibility = " AND COALESCE(NULLIF(ui.visit_visibility, ''), 'summary') IN ('summary', 'full')"
+		visitVisibility = " AND COALESCE(ui.visit_visibility, '') != 'private'"
 	}
 	userTags := "'[]'"
 	if collection, err := app.FindCollectionByNameOrId("user"); err == nil && collection.Fields.GetByName("tags") != nil {
@@ -441,7 +441,7 @@ INNER JOIN arcade a ON a.id = v.arcade AND a.public = true
 LEFT JOIN arcade_basic ab ON ab.id = a.basic
 INNER JOIN user_info ui ON ui.id = v.user
 WHERE v.user IN (` + strings.Join(placeholders, ", ") + `)
-  AND COALESCE(NULLIF(ui.visit_visibility, ''), 'summary') IN ('summary', 'full')` + filter + `
+  AND COALESCE(ui.visit_visibility, '') != 'private'` + filter + `
 ORDER BY v.user ASC, v.visited_at ASC, v.id ASC
 `).Bind(params).WithContext(ctx).Rows()
 	if err != nil {
