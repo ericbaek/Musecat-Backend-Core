@@ -87,3 +87,22 @@ ORDER BY MAX(r.created) DESC, MAX(e.created) DESC, e.id DESC
 	}
 	return "", nil
 }
+
+// restorableGameEntryID checks that entryID is an inactive arcade_game_id of
+// this arcade and series that the request has not already claimed.
+func restorableGameEntryID(app core.App, arcadeID, seriesID, entryID string, reserved map[string]struct{}) (string, error) {
+	if _, taken := reserved[entryID]; taken {
+		return "", fmt.Errorf("is already active")
+	}
+	entry, err := app.FindRecordById(arcadeinternal.CollectionArcadeGameEntry, entryID)
+	if err != nil {
+		return "", fmt.Errorf("not found")
+	}
+	if entry.GetString("arcade") != strings.TrimSpace(arcadeID) {
+		return "", fmt.Errorf("does not belong to arcade")
+	}
+	if entry.GetString("series") != strings.TrimSpace(seriesID) {
+		return "", fmt.Errorf("must stay in the entry series")
+	}
+	return entry.Id, nil
+}
