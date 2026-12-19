@@ -74,12 +74,11 @@ func BuildUserActivity(app core.App, profile *Profile, loc *time.Location, tzNam
 		}
 	}
 
-	attendanceTimestamps, err := loadAttendanceCreatedAt(app, profile.ID, startUTC, endUTC)
+	attendanceDays, err := loadAttendanceDays(app, profile.ID, startDay, endExclusive)
 	if err != nil {
 		return nil, err
 	}
-	for _, ts := range attendanceTimestamps {
-		dayKey := ts.In(loc).Format(activityDateLayout)
+	for _, dayKey := range attendanceDays {
 		day := byDate[dayKey]
 		if day == nil {
 			continue
@@ -167,7 +166,25 @@ ORDER BY created ASC
 	return out, rows.Err()
 }
 
-func loadAttendanceCreatedAt(app core.App, userID, startUTC, endUTC string) ([]time.Time, error) {
+func loadAttendanceDays(app core.App, userID string, start, end time.Time) ([]string, error) {
+	// The KST ledger day wins even if the write finishes after midnight.
+	// Other requested time zones retain the activity API's timestamp semantics.
+	if start.Location().String() == "Asia/Seoul" {
+		var kinds []string
+		err := app.DB().NewQuery(`SELECT DISTINCT kind FROM user_level_log
+ WHERE "user" = {:userId} AND kind >= {:start} AND kind < {:end}`).Bind(dbx.Params{
+			"userId": userID, "start": CheckInKind(start.Format(activityDateLayout)), "end": CheckInKind(end.Format(activityDateLayout)),
+		}).Column(&kinds)
+		if err != nil {
+			return nil, fmt.Errorf("query attendance days: %w", err)
+		}
+		for i, kind := range kinds {
+			kinds[i] = strings.TrimPrefix(kind, CheckInKind(""))
+		}
+		return kinds, nil
+	}
+	startUTC := start.UTC().Format(types.DefaultDateLayout)
+	endUTC := end.UTC().Format(types.DefaultDateLayout)
 	rows, err := app.DB().NewQuery(`
 SELECT created
 FROM user_level_log
@@ -187,7 +204,7 @@ ORDER BY created ASC
 	}
 	defer rows.Close()
 
-	out := make([]time.Time, 0)
+	out := make([]string, 0)
 	for rows.Next() {
 		var created string
 		if err := rows.Scan(&created); err != nil {
@@ -197,7 +214,7 @@ ORDER BY created ASC
 		if err != nil {
 			return nil, fmt.Errorf("parse attendance.created failed: %w", err)
 		}
-		out = append(out, dt.Time().UTC())
+		out = append(out, dt.Time().In(start.Location()).Format(activityDateLayout))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate attendance log failed: %w", err)

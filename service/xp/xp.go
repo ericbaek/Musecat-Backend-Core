@@ -336,6 +336,10 @@ func AwardExpTx(txApp core.App, userID, kind string, diff int, baseExp int) (int
 		return baseExp, false, nil
 	}
 
+	return awardEligibleExpTx(txApp, userID, kind, diff, baseExp)
+}
+
+func awardEligibleExpTx(txApp core.App, userID, kind string, diff, baseExp int) (int, bool, error) {
 	currentExp, err := ensureUserLevelBaseTx(txApp, userID, baseExp)
 	if err != nil {
 		return 0, false, err
