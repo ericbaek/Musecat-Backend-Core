@@ -310,28 +310,33 @@ func expandFlag(app core.App, flagID string, flagRec *core.Record, userID string
 
 func sortExpandedGameItems(items []map[string]any) {
 	sort.SliceStable(items, func(i, j int) bool {
-		leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(items[i])
-		rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(items[j])
-
-		if leftHasSeriesNumber != rightHasSeriesNumber {
-			return leftHasSeriesNumber
-		}
-		if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
-			return leftSeriesNumber < rightSeriesNumber
-		}
-
-		leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(items[i])
-		rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(items[j])
-
-		if leftHasReleasedOn != rightHasReleasedOn {
-			return leftHasReleasedOn
-		}
-		if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
-			return leftReleasedOn > rightReleasedOn
-		}
-
-		return strings.TrimSpace(gameItemID(items[i])) < strings.TrimSpace(gameItemID(items[j]))
+		return GameItemLess(items[i], items[j])
 	})
+}
+
+// GameItemLess orders rows by series, newest release, and durable entry ID.
+func GameItemLess(left, right map[string]any) bool {
+	leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(left)
+	rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(right)
+
+	if leftHasSeriesNumber != rightHasSeriesNumber {
+		return leftHasSeriesNumber
+	}
+	if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
+		return leftSeriesNumber < rightSeriesNumber
+	}
+
+	leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(left)
+	rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(right)
+
+	if leftHasReleasedOn != rightHasReleasedOn {
+		return leftHasReleasedOn
+	}
+	if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
+		return leftReleasedOn > rightReleasedOn
+	}
+
+	return strings.TrimSpace(gameItemID(left)) < strings.TrimSpace(gameItemID(right))
 }
 
 func gameItemSeriesNumber(item map[string]any) (int64, bool) {
