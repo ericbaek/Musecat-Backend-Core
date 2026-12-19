@@ -111,7 +111,7 @@ func (b NameBadge) supporter() bool {
 
 func (b NameBadge) nicknameKind() bool {
 	switch b.Kind {
-	case BadgeStaff, BadgeDesigner, BadgeDeveloper, BadgeArcadeOwner, BadgeCountry:
+	case BadgeStaff, BadgeDesigner, BadgeDeveloper, BadgeArcadeOwner, BadgeCountry, BadgeMilestone, BadgeSeason, BadgeFeat:
 		return true
 	default:
 		return b.supporter()

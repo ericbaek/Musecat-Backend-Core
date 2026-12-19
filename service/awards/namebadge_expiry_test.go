@@ -92,9 +92,22 @@ func TestCachedSecondHalfTrophyExpiresAfterNextJune(t *testing.T) {
 }
 
 func TestLegacyNicknameCollectionAndDuplicateSupporters(t *testing.T) {
-	const raw = `[{"id":"m","kind":"milestone"},{"id":"f","kind":"feat"},{"id":"s","kind":"season"},{"id":"a","kind":"founding_supporter"},{"id":"v","kind":"veteran_supporter"},{"id":"c","kind":"country","country":"KR"}]`
+	const raw = `[{"id":"f","kind":"feat"},{"id":"a","kind":"founding_supporter"},{"id":"v","kind":"veteran_supporter"},{"id":"c","kind":"country","country":"KR"}]`
 	got := awards.ParseStoredNameBadges(raw)
-	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "c" {
+	if len(got) != 3 || got[0].ID != "f" || got[1].ID != "a" || got[2].ID != "c" {
 		t.Fatalf("legacy display %+v", got)
+	}
+}
+
+func TestPermanentNicknameMedals(t *testing.T) {
+	got := awards.ParseStoredNameBadges(`[{"id":"m","kind":"milestone"},{"id":"s","kind":"season","season":"2020-s1"},{"id":"f","kind":"feat"}]`)
+	if len(got) != 3 || got[0].ID != "m" || got[1].ID != "s" || got[2].ID != "f" {
+		t.Fatalf("cached medals %+v", got)
+	}
+	if err := awards.ValidatePicks(got, []string{"s", "m", "f"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(awards.ResolveNameBadges(got, []string{"s", "m", "f"}, true, awards.Now())) != 3 {
+		t.Fatal("medals expired")
 	}
 }
