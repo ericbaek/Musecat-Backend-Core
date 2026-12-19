@@ -408,6 +408,7 @@ components:
         - Parking
         - ATM
         - SeatingArea
+        - SharedEarphones
     ArcadeGtkValue:
       oneOf:
         - type: string

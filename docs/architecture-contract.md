@@ -433,9 +433,9 @@ selects its top five and computes tie ranks from its own score.
 
 GTK atom types are server-validated against the closed catalog used by the
 fresh bootstrap schema. `SellFood` represents food available for purchase,
-and `SeatingArea` represents a place to sit within the arcade. These are normal
-boolean facility atoms and accept only the shared `note` field; they do not use
-`Parking` metadata.
+`SeatingArea` represents a place to sit within the arcade, and `SharedEarphones`
+indicates that the arcade provides earphones for shared use. These boolean
+atoms accept an optional `note` and do not use `Parking` metadata.
 
 Rollback is a normal, immediate wiki action. When `report=true`, `POST /arcade/rollback` MUST atomically create the rollback changelog entry and a `rollback_report` linked to the cited prior changelog. A standalone `POST /arcade/edit_report` creates `edit_report`. Neither path bans a user nor performs an automatic rollback beyond the contributor's explicit rollback request.
 

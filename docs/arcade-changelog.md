@@ -180,10 +180,12 @@ Field-level diffs are usually:
 - `diff[]`
 
 `gtk_type` is server-validated against the GTK catalog, including `ATM`,
-`SellFood`, and `SeatingArea`. These use the normal `bool` and optional `note`
+`SellFood`, `SeatingArea`, and `SharedEarphones`. These use the normal `bool` and optional `note`
 fields and have no special metadata. `SellFood` means food is available for
 purchase; `SeatingArea` means the arcade has a place to sit, such as chairs or
 sofas behind the games.
+`SharedEarphones` records whether the arcade provides shared earphones.
+Use the optional `note` for details such as where to find disposable ear tips.
 
 Field-level diffs are usually:
 - `bool`

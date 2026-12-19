@@ -1030,6 +1030,7 @@ components:
         - Parking
         - ATM
         - SeatingArea
+        - SharedEarphones
     ArcadeGtkItem:
       type: object
       required: [type, bool]

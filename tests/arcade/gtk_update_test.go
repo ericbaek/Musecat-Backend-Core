@@ -209,11 +209,11 @@ func TestUpdateArcadeGTK_AllowsATM(t *testing.T) {
 	scenario.Test(t)
 }
 
-func TestUpdateArcadeGTK_AllowsFoodAndSeatingArea(t *testing.T) {
+func TestUpdateArcadeGTK_AllowsFoodSeatingAndSharedEarphones(t *testing.T) {
 	headers := map[string]string{}
 
 	scenario := tests.ApiScenario{
-		Name:           "PUT /arcade/gtk allows food and seating area",
+		Name:           "PUT /arcade/gtk allows food, seating and shared earphones",
 		Method:         http.MethodPut,
 		URL:            "/arcade/gtk",
 		Headers:        headers,
@@ -221,6 +221,8 @@ func TestUpdateArcadeGTK_AllowsFoodAndSeatingArea(t *testing.T) {
 		ExpectedContent: []string{
 			`"type":"SellFood"`,
 			`"type":"SeatingArea"`,
+			`"type":"SharedEarphones"`,
+			`"note":"disposable ear tips at the counter"`,
 		},
 		TestAppFactory: func(tb testing.TB) *tests.TestApp {
 			return newArcadeTestApp(tb)
@@ -243,7 +245,8 @@ func TestUpdateArcadeGTK_AllowsFoodAndSeatingArea(t *testing.T) {
 			"arcade":"%s",
 			"gtk":[
 				{"type":"SellFood","bool":true,"note":"snacks at the counter"},
-				{"type":"SeatingArea","bool":true,"note":"chairs behind the games"}
+				{"type":"SeatingArea","bool":true,"note":"chairs behind the games"},
+				{"type":"SharedEarphones","bool":true,"note":"disposable ear tips at the counter"}
 			]
 		}`, arcadeID))
 	}
