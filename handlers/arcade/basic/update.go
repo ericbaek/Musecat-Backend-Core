@@ -231,7 +231,7 @@ func UpdateArcadeBasic(re *core.RequestEvent) error {
 	if err != nil {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
 	}
-	if !arcadeinternal.CanWriteArcade(re.Auth, arcade) {
+	if !arcadeinternal.CanWriteArcade(re.App, re.Auth, arcade) {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": arcadeinternal.ErrArcadeWriteForbidden.Error()})
 	}
 
@@ -274,7 +274,7 @@ func UpdateArcadeBasic(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		if body.BaseBasicID != nil && arcadeRec.GetString("basic") != *body.BaseBasicID {

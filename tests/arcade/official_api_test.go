@@ -3,17 +3,21 @@ package arcade_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestOfficialAPIManagementRetainsOwnershipAndRevocation(t *testing.T) {
 	app := newArcadeTestApp(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	otherSession, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	// Keep a separate bot entitlement after this venue membership is revoked.
+	session, owner := createAuthUserWithGrants(t, app, "designer")
+	otherSession, _ := createOtherOwner(t, app)
 	arcade, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Official API", Address: "Seoul", Location: location{Lat: 37.5, Lon: 127}})
-	addOwnedArcade(t, app, owner, arcade)
+	accessfixture.Own(t, app, owner, arcade)
 	key, keyID := issueBotKey(t, app, session, "Official integration")
 	memo, _ := json.Marshal(map[string]any{"arcade": arcade, "document": noticeDocument("API memo")})
 	botRequest(t, app, key, "PUT", "/bot/v1/arcade/memo", string(memo), 200)
@@ -37,7 +41,9 @@ func TestOfficialAPIManagementRetainsOwnershipAndRevocation(t *testing.T) {
 	botRequest(t, app, key, "POST", "/bot/v1/arcade/notice", string(raw), 409)
 	for _, path := range []string{"/arcade/report-settings", "/arcade/inquiry-settings"} {
 		body := fmt.Sprintf(`{"arcade":%q,"mode":"internal"}`, arcade)
+		body += strings.Repeat(" ", (64<<10)-len(body))
 		botRequest(t, app, key, "PUT", "/bot/v1"+path, body, 200)
+		botRequest(t, app, key, "PUT", "/bot/v1"+path, body+" ", 413)
 		botRequest(t, app, other, "PUT", "/bot/v1"+path, body, 403)
 	}
 	botRequest(t, app, key, "GET", "/bot/v1/arcade/report-settings?arcade="+arcade, "", 200)
@@ -47,10 +53,7 @@ func TestOfficialAPIManagementRetainsOwnershipAndRevocation(t *testing.T) {
 	botRequest(t, app, other, "GET", "/bot/v1/user/inquiry-bots/arcade/"+arcade, "", 403)
 	botRequest(t, app, key, "PUT", "/bot/v1/user/inquiry-bots/arcade/"+arcade, `{"enabled":false,"start":"","nodes":[]}`, 200)
 	botRequest(t, app, key, "DELETE", "/bot/v1/arcade/notice", fmt.Sprintf(`{"id":%q}`, notice), 200)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	botRequest(t, app, key, "PUT", "/bot/v1/arcade/inquiry-settings", fmt.Sprintf(`{"arcade":%q,"mode":"disabled"}`, arcade), 403)
 	botRequest(t, app, session, "DELETE", "/user/bot-keys/"+keyID, "", 204)
 	botRequest(t, app, key, "GET", "/bot/v1/user/conversations", "", 401)
@@ -58,11 +61,12 @@ func TestOfficialAPIManagementRetainsOwnershipAndRevocation(t *testing.T) {
 
 func TestOfficialAPIInquiryRepliesRetainConversationPrivacy(t *testing.T) {
 	app := newArcadeTestApp(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	otherSession, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	_, requester := createAuthUserWithTags(t, app, []string{})
+	// Keep a separate bot entitlement after this venue membership is revoked.
+	session, owner := createAuthUserWithGrants(t, app, "designer")
+	otherSession, _ := createOtherOwner(t, app)
+	_, requester := createAuthUser(t, app)
 	arcade, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "API inquiries", Address: "Seoul", Location: location{Lat: 37.5, Lon: 127}})
-	addOwnedArcade(t, app, owner, arcade)
+	accessfixture.Own(t, app, owner, arcade)
 	key, _ := issueBotKey(t, app, session, "Replies")
 	other, _ := issueBotKey(t, app, otherSession, "Foreign")
 	botRequest(t, app, key, "PUT", "/bot/v1/arcade/inquiry-settings", fmt.Sprintf(`{"arcade":%q,"mode":"internal"}`, arcade), 200)
@@ -87,10 +91,7 @@ func TestOfficialAPIInquiryRepliesRetainConversationPrivacy(t *testing.T) {
 	}
 	botRequest(t, app, other, "POST", path+"/messages", body, 404)
 	botRequest(t, app, other, "PATCH", path+"/inquiry", `{"status":"solved"}`, 404)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	botRequest(t, app, key, "GET", path, "", 404)
 	botRequest(t, app, key, "POST", path+"/messages", `{"text":"Late reply","clientMessageId":"late"}`, 404)
 }

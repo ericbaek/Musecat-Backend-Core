@@ -5,26 +5,18 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 )
 
 func FileURL(id string) string {
 	return "/arcade/photo/file?id=" + url.QueryEscape(id)
 }
 
-func CanReadAtom(auth, arcade, atom *core.Record) bool {
+func CanReadAtom(app core.App, auth, arcade, atom *core.Record) bool {
 	return arcade != nil && atom != nil && atom.GetString("arcade") == arcade.Id &&
-		((arcade.GetBool("public") && atom.GetBool("public")) || CanAccessAtoms(auth, arcade))
+		((arcade.GetBool("public") && atom.GetBool("public")) || CanAccessAtoms(app, auth, arcade))
 }
 
-func CanAccessAtoms(auth, arcade *core.Record) bool {
-	return auth != nil && arcade != nil &&
-		(arcade.GetBool("public") || arcade.GetString("createdBy") == auth.Id || HasStrictReviewerTag(auth))
-}
-
-func HasStrictReviewerTag(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-	return usertags.IsStaff(auth)
+func CanAccessAtoms(app core.App, auth, arcade *core.Record) bool {
+	return arcadeinternal.CanWriteArcade(app, auth, arcade)
 }

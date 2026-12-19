@@ -15,6 +15,7 @@ import (
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
 
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func seedVisitArcade(tb testing.TB, app *tests.TestApp, timezone string) *core.Record {
@@ -462,6 +463,7 @@ func TestVisitTimelineVisibilitySetting(t *testing.T) {
 }
 
 func TestArcadeVisitRoleRadius(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newUserFetchTestApp(t)
 	arcade := seedVisitArcade(t, app, "Asia/Seoul")
 	for _, tc := range []struct {
@@ -469,15 +471,14 @@ func TestArcadeVisitRoleRadius(t *testing.T) {
 		meters int
 		status int
 	}{
-		{"", 99, 200}, {"", 101, 403}, {"founding_supporter", 299, 200}, {"supporter", 301, 403}, {"moderator", 299, 200}, {"developer", 299, 200}, {"arcade_owner", 101, 403},
+		{"", 99, 200}, {"", 101, 403}, {"founding_supporter", 299, 200}, {"season_supporter", 301, 403}, {"moderator", 299, 200}, {"admin", 299, 200}, {"owner", 101, 403},
 	} {
 		t.Run(fmt.Sprintf("%s-%d", tc.role, tc.meters), func(t *testing.T) {
 			token, account := createAuthUser(t, app, true)
-			if tc.role != "" {
-				account.Set("tags", []string{tc.role})
-				if err := app.Save(account); err != nil {
-					t.Fatal(err)
-				}
+			if tc.role == "owner" {
+				accessfixture.Own(t, app, account, arcade.Id)
+			} else if tc.role != "" {
+				accessfixture.Grant(t, app, account, tc.role)
 			}
 			body := fmt.Sprintf(`{"arcade":%q,"lat":%.10f,"lon":126.978,"accuracy":150}`, arcade.Id, 37.5665+float64(tc.meters)/6371000*180/math.Pi)
 			res := doUserRequest(t, app, http.MethodPost, "/arcade/visit", map[string]string{"Authorization": "Bearer " + token}, body)

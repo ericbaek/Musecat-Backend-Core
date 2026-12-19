@@ -11,16 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/coreapp"
-	"github.com/ericbaek/musecat-backend-core/geo"
-	"github.com/ericbaek/musecat-backend-core/nativeauth"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
-	"github.com/ericbaek/musecat-backend-core/testutil"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/coreapp"
+	"github.com/ericbaek/musecat-backend-core/geo"
+	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
+	"github.com/ericbaek/musecat-backend-core/testutil"
 )
 
 var nearbyNativeClients = []nativeauth.Client{{ID: "app.musecat.native.dev", Callback: "musecat-dev://auth/callback"}}
@@ -161,6 +162,15 @@ func TestCanonicalNativeNearbyMatchesWebAndPreservesGuestAndCabinetPolicy(t *tes
 			t.Fatal("nearby adapter expanded unrelated credential scope")
 		}
 	}
+	seedUserBan(t, app, owner.Id, "", "test restriction", time.Time{})
+	if !reflect.DeepEqual(guest, read(base, web, 200)) {
+		t.Fatal("restricted account received member-only nearby fields")
+	}
+	read(filtered, web, 401)
+	if !reflect.DeepEqual(read("/arcades", "", 200), read("/arcades", web, 200)) {
+		t.Fatal("restricted account received member-only inventory")
+	}
+	read("/arcades/updates/history", web, 403)
 }
 
 func TestCanonicalNativeNearbyRejectsInvalidSessions(t *testing.T) {

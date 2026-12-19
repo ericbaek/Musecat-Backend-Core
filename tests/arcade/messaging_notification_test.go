@@ -3,18 +3,20 @@ package arcade_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/pocketbase/dbx"
 	"strings"
 	"testing"
+
+	"github.com/pocketbase/dbx"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
 func TestMessagingNotificationGroupsPreviewAndRead(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, sender := createAuthUserWithTags(t, app, []string{})
-	token, recipient := createAuthUserWithTags(t, app, []string{})
-	_, other := createAuthUserWithTags(t, app, []string{})
+	_, sender := createAuthUser(t, app)
+	token, recipient := createAuthUser(t, app)
+	_, other := createAuthUser(t, app)
 	c, err := messaging.Create(app, sender.Id, messaging.CreateInput{Kind: "dm", PeerUserID: recipient.Id})
 	if err != nil {
 		t.Fatal(err)

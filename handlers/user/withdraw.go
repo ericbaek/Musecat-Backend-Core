@@ -3,12 +3,15 @@ package user
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/delegation"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/delegation"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 const withdrawnDisplayName = "탈퇴한 사용자"
@@ -52,13 +55,17 @@ func Withdraw(re *core.RequestEvent) error {
 		})
 	}
 
+	assignments, err := roles.Load(re.App, re.Auth)
+	if err != nil {
+		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to verify official account"})
+	}
 	password := strings.TrimSpace(body.Password)
-	if isOfficialArcadeAccount(re.Auth) {
+	if assignments.Official() {
 		password = body.Password
 	}
 	isOAuthAccount := len(externalAuths) > 0
 
-	if password == "" && (!isOAuthAccount || isOfficialArcadeAccount(re.Auth)) {
+	if password == "" && (!isOAuthAccount || assignments.Official()) {
 		return re.JSON(http.StatusBadRequest, map[string]any{
 			"error": "password is required for password accounts",
 		})
@@ -81,23 +88,26 @@ func Withdraw(re *core.RequestEvent) error {
 		if userRec.GetBool("withdrawn") {
 			return fmt.Errorf("already_withdrawn")
 		}
-		if isOfficialArcadeAccount(userRec) && !userRec.ValidatePassword(password) {
+		current, err := roles.Load(txApp, userRec)
+		if err != nil {
+			return err
+		}
+		if current.Official() && !userRec.ValidatePassword(body.Password) {
 			return fmt.Errorf("invalid_password")
 		}
 
-		hashedEmail := hashNormalizedEmail(userRec.Email())
-		existingBan, err := findBanByUserID(txApp, userRec.Id)
+		existingBan, err := access.BanByUserID(txApp, userRec.Id)
 		if err != nil {
 			return fmt.Errorf("failed to load user_ban: %w", err)
 		}
-		if existingBan != nil && isBanActive(existingBan.GetString("until"), withdrawnAt) {
+		if existingBan != nil && access.BanActive(existingBan.GetString("until"), withdrawnAt) {
 			// Existing active moderation becomes a permanent rejoin block on withdraw.
-			if _, err := upsertUserBanByUserID(txApp, userRec.Id, hashedEmail, existingBan.GetString("reason"), time.Time{}); err != nil {
+			if _, err := access.UpsertBan(txApp, userRec, existingBan.GetString("reason"), time.Time{}); err != nil {
 				return fmt.Errorf("failed to upgrade user_ban: %w", err)
 			}
 		} else {
 			cooldownUntil := withdrawnAt.AddDate(0, 0, 30)
-			if _, err := upsertUserBanByUserID(txApp, userRec.Id, hashedEmail, withdrawCooldownReason, cooldownUntil); err != nil {
+			if _, err := access.UpsertBan(txApp, userRec, withdrawCooldownReason, cooldownUntil); err != nil {
 				return fmt.Errorf("failed to save user_ban cooldown: %w", err)
 			}
 		}
@@ -116,17 +126,9 @@ func Withdraw(re *core.RequestEvent) error {
 		}
 		userRec.SetRandomPassword()
 		userRec.RefreshTokenKey()
-		if isOfficialArcadeAccount(userRec) {
-			userRec.Set("owns", []string{})
-			tags := []string{}
-			for _, tag := range userRec.GetStringSlice("tags") {
-				if !strings.EqualFold(strings.TrimSpace(tag), "arcade_owner") {
-					tags = append(tags, tag)
-				}
-			}
-			userRec.Set("tags", tags)
+		if err := roles.RevokeAllTx(txApp, userRec.Id, withdrawnAt); err != nil {
+			return err
 		}
-
 		if err := txApp.Save(userRec); err != nil {
 			return fmt.Errorf("failed to update user: %w", err)
 		}

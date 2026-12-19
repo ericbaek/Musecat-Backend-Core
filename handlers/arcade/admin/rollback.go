@@ -145,7 +145,7 @@ func RollbackArcadePart(re *core.RequestEvent) error {
 		if err != nil {
 			return &rollbackValidationError{message: "arcade not found"}
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 

@@ -1,19 +1,18 @@
 package messaging
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 func conversationAudience(app core.App, c *core.Record) ([]string, error) {
@@ -44,19 +43,19 @@ func conversationAudience(app core.App, c *core.Record) ([]string, error) {
 		}
 		staffAccess = invited[c.Id]
 	}
-	rows, err := app.FindRecordsByFilter("user", "withdrawn=false && (({:staff}=true && (tags ~ 'developer' || tags ~ 'moderator')) || owns ~ {:arcade})", "id", 201, 0, dbx.Params{"arcade": q.GetString("inbox_id"), "staff": staffAccess})
+	arcadeID := ""
+	if q.GetString("inbox_type") == "arcade" {
+		arcadeID = q.GetString("inbox_id")
+	}
+	rows, err := roles.Responders(app, arcadeID, staffAccess, 201)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) > 200 {
 		return nil, fmt.Errorf("inquiry responder audience exceeds transaction bound")
 	}
-	var arcade *core.Record
-	if q.GetString("inbox_type") == "arcade" {
-		arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
-	}
 	for _, u := range rows {
-		if u.Id != q.GetString("requester") && ((staffAccess && supportfeedback.IsStaff(u)) || officialResponder(u, arcade)) {
+		if u.Id != q.GetString("requester") {
 			ids = append(ids, u.Id)
 		}
 	}
@@ -71,14 +70,18 @@ func notifyMessageTx(app core.App, c, m *core.Record, audience []string) error {
 		return err
 	}
 	recipients := []string{}
-	var q, arcade *core.Record
+	var q *core.Record
 	if c.GetString("kind") == "inquiry" {
 		q, err = inquiry(app, c.Id)
 		if err != nil {
 			return err
 		}
-		if q.GetString("inbox_type") == "arcade" {
-			arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
+	}
+	var grants map[string]roles.Assignments
+	if q != nil {
+		grants, err = roles.LoadMany(app, audience)
+		if err != nil {
+			return err
 		}
 	}
 	for _, id := range audience {
@@ -86,7 +89,7 @@ func notifyMessageTx(app core.App, c, m *core.Record, audience []string) error {
 		if u == nil || id == m.GetString("sender_user") || slices.Contains(recipients, id) {
 			continue
 		}
-		notify := notificationRecipient(u, q, arcade, m)
+		notify := notificationRecipient(u, q, grants[id], m)
 		if notify {
 			recipients = append(recipients, id)
 		}
@@ -129,7 +132,7 @@ func NotificationDeliverable(app core.App, user, row *core.Record) bool {
 	if user == nil || row.GetString("user") != user.Id {
 		return false
 	}
-	c, current, err := Access(app, user.Id, row.GetString("conversation"))
+	c, current, err := openConversation(app, Principal{UserID: user.Id}, row.GetString("conversation"))
 	if err != nil {
 		return false
 	}
@@ -137,23 +140,20 @@ func NotificationDeliverable(app core.App, user, row *core.Record) bool {
 	if err != nil || m.GetString("conversation") != c.Id {
 		return false
 	}
-	var q, arcade *core.Record
+	var q *core.Record
 	if c.GetString("kind") == "inquiry" {
 		q, err = inquiry(app, c.Id)
 		if err != nil {
 			return false
-		}
-		if q.GetString("inbox_type") == "arcade" {
-			arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
 		}
 	}
 	if row.GetBool("read") {
 		return false
 	}
 	read, err := app.FindRecordsByFilter(Reads, "conversation={:c} && user={:u} && last_read_sequence>={:s}", "", 1, 0, dbx.Params{"c": c.Id, "u": user.Id, "s": m.GetInt("sequence")})
-	return err == nil && len(read) == 0 && notificationRecipient(current, q, arcade, m)
+	return err == nil && len(read) == 0 && notificationRecipient(current.User, q, current.grants, m)
 }
-func notificationRecipient(u, q, arcade, m *core.Record) bool {
+func notificationRecipient(u, q *core.Record, a roles.Assignments, m *core.Record) bool {
 	if u == nil || u.Id == m.GetString("sender_user") {
 		return false
 	}
@@ -164,13 +164,9 @@ func notificationRecipient(u, q, arcade, m *core.Record) bool {
 	if m.GetString("acting_type") != "user" && m.GetString("acting_type") != "guest" {
 		notify = u.Id == q.GetString("requester")
 	} else if u.Id != q.GetString("requester") {
-		notify = q.GetString("inbox_type") == "team" || officialResponder(u, arcade)
+		notify = (q.GetString("inbox_type") == "team" && a.Staff()) || (q.GetString("inbox_type") == "arcade" && a.Owns(q.GetString("inbox_id")))
 	}
-	return notify || (q.GetString("inbox_type") == "arcade" && slices.Contains(m.GetStringSlice("mentions"), "musecat") && supportfeedback.IsStaff(u))
-}
-
-func officialResponder(u, arcade *core.Record) bool {
-	return arcade != nil && slices.Contains(u.GetStringSlice("owns"), arcade.Id) && arcadereport.CanManage(u, arcade)
+	return notify || (q.GetString("inbox_type") == "arcade" && slices.Contains(m.GetStringSlice("mentions"), "musecat") && a.Staff())
 }
 
 // Resolve account and email bans together, never once per notification recipient.
@@ -183,36 +179,16 @@ func activeRecipients(app core.App, ids []string) (map[string]*core.Record, erro
 	if err != nil {
 		return nil, err
 	}
-	hashes := []string{}
-	byHash := map[string]string{}
+	emails := make(map[string]string, len(users))
 	for _, u := range users {
-		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(u.Email()))))
-		hash := hex.EncodeToString(sum[:])
-		hashes = append(hashes, hash)
-		byHash[u.Id] = hash
+		emails[u.Id] = u.Email()
 	}
-	rawIDs, _ := json.Marshal(ids)
-	rawHashes, _ := json.Marshal(hashes)
-	collection, err := app.FindCollectionByNameOrId("user_ban")
+	banned, err := access.BannedAccounts(app, emails, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	bans := []*core.Record{}
-	err = app.RecordQuery(collection).AndWhere(dbx.NewExp(`id IN (SELECT value FROM json_each({:ids})) OR hashed_email IN (SELECT value FROM json_each({:hashes}))`, dbx.Params{"ids": string(rawIDs), "hashes": string(rawHashes)})).All(&bans)
-	if err != nil {
-		return nil, err
-	}
-	blockedIDs, blockedHashes := map[string]bool{}, map[string]bool{}
-	for _, ban := range bans {
-		until := strings.TrimSpace(ban.GetString("until"))
-		dt, e := types.ParseDateTime(until)
-		if until == "" || (e == nil && !dt.IsZero() && dt.Time().After(time.Now().UTC())) {
-			blockedIDs[ban.Id] = true
-			blockedHashes[ban.GetString("hashed_email")] = true
-		}
-	}
 	for _, u := range users {
-		if !u.GetBool("withdrawn") && !blockedIDs[u.Id] && !blockedHashes[byHash[u.Id]] {
+		if !u.GetBool("withdrawn") && !banned[u.Id] {
 			out[u.Id] = u
 		}
 	}
@@ -236,8 +212,7 @@ func NotificationVisible(app core.App, user, row *core.Record) bool {
 	if q.GetString("inbox_type") != "arcade" || q.GetString("requester") == user.Id {
 		return true
 	}
-	arcade, _ := app.FindRecordById("arcade", q.GetString("inbox_id"))
-	if officialResponder(user, arcade) {
+	if access.Assignments(app, user).Owns(q.GetString("inbox_id")) {
 		return true
 	}
 	invited, err := mentionedConversations(app, []string{c.Id})

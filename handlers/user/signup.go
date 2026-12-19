@@ -8,9 +8,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
 var (
@@ -88,7 +90,7 @@ func SignUp(re *core.RequestEvent) error {
 			return fmt.Errorf("failed to load user: %w", err)
 		}
 
-		banRec, err := findActiveBanForUser(txApp, userRec, userBanNow())
+		banRec, err := access.ActiveBan(txApp, userRec, userBanNow())
 		if err != nil {
 			return fmt.Errorf("failed to check user ban: %w", err)
 		}
@@ -145,8 +147,8 @@ func SignUp(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("signup check-in: %w", err)
 		}
-		profile = mergeProfileFromRecords(txApp, userRec, userInfoRec, false)
-		return nil
+		profile, err = mergeProfileFromRecords(txApp, userRec, userInfoRec, selfProfile)
+		return err
 	})
 	if err != nil {
 		var banErr *signupBanError

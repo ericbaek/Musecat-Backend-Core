@@ -2,17 +2,18 @@ package arcade_test
 
 import (
 	"encoding/json"
-	"github.com/pocketbase/pocketbase/tests"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 var nativeDMPolicyOps = []struct {
@@ -72,7 +73,7 @@ func TestCanonicalNativeDMPolicyWebInteropAndParticipantACL(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	web, a := createAuthUser(t, app)
 	peerWeb, b := createAuthUser(t, app)
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, a)
 	_, peer := nativeNearbySession(t, app, b)
 	_, outsider := nativeNearbySession(t, app, staff)

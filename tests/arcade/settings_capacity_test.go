@@ -6,15 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 func TestDestinationSettingsMaximumRuneRoundTrip(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	token, user := createAuthUserWithTags(t, app, []string{"developer"})
+	token, user := createAuthUserWithGrants(t, app, "admin")
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Settings capacity", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	col, err := app.FindCollectionByNameOrId("arcade")

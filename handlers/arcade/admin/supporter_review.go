@@ -2,18 +2,20 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
-	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
-// Registered behind the active developer/moderator guard.
+// Registered behind the active staff guard.
 func ListSupporterRequests(re *core.RequestEvent) error {
 	records, err := re.App.FindRecordsByFilter(arcadeinternal.CollectionSupporterRequest, "", "-created", 0, 0)
 	if err != nil {
@@ -90,6 +92,9 @@ func ReviewSupporterRequest(re *core.RequestEvent) error {
 	}
 	var request *core.Record
 	err := re.App.RunInTransaction(func(app core.App) error {
+		if !access.IsStaff(app, re.Auth) {
+			return &editReportError{status: http.StatusForbidden, message: "staff access required"}
+		}
 		var err error
 		request, err = app.FindRecordById(arcadeinternal.CollectionSupporterRequest, body.ID)
 		if err != nil {
@@ -103,15 +108,13 @@ func ReviewSupporterRequest(re *core.RequestEvent) error {
 			return &editReportError{status: http.StatusConflict, message: "applicant is unavailable"}
 		}
 		if body.Status == "approved" {
-			tags := applicant.GetStringSlice("tags")
-			if !slices.Contains(tags, "founding_supporter") {
-				tags = append(tags, "founding_supporter")
+			if !awards.FoundingApplicationsOpen(awards.Now()) {
+				return &editReportError{status: http.StatusGone, message: "founding supporter requests are closed"}
 			}
-			applicant.Set("tags", tags)
-			if err := app.Save(applicant); err != nil {
-				return err
-			}
-			if err := awards.EnsureFoundingAwardTx(app, applicant.Id); err != nil {
+			if err := awards.EnsureFoundingAwardTx(app, applicant.Id, awards.SourceAuto); err != nil {
+				if errors.Is(err, awards.ErrFoundingAwardRevoked) {
+					return &editReportError{status: http.StatusConflict, message: err.Error()}
+				}
 				return err
 			}
 		}

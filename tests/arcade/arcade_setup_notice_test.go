@@ -3,22 +3,21 @@ package arcade_test
 import (
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestArcadeSetupNoticeDurableAndCurrentRole(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	_, ordinary := createAuthUserWithTags(t, app, []string{})
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, owner := createAuthUser(t, app)
+	_, ordinary := createAuthUser(t, app)
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	id, _ := seedPublicArcade(t, app, ordinary.Id, arcadeSeed{Name: "Setup", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{id})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, id)
 	var device *core.Record
 	if err := app.RunInTransaction(func(tx core.App) error {
 		var err error
@@ -74,14 +73,12 @@ func TestArcadeSetupNoticeDurableAndCurrentRole(t *testing.T) {
 	if !usernotification.Visible(app, owner, notice) {
 		t.Fatal("OFF hid setup notice")
 	}
-	owner.Set("tags", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeGrants(t, app, owner)
 	if usernotification.Visible(app, owner, notice) {
 		t.Fatal("revoked owner retained notice")
 	}
-	owner.Set("tags", []string{"arcade_owner"})
+	otherID, _ := seedPublicArcade(t, app, ordinary.Id, arcadeSeed{Name: "Second"})
+	accessfixture.Own(t, app, owner, otherID)
 	owner.Set("withdrawn", true)
 	if err := app.Save(owner); err != nil {
 		t.Fatal(err)

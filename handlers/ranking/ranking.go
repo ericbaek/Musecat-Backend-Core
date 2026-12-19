@@ -14,10 +14,10 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/ericbaek/musecat-backend-core/service/awards"
-
 	photoread "github.com/ericbaek/musecat-backend-core/handlers/arcade/photo/read"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 const leaderboardLimit = 100
@@ -187,6 +187,9 @@ ORDER BY leaderboard_position ASC
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	if err := attachProfileTags(app, entries, viewer); err != nil {
+		return nil, nil, err
+	}
 	if m == metricExplorer {
 		if err := attachExplorerDistances(app, ctx, entries, viewer, rangeStart(p, now)); err != nil {
 			return nil, nil, err
@@ -199,13 +202,13 @@ func scanUserEntry(rows interface{ Scan(dest ...any) error }, m metric) (entry, 
 	var item entry
 	var rankingScore int64
 	var exp int
-	var tags, nameBadges string
+	var nameBadges string
 	var rank int
 	var leaderboardPosition int
 	item.Profile = &profile{}
 	var countries string
 	var countryMode, autoPrimaryCountry string
-	if err := rows.Scan(&rankingScore, &item.Profile.ID, &item.Profile.Nickname, &item.Profile.Username, &item.Profile.Avatar, &countries, &countryMode, &autoPrimaryCountry, &exp, &tags, &nameBadges, &rank, &leaderboardPosition); err != nil {
+	if err := rows.Scan(&rankingScore, &item.Profile.ID, &item.Profile.Nickname, &item.Profile.Username, &item.Profile.Avatar, &countries, &countryMode, &autoPrimaryCountry, &exp, &nameBadges, &rank, &leaderboardPosition); err != nil {
 		return entry{}, 0, err
 	}
 	item.Score = rankingScore
@@ -213,7 +216,6 @@ func scanUserEntry(rows interface{ Scan(dest ...any) error }, m metric) (entry, 
 	item.Profile.Level = userhandler.LevelFromExp(exp)
 	profileCountries := userhandler.ProfileCountriesFromJSON(countries)
 	_, item.Profile.PrimaryCountry = userhandler.ResolveStoredProfileCountries(profileCountries, countryMode, autoPrimaryCountry)
-	item.Profile.Tags = parseTags(tags)
 	item.Profile.NameBadges = awards.ParseStoredNameBadges(nameBadges)
 	if m == metricExplorer {
 		item.Stats = &rankingStats{}
@@ -302,12 +304,18 @@ ORDER BY score DESC, name COLLATE NOCASE ASC, id ASC
 	return entries, nil, rows.Err()
 }
 
-func parseTags(raw string) []string {
-	var tags []string
-	if json.Unmarshal([]byte(raw), &tags) != nil {
-		return []string{}
+func attachProfileTags(app core.App, entries []entry, viewer *entry) error {
+	tags, err := access.DisplayRolesForUsers(app, profileIDs(entries, viewer))
+	if err != nil {
+		return err
 	}
-	return tags
+	for _, item := range entries {
+		item.Profile.Tags = tags[item.Profile.ID].Tags
+	}
+	if viewer != nil {
+		viewer.Profile.Tags = tags[viewer.Profile.ID].Tags
+	}
+	return nil
 }
 
 func metricQuery(app core.App, m metric, start string, now time.Time) (string, dbx.Params) {
@@ -361,10 +369,6 @@ FROM (
 	if m == metricExplorer || m == metricVisits {
 		visitVisibility = " AND COALESCE(ui.visit_visibility, '') != 'private'"
 	}
-	userTags := "'[]'"
-	if collection, err := app.FindCollectionByNameOrId("user"); err == nil && collection.Fields.GetByName("tags") != nil {
-		userTags = "COALESCE(u.tags, '[]')"
-	}
 
 	return fmt.Sprintf(`
 WITH scores AS (%s),
@@ -379,7 +383,6 @@ SELECT
   COALESCE(ui.country_mode, 'auto') AS country_mode,
   COALESCE(ui.auto_primary_country, '') AS auto_primary_country,
   COALESCE(ul.exp, 0) AS exp,
-  %s AS tags,
   %s AS name_badges,
   RANK() OVER (
     ORDER BY scores.score DESC
@@ -396,12 +399,12 @@ LEFT JOIN user_level ul ON ul.user = u.id
 WHERE COALESCE(u.withdrawn, 0) = 0
   AND %s%s
 )
-SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, tags, name_badges, rank, leaderboard_position
+SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, name_badges, rank, leaderboard_position
 FROM ranked
-`, source, userTags, awards.NameBadgesSQL(app, "u"), scoreFilter, visitVisibility), params
+`, source, awards.NameBadgesSQL(app, "u"), scoreFilter, visitVisibility), params
 }
 
-func attachExplorerDistances(app core.App, ctx context.Context, entries []entry, viewer *entry, start string) error {
+func profileIDs(entries []entry, viewer *entry) []string {
 	ids := make([]string, 0, len(entries)+1)
 	seen := make(map[string]struct{}, len(entries)+1)
 	add := func(item *entry) {
@@ -418,6 +421,11 @@ func attachExplorerDistances(app core.App, ctx context.Context, entries []entry,
 		add(&entries[index])
 	}
 	add(viewer)
+	return ids
+}
+
+func attachExplorerDistances(app core.App, ctx context.Context, entries []entry, viewer *entry, start string) error {
+	ids := profileIDs(entries, viewer)
 	if len(ids) == 0 {
 		return nil
 	}

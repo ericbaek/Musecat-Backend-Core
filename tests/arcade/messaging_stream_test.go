@@ -4,20 +4,24 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMessagingStreamCommitAccountRevocationAndCleanup(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	token, b := createAuthUserWithTags(t, app, []string{})
+	_, a := createAuthUser(t, app)
+	token, b := createAuthUser(t, app)
 	_ = messaging.Preference(app, b.Id, "everyone")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
 	if err != nil {
@@ -142,7 +146,7 @@ func TestMessagingSlowConsumerQueueBounded(t *testing.T) {
 
 func TestMessagingStreamCancellationReleasesSlot(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{})
+	token, user := createAuthUser(t, app)
 	r, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)
@@ -197,9 +201,9 @@ func TestMessagingStreamCancellationReleasesSlot(t *testing.T) {
 
 func TestMessagingReadReceiptInvalidatesOnlyDMPeer(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	_, b := createAuthUserWithTags(t, app, []string{})
-	_, outsider := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
+	_, outsider := createAuthUserWithGrants(t, app, "moderator")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
 	if err != nil {
 		t.Fatal(err)
@@ -274,4 +278,68 @@ func TestMessagingReadReceiptInvalidatesOnlyDMPeer(t *testing.T) {
 	if summary, err := messaging.Get(app, a.Id, inquiry.ID); err != nil || summary.CounterpartReadSequence != nil {
 		t.Fatal("inquiry receipt must be null", summary, err)
 	}
+}
+
+func TestMessagingAssignmentChangesResyncAffectedAccountsAfterCommit(t *testing.T) {
+	app := newArcadeTestApp(t)
+	messaging.RegisterEvents(app)
+	_, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
+	_, c := createAuthUser(t, app)
+	arcade, _ := seedPublicArcade(t, app, a.Id, arcadeSeed{Name: "Other", Address: "Here", Location: location{Lat: 37.5, Lon: 127}})
+	hub := messaging.Events(app)
+	first, second, other := hub.Subscribe(a.Id), hub.Subscribe(b.Id), hub.Subscribe(c.Id)
+	defer hub.Unsubscribe(first)
+	defer hub.Unsubscribe(second)
+	defer hub.Unsubscribe(other)
+	// User updates may invalidate all profiles. Check the targeted events,
+	// which must also be sent when name badges are unchanged.
+	check := func(wantFirst, wantSecond bool) {
+		t.Helper()
+		for sub, want := range map[*messaging.Subscription]bool{first: wantFirst, second: wantSecond, other: false} {
+			n := 0
+			for len(sub.Events) > 0 {
+				event := <-sub.Events
+				if event.Name == "resync" && event.UserID == sub.User {
+					n++
+				}
+			}
+			if (n == 1) != want || n > 1 {
+				t.Fatalf("targeted resync count %d, expected event %v", n, want)
+			}
+		}
+	}
+	rollback := errors.New("rollback")
+	if err := app.RunInTransaction(func(tx core.App) error {
+		if err := roles.AddOwnerTx(tx, a.Id, arcade, ""); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	check(false, false)
+	accessfixture.Own(t, app, a, arcade)
+	check(true, false)
+	member, err := app.FindFirstRecordByData(roles.ArcadeMember, "user", a.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member.Set("user", b.Id)
+	if err := app.Save(member); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	accessfixture.RevokeMemberships(t, app, b)
+	check(false, true)
+	accessfixture.Grant(t, app, a, roles.Moderator)
+	check(true, false)
+	staff, err := app.FindFirstRecordByData(roles.StaffRole, "user", a.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Delete(staff); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
 }

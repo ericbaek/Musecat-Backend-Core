@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/testutil"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestOfficialArcadeCredentials(t *testing.T) {
@@ -38,10 +40,8 @@ func TestOfficialArcadeCredentials(t *testing.T) {
 	}
 	request("", `{"currentPassword":" current123 ","newPassword":"changed123"}`, 401)
 	request(token, `{"currentPassword":" current123 ","newPassword":"changed123"}`, 403)
-	account.Set("tags", []string{"arcade_owner"})
-	if err := app.Save(account); err != nil {
-		t.Fatal(err)
-	}
+	arcade := seedVisitArcade(t, app, "Asia/Seoul")
+	accessfixture.Own(t, app, account, arcade.Id)
 	request(token, `{"currentPassword":"wrong","newPassword":"changed123"}`, 401)
 	request(token, `{"currentPassword":" current123 "}`, 400)
 	request(token, `{"currentPassword":" current123 ","email":"invalid"}`, 400)
@@ -83,8 +83,7 @@ func TestOfficialArcadeWithdrawalRequiresExactPasswordAndReleasesOwnership(t *te
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error { coreapp.RegisterAPIRoutes(se); return se.Next() })
 	token, account := createAuthUser(t, app, true)
 	arcade := seedVisitArcade(t, app, "Asia/Seoul")
-	account.Set("tags", []string{"arcade_owner"})
-	account.Set("owns", []string{arcade.Id})
+	accessfixture.Own(t, app, account, arcade.Id)
 	account.SetPassword(" secret123 ")
 	if err := app.Save(account); err != nil {
 		t.Fatal(err)
@@ -108,7 +107,7 @@ func TestOfficialArcadeWithdrawalRequiresExactPasswordAndReleasesOwnership(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !saved.GetBool("withdrawn") || len(saved.GetStringSlice("owns")) != 0 || len(saved.GetStringSlice("tags")) != 0 || saved.ValidatePassword(" secret123 ") {
+	if !saved.GetBool("withdrawn") || accessfixture.ActiveRows(t, app, saved, "arcade_member") != 0 || accessfixture.ActiveRows(t, app, saved, "staff_role") != 0 || saved.ValidatePassword(" secret123 ") {
 		t.Fatal("official account not fully withdrawn")
 	}
 }

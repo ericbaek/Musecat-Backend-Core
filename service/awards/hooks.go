@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -54,13 +54,14 @@ func RegisterHooks(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		userID := e.Record.GetString("user")
-		if err := RefreshNameBadges(e.App, userID, Now()); err != nil {
-			e.App.Logger().Error("name badge refresh failed", slog.String("user", userID), slog.String("error", err.Error()))
+		for _, userID := range roles.AffectedUsers(e.Record) {
+			if err := RefreshNameBadges(e.App, userID, Now()); err != nil {
+				e.App.Logger().Error("name badge refresh failed", slog.String("user", userID), slog.String("error", err.Error()))
+			}
 		}
 		return nil
 	}
-	// Handler ids are global per hook, so one handler serves all three tags.
+	// Handler ids are global per hook, so one handler serves all three collections.
 	owned := []string{CollectionUserAward, CollectionStaffRole, CollectionArcadeMember}
 	app.OnRecordAfterCreateSuccess(owned...).Bind(&hook.Handler[*core.RecordEvent]{Id: "nameBadgesCreate", Func: refresh})
 	app.OnRecordAfterUpdateSuccess(owned...).Bind(&hook.Handler[*core.RecordEvent]{Id: "nameBadgesUpdate", Func: refresh})
@@ -87,12 +88,12 @@ func RegisterHooks(app core.App) {
 			return nil
 		},
 	})
-	// Legacy tag edits change roles during the transition; recompute in place.
+	// Withdrawal clears the displayed badges even if the user keeps award history.
 	app.OnRecordUpdate("user").Bind(&hook.Handler[*core.RecordEvent]{
-		Id: "nameBadgesTags",
+		Id: "nameBadgesWithdrawal",
 		Func: func(e *core.RecordEvent) error {
 			orig := e.Record.Original()
-			if !slices.Equal(LegacyTags(orig), LegacyTags(e.Record)) || orig.GetBool("withdrawn") != e.Record.GetBool("withdrawn") {
+			if orig.GetBool("withdrawn") != e.Record.GetBool("withdrawn") {
 				if err := refreshRecord(e.App, e.Record, Now(), false); err != nil {
 					e.App.Logger().Error("name badge refresh failed", slog.String("user", e.Record.Id), slog.String("error", err.Error()))
 				}
@@ -164,11 +165,6 @@ func FilledBefore(app core.App, t types.DateTime) bool {
 }
 
 func reconcileAndRefresh(app core.App, now time.Time, quiet bool) {
-	// Tags granted after the migration (founding supporters, roles) still
-	// become records; Backfill skips what already exists.
-	if err := Backfill(app); err != nil {
-		app.Logger().Error("season award backfill failed", slog.String("error", err.Error()))
-	}
 	issued, err := ReconcileAll(app, now, quiet)
 	if err != nil {
 		app.Logger().Error("season award reconcile failed", slog.String("error", err.Error()))

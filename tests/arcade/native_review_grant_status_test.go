@@ -6,20 +6,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func seedNativeGrant(t *testing.T, app *tests.TestApp, tags []string) (*core.Record, *core.Record) {
 	t.Helper()
-	_, user := createAuthUserWithTags(t, app, tags)
+	_, user := createAuthUserWithGrants(t, app, tags...)
 	coll, err := app.FindCollectionByNameOrId("supporter_request")
 	if err != nil {
 		t.Fatal(err)
@@ -40,11 +42,11 @@ func nativeGrantStatusState(t *testing.T, app *tests.TestApp) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tags := map[string][]string{}
+	grants := map[string]access.Principal{}
 	for _, u := range users {
-		tags[u.Id] = u.GetStringSlice("tags")
+		grants[u.Id] = accessfixture.Access(t, app, u)
 	}
-	raw, err := json.Marshal(map[string]any{"domain": moderationReadState(t, app), "tags": tags})
+	raw, err := json.Marshal(map[string]any{"domain": moderationReadState(t, app), "grants": grants})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +89,14 @@ func candidateForNativeStatus(t *testing.T, app *tests.TestApp, id string) *arca
 	return nil
 }
 func TestCanonicalNativeSupporterGrantActualWireAndNoReviewerEscalation(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
-	web, reviewer := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, reviewer := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, reviewer)
 	for _, tc := range []struct {
 		status string
 		tags   []string
-	}{{"approved", []string{"supporter"}}, {"rejected", []string{"supporter"}}, {"approved", []string{"supporter", "founding_supporter"}}} {
+	}{{"approved", []string{"designer"}}, {"rejected", []string{"designer"}}, {"approved", []string{"designer", "founding_supporter"}}} {
 		applicant, request := seedNativeGrant(t, app, tc.tags)
 		beforeXP := nativeSubwayState(t, app)
 		got := queueDecision(t, app, "/moderation/supporter/request", s.AccessToken, "", map[string]any{"id": " " + request.Id + " ", "status": tc.status, "reason": "  Synthetic review  ", "user": reviewer.Id, "tags": []string{"developer"}}, 200)
@@ -101,12 +104,9 @@ func TestCanonicalNativeSupporterGrantActualWireAndNoReviewerEscalation(t *testi
 			t.Fatal("grant receipt/normalization/target changed")
 		}
 		stored := mustFindRecord(t, app, "user", applicant.Id)
-		expected := append([]string{}, tc.tags...)
-		if tc.status == "approved" && !slices.Contains(expected, "founding_supporter") {
-			expected = append(expected, "founding_supporter")
-		}
-		if !reflect.DeepEqual(stored.GetStringSlice("tags"), expected) || arcadequery.HasStrictReviewerAccess(stored) {
-			t.Fatal("grant changed existing tags or escalated reviewer permission")
+		p := accessfixture.Access(t, app, stored)
+		if !p.Designer || p.Staff() || p.Perks.Active != (tc.status == "approved") {
+			t.Fatal("grant changed existing assignments or escalated reviewer permission")
 		}
 		list := moderationRead(t, app, "/moderation/supporter/requests", web, "", 200)
 		var found any
@@ -133,7 +133,7 @@ func TestCanonicalNativeSupporterGrantActualWireAndNoReviewerEscalation(t *testi
 }
 func TestCanonicalNativeArcadeStatusCommitCacheAndRepeatPolicy(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, reviewer := createAuthUserWithTags(t, app, []string{"developer"})
+	web, reviewer := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, reviewer)
 	id, _ := seedPublicArcade(t, app, reviewer.Id, arcadeSeed{Name: "Synthetic status venue", Address: "Synthetic road", Location: location{Lat: 37.5, Lon: 127}})
 	if candidateForNativeStatus(t, app, id) == nil {
@@ -182,14 +182,19 @@ func TestCanonicalNativeArcadeStatusCommitCacheAndRepeatPolicy(t *testing.T) {
 	}
 }
 func TestCanonicalNativeGrantAndStatusRollbackAndInvalidInput(t *testing.T) {
-	for _, fail := range []string{"user", "supporter_request"} {
+	accessfixture.FoundingPeriod(t)
+	for _, fail := range []string{"user_award", "supporter_request"} {
 		t.Run(fail, func(t *testing.T) {
 			app := nativeNearbyApp(t, true)
-			_, staff := createAuthUserWithTags(t, app, []string{"developer"})
+			_, staff := createAuthUserWithGrants(t, app, "admin")
 			_, s := nativeNearbySession(t, app, staff)
-			_, request := seedNativeGrant(t, app, []string{"supporter"})
+			_, request := seedNativeGrant(t, app, nil)
 			before := nativeGrantStatusState(t, app)
-			app.OnRecordUpdate(fail).BindFunc(func(e *core.RecordEvent) error {
+			hook := app.OnRecordUpdate(fail)
+			if fail == "user_award" {
+				hook = app.OnRecordCreate(fail)
+			}
+			hook.BindFunc(func(e *core.RecordEvent) error {
 				if err := e.Next(); err != nil {
 					return err
 				}
@@ -202,7 +207,7 @@ func TestCanonicalNativeGrantAndStatusRollbackAndInvalidInput(t *testing.T) {
 		})
 	}
 	app := nativeNearbyApp(t, true)
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, staff)
 	applicant, request := seedNativeGrant(t, app, nil)
 	id, _ := seedPublicArcade(t, app, staff.Id, arcadeSeed{Name: "Synthetic rollback venue", Address: "Synthetic road", Location: location{Lat: 37.5, Lon: 127}})
@@ -253,10 +258,11 @@ func TestCanonicalNativeGrantAndStatusRollbackAndInvalidInput(t *testing.T) {
 	}
 }
 func TestCanonicalNativeGrantStatusRolesAndCredentialScope(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	_, request := seedNativeGrant(t, app, nil)
-	for _, tags := range [][]string{nil, {"supporter"}, {"founding_supporter"}, {"designer"}, {"arcade_owner"}} {
-		web, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"founding_supporter"}, {"designer"}, {"owner"}} {
+		web, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		before := nativeGrantStatusState(t, app)
 		for _, token := range []string{web, s.AccessToken} {
@@ -267,7 +273,7 @@ func TestCanonicalNativeGrantStatusRolesAndCredentialScope(t *testing.T) {
 			t.Fatal("denied role mutated data")
 		}
 	}
-	web, u := createAuthUserWithTags(t, app, []string{"developer"})
+	web, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	for _, path := range []string{"/moderation/supporter/request", "/moderation/arcade/status"} {
 		for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -286,10 +292,11 @@ func TestCanonicalNativeGrantStatusRolesAndCredentialScope(t *testing.T) {
 	}
 }
 func TestCanonicalNativeGrantStatusLifetimeDisabledAndQuota(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	for _, mode := range []string{"disabled", "revoked", "expired", "family-expired", "removed-client", "account-key", "withdrawn", "ban"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, u := createAuthUserWithTags(t, app, []string{"developer"})
+			web, u := createAuthUserWithGrants(t, app, "admin")
 			service, s := nativeNearbySession(t, app, u)
 			if owner, err := service.Authenticate(app, s.AccessToken); err != nil || owner.Id != u.Id {
 				t.Fatal("fixture session invalid")
@@ -334,7 +341,7 @@ func TestCanonicalNativeGrantStatusLifetimeDisabledAndQuota(t *testing.T) {
 		})
 	}
 	app := nativeNearbyApp(t, true)
-	_, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	app.Settings().RateLimits = core.RateLimitsConfig{Enabled: true, Rules: []core.RateLimitRule{{Label: "PUT /moderation/supporter/request", MaxRequests: 1, Duration: 60}, {Label: "PUT /moderation/arcade/status", MaxRequests: 1, Duration: 60}}}
 	before := nativeGrantStatusState(t, app)

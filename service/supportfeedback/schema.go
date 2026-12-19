@@ -4,32 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/pocketbase/dbx"
+
 	"github.com/pocketbase/pocketbase/core"
-	"strings"
 )
 
 const Messages = "support_feedback_message"
 
-// Matches the existing strict support-feedback review policy.
-func IsStaff(user *core.Record) bool {
-	if user == nil || user.GetBool("withdrawn") {
-		return false
-	}
-	for _, field := range []string{"tags", "tag"} {
-		for _, tag := range user.GetStringSlice(field) {
-			switch strings.ToLower(strings.TrimSpace(tag)) {
-			case "developer", "moderator":
-				return true
-			}
-		}
-	}
-	return false
-}
-func CanAccess(app core.App, user, feedback *core.Record) bool {
-	return user != nil && !user.GetBool("withdrawn") && (feedback.GetString("createdBy") == user.Id || IsStaff(user) || IsOfficial(app, user, feedback))
-}
 func EnsureSchema(app core.App) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		feedback, err := tx.FindCollectionByNameOrId("support_feedback")
@@ -81,22 +61,6 @@ func EnsureSchema(app core.App) error {
 	})
 }
 
-func IsOfficial(app core.App, user, feedback *core.Record) bool {
-	if user == nil || user.GetBool("withdrawn") || feedback.GetString("arcade") == "" {
-		return false
-	}
-	id := feedback.GetString("arcade")
-	arcade, err := app.FindRecordById("arcade", id)
-	if err != nil {
-		return false
-	}
-	for _, owned := range user.GetStringSlice("owns") {
-		if owned == id {
-			return arcadereport.CanManage(user, arcade)
-		}
-	}
-	return false
-}
 func EnsureArcadeSchema(app core.App) error {
 	if err := EnsureSchema(app); err != nil {
 		return err
@@ -122,37 +86,4 @@ func EnsureArcadeSchema(app core.App) error {
 		feedback.AddIndex("idx_feedback_arcade", false, "arcade,updated", "")
 		return tx.Save(feedback)
 	})
-}
-
-// Responders narrows candidates in the database, then applies exact current role/ownership policy.
-func Responders(app core.App, feedback *core.Record) ([]*core.Record, error) {
-	col, err := app.FindCollectionByNameOrId("user")
-	if err != nil {
-		return nil, err
-	}
-	filters := []string{}
-	params := dbx.Params{}
-	for _, field := range []string{"tags", "tag"} {
-		if col.Fields.GetByName(field) != nil {
-			filters = append(filters, field+" ~ 'developer'", field+" ~ 'moderator'")
-		}
-	}
-	if id := feedback.GetString("arcade"); id != "" && col.Fields.GetByName("owns") != nil {
-		filters = append(filters, "owns ~ {:arcade}")
-		params["arcade"] = id
-	}
-	if len(filters) == 0 {
-		return nil, nil
-	}
-	users, err := app.FindRecordsByFilter("user", strings.Join(filters, " || "), "", 0, 0, params)
-	if err != nil {
-		return nil, err
-	}
-	result := []*core.Record{}
-	for _, user := range users {
-		if IsStaff(user) || IsOfficial(app, user, feedback) {
-			result = append(result, user)
-		}
-	}
-	return result, nil
 }

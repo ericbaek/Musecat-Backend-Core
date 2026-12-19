@@ -3,7 +3,6 @@ package query
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"net/http"
 	"sort"
 	"strconv"
@@ -12,6 +11,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 )
 
 const nearbyPageSize = 15
@@ -88,7 +89,11 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 			"error": err.Error(),
 		})
 	}
-	if hasNearbyCabinetFilter(gameFilters) && re.Auth == nil {
+	viewer, err := access.OptionalViewer(re)
+	if err != nil {
+		return err
+	}
+	if hasNearbyCabinetFilter(gameFilters) && viewer == nil {
 		return re.JSON(http.StatusUnauthorized, map[string]any{
 			"error": "authentication required",
 		})
@@ -102,7 +107,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		})
 	}
 	// Guests receive venue summaries only, including when expand=true is requested.
-	expandGame = expandGame && re.Auth != nil
+	expandGame = expandGame && viewer != nil
 	distanceLimitKm, hasDistanceLimit, err := parseDistanceLimit(q.Get("distance_limit"))
 	if err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{
@@ -163,8 +168,8 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		if candidate.Name == "" && candidate.Address == "" {
 			continue
 		}
-		item := candidate.Summary(true, re.Auth != nil)
-		if re.Auth == nil {
+		item := candidate.Summary(true, viewer != nil)
+		if viewer == nil {
 			delete(item, "game")
 		}
 		country, _ := item["country"].(string)
@@ -261,7 +266,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		})
 	}
 	campaignSummaries := []map[string]any{}
-	if re.Auth != nil {
+	if viewer != nil {
 		nearbyCampaigns, err := arcadeinternal.BuildNearbyCampaigns(re.App, campaignFilters)
 		if err != nil {
 			return re.JSON(http.StatusBadGateway, map[string]any{

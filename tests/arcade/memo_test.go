@@ -14,7 +14,7 @@ func TestArcadeMemo_AuthenticatedUserKeepsImmutableHistory(t *testing.T) {
 		Location: location{Lat: 37.5, Lon: 127.0},
 	})
 
-	authToken, _ := createAuthUserWithTags(t, app, nil)
+	authToken, _ := createAuthUser(t, app)
 	document := map[string]any{
 		"type":    "doc",
 		"content": []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Low"}}}},
@@ -113,7 +113,7 @@ func TestArcadeMemo_AuthenticatedUserKeepsImmutableHistory(t *testing.T) {
 func TestArcadeMemo_MalformedDocumentDoesNotPersist(t *testing.T) {
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Safe memo", Address: "1 Memo St", Location: location{Lat: 37.5, Lon: 127.0}})
-	token, _ := createAuthUserWithTags(t, app, nil)
+	token, _ := createAuthUser(t, app)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	for _, document := range []string{
 		`{"type":"doc","content":[{"type":"paragraph","content":{}}]}`,

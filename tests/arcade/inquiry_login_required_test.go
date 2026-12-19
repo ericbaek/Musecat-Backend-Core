@@ -5,19 +5,18 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestInquiryLoginRequiredAndGuestRouting(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	token, user := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, user := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Guest inquiry", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	call := func(method, path, body, auth string, want int) map[string]any {
 		t.Helper()
 		headers := map[string]string{}
@@ -80,10 +79,7 @@ func TestInquiryLoginRequiredAndGuestRouting(t *testing.T) {
 	external := fmt.Sprintf(`{"arcade":%q,"mode":"external","contactType":"url","contactValue":"https://example.com/contact","loginRequired":true}`, arcadeID)
 	call("PUT", "/arcade/inquiry-settings", external, ownerToken, 200)
 	call("POST", "/support_feedback", body, "", 409)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	// With no current official account, retained owner settings do not block moderator contact.
 	call("POST", "/support_feedback", body, "", 200)
 	arcade, _ := app.FindRecordById("arcade", arcadeID)

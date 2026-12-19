@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 )
 
 func canonicalUserReportRequest(t *testing.T, app *tests.TestApp, method, path, token string, body any, status int) map[string]any {
@@ -161,7 +162,7 @@ func TestCanonicalNativeUserReportsKeepAuthenticationAndInactiveBoundaries(t *te
 
 func TestCanonicalNativeUserReportsKeepRateLimitsAndExcludeModerationAndAliases(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, actor := createAuthUserWithTags(t, app, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, actor)
 	for _, op := range []struct {
 		method  string

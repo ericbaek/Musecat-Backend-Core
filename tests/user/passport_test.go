@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
-	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/pocketbase/pocketbase/core"
+
+	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestPassportPeriodsCitiesAndVisibility(t *testing.T) {
@@ -184,10 +186,7 @@ func TestPublicPassportShowsDatesAndPendingOrPrivateIsNotFound(t *testing.T) {
 
 	// Moderator can view private passport
 	staffToken, staffUser := createAuthUser(t, app, true)
-	staffUser.Set("tags", []string{"moderator"})
-	if err := app.Save(staffUser); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, staffUser, "moderator")
 	staffHeaders := map[string]string{"Authorization": "Bearer " + staffToken}
 	for _, path := range []string{"/user/passport?user=", "/user/passport/stamps?user="} {
 		res := doUserRequest(t, app, http.MethodGet, path+u.Id, staffHeaders, "")
@@ -208,14 +207,14 @@ func TestPrivatePassportDoesNotAllowRestrictedStaff(t *testing.T) {
 	if err := app.Save(info); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"moderator", "banned", "withdrawn", "supporter"} {
+	for _, kind := range []string{"moderator", "banned", "withdrawn", "season_supporter"} {
 		t.Run(kind, func(t *testing.T) {
 			_, staff := createAuthUser(t, app, true)
 			tags := []string{"moderator"}
-			if kind == "supporter" {
-				tags = []string{"supporter"}
+			if kind == "season_supporter" {
+				tags = []string{"season_supporter"}
 			}
-			staff.Set("tags", tags)
+			accessfixture.Grant(t, app, staff, tags...)
 			if kind == "withdrawn" {
 				staff.Set("withdrawn", true)
 			}

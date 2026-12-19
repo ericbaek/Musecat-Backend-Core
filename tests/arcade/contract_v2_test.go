@@ -10,13 +10,15 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestContractV2_DraftAndHistoryCustomAPIs(t *testing.T) {
 	app := newArcadeTestApp(t)
 	ownerToken, owner := createAuthUser(t, app)
 	otherToken, _ := createAuthUser(t, app)
-	moderatorToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	moderatorToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	ownerHeaders := map[string]string{"Authorization": "Bearer " + ownerToken}
 	otherHeaders := map[string]string{"Authorization": "Bearer " + otherToken}
 	moderatorHeaders := map[string]string{"Authorization": "Bearer " + moderatorToken}
@@ -216,11 +218,12 @@ func TestContractV2_CustomPhotoAtomsAndRawRESTBoundary(t *testing.T) {
 }
 
 func TestContractV2_EditReportReviewAndRollbackAtomicity(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	reporterToken, reporter := createAuthUser(t, app)
 	_, editor := createAuthUser(t, app)
-	moderatorToken, moderator := createAuthUserWithTags(t, app, []string{"moderator"})
-	supporterToken, _ := createAuthUserWithTags(t, app, []string{"supporter"})
+	moderatorToken, moderator := createAuthUserWithGrants(t, app, "moderator")
+	supporterToken, _ := createAuthUserWithGrants(t, app, "founding_supporter")
 	reporterHeaders := map[string]string{"Authorization": "Bearer " + reporterToken}
 	moderatorHeaders := map[string]string{"Authorization": "Bearer " + moderatorToken}
 	supporterHeaders := map[string]string{"Authorization": "Bearer " + supporterToken}

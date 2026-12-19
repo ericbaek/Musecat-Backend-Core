@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/pocketbase/pocketbase/tools/hook"
 	"mime/multipart"
 	"net/http/httptest"
 	"reflect"
@@ -16,6 +14,10 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var nativeMessagingWriteOps = []struct{ method, path string }{{"POST", "/user/conversations"}, {"POST", "/user/conversations/missing/messages"}, {"PUT", "/user/conversations/missing/read"}, {"PATCH", "/user/conversations/missing/inquiry"}}
@@ -24,7 +26,7 @@ func TestCanonicalNativeMessagingWritesShareDMPairReplayAndOwnReadCursor(t *test
 	app := nativeNearbyApp(t, true)
 	web, a := createAuthUser(t, app)
 	bWeb, b := createAuthUser(t, app)
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, a)
 	_, peer := nativeNearbySession(t, app, b)
 	_, staffSession := nativeNearbySession(t, app, staff)
@@ -105,13 +107,10 @@ func TestCanonicalNativeMessagingWritesShareDMPairReplayAndOwnReadCursor(t *test
 func TestCanonicalNativeMessagingInquiryWritesKeepResponderStatusAndAtomicHistory(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	web, requester := createAuthUser(t, app)
-	ownerWeb, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	ownerWeb, owner := createAuthUser(t, app)
 	_, outsider := createAuthUser(t, app)
 	arcade, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Synthetic messaging writes", Address: "Synthetic", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcade})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcade)
 	venue, err := app.FindRecordById("arcade", arcade)
 	if err != nil {
 		t.Fatal(err)
@@ -160,10 +159,7 @@ func TestCanonicalNativeMessagingInquiryWritesKeepResponderStatusAndAtomicHistor
 	for _, token := range []string{foreign.AccessToken} {
 		nativeBulkRequest(t, app, "POST", base+"/messages", token, map[string]any{"text": "Denied", "clientMessageId": "foreign"}, 404)
 	}
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	before = nativeMessagingState(t, app)
 	nativeBulkRequest(t, app, "PATCH", base+"/inquiry", o.AccessToken, map[string]any{"status": "waiting"}, 404)
 	nativeBulkRequest(t, app, "POST", base+"/messages", o.AccessToken, map[string]any{"text": "No longer owner", "clientMessageId": "former-owner"}, 404)
@@ -341,12 +337,9 @@ func TestCanonicalNativeMessagingWritesKeepRateLimitsAndExcludeUnrelatedProtocol
 
 func TestCanonicalNativeMessagingWritesRequireExplicitIdentityWhenRequesterAlsoResponds(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	web, owner := createAuthUser(t, app)
 	arcade, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Synthetic dual identity", Address: "Synthetic", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcade})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcade)
 	venue, err := app.FindRecordById("arcade", arcade)
 	if err != nil {
 		t.Fatal(err)

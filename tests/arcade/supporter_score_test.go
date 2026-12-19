@@ -15,9 +15,11 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestGetSupporterScore_BreakdownAndExclusion(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	headers := map[string]string{}
 	var publicArcadeID string
 
@@ -141,6 +143,7 @@ func TestGetSupporterScore_BreakdownAndExclusion(t *testing.T) {
 }
 
 func TestGetSupporterScore_VisitArcadeAssociation(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
 	token, user := createAuthUser(t, app)
@@ -182,6 +185,7 @@ func TestGetSupporterScore_VisitArcadeAssociation(t *testing.T) {
 }
 
 func TestCreateSupporterRequest_RejectedBelowThreshold(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	headers := map[string]string{}
 
 	scenario := tests.ApiScenario{
@@ -222,6 +226,7 @@ func TestCreateSupporterRequest_RejectedBelowThreshold(t *testing.T) {
 }
 
 func TestCreateSupporterRequest_SendsNotifications(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	headers := map[string]string{}
 	var sentTelegramMessage string
 	var sentDiscordMessage string

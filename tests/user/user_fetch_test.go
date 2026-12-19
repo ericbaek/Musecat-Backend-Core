@@ -17,6 +17,7 @@ import (
 
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -257,8 +258,7 @@ func TestGetMe_Success(t *testing.T) {
 		username = "me_user_" + userRec.Id
 		createdAt = userRec.GetString("created")
 		userRec.Set("username", username)
-		userRec.Set("tags", []string{"arcade_owner"})
-		userRec.Set("owns", []string{ownedArcadeID})
+		accessfixture.Own(tb, app, userRec, ownedArcadeID)
 		if err := app.Save(userRec); err != nil {
 			tb.Fatalf("failed to set username: %v", err)
 		}
@@ -614,11 +614,7 @@ func TestGetUserByID_IncludesPublicOwnedArcadesForOwner(t *testing.T) {
 			tb.Fatalf("failed to make owned arcade private: %v", err)
 		}
 
-		userRec.Set("tags", []string{"arcade_owner"})
-		userRec.Set("owns", []string{publicArcade.Id, privateArcade.Id})
-		if err := app.Save(userRec); err != nil {
-			tb.Fatalf("failed to save arcade owner: %v", err)
-		}
+		accessfixture.Own(tb, app, userRec, publicArcade.Id, privateArcade.Id)
 
 		scenario.URL = "/user?id=" + userID
 	}
@@ -1451,14 +1447,14 @@ func TestGetUserPrivateProfileRequiresActiveStaff(t *testing.T) {
 	if err := app.Save(info); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"moderator", "banned", "withdrawn", "supporter"} {
+	for _, kind := range []string{"moderator", "banned", "withdrawn", "season_supporter"} {
 		t.Run(kind, func(t *testing.T) {
 			_, staff := createAuthUser(t, app, true)
 			tags := []string{"moderator"}
-			if kind == "supporter" {
-				tags = []string{"supporter"}
+			if kind == "season_supporter" {
+				tags = []string{"season_supporter"}
 			}
-			staff.Set("tags", tags)
+			accessfixture.Grant(t, app, staff, tags...)
 			if kind == "withdrawn" {
 				staff.Set("withdrawn", true)
 			}

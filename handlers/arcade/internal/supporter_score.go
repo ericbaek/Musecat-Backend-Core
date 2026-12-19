@@ -216,7 +216,7 @@ ORDER BY created DESC, id DESC
 	if latestRequest != nil {
 		out.LatestRequest = latestRequest
 	}
-	out.Closed = awards.Launched(awards.Now())
+	out.Closed = !awards.FoundingApplicationsOpen(awards.Now())
 	out.CanRequest = !out.Closed && out.Qualified && (latestRequest == nil || (latestRequest.Status != "pending" && latestRequest.Status != "approved"))
 
 	return out, nil

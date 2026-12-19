@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func exportNativeMessaging(t *testing.T, name string, value any) {
@@ -76,7 +78,7 @@ func TestCanonicalNativeMessagingReadsMatchWebDMHistoryAndPrivateAttachment(t *t
 	app := nativeNearbyApp(t, true)
 	web, a := createAuthUser(t, app)
 	bWeb, b := createAuthUser(t, app)
-	staffWeb, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffWeb, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, other := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, a)
 	_, peer := nativeNearbySession(t, app, b)
@@ -167,14 +169,11 @@ func TestCanonicalNativeMessagingReadsMatchWebDMHistoryAndPrivateAttachment(t *t
 func TestCanonicalNativeMessagingInquiryCapabilitiesGuestSeparationAndOwnership(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	web, requester := createAuthUser(t, app)
-	ownerWeb, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffWeb, staff := createAuthUserWithTags(t, app, []string{"developer"})
+	ownerWeb, owner := createAuthUser(t, app)
+	staffWeb, staff := createAuthUserWithGrants(t, app, "admin")
 	_, outsider := createAuthUser(t, app)
 	arcade, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Synthetic inquiry venue", Address: "Synthetic", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcade})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcade)
 	venue, err := app.FindRecordById("arcade", arcade)
 	if err != nil {
 		t.Fatal(err)
@@ -232,10 +231,7 @@ func TestCanonicalNativeMessagingInquiryCapabilitiesGuestSeparationAndOwnership(
 	exportNativeMessaging(t, "messaging-resolver", resolver)
 	nativeBulkRequest(t, app, "GET", resolverPath, foreign.AccessToken, nil, 404)
 	nativeBulkRequest(t, app, "GET", base, foreign.AccessToken, nil, 404)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	nativeBulkRequest(t, app, "GET", base, o.AccessToken, nil, 404)
 	nativeBulkRequest(t, app, "GET", base+"/messages", o.AccessToken, nil, 404)
 	nativeBulkRequest(t, app, "GET", resolverPath, o.AccessToken, nil, 404)

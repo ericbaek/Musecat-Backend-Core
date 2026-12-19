@@ -15,6 +15,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var nativeOfficialOps = []struct{ method, path string }{{"GET", "/user/arcade-inquiry-onboarding"}, {"GET", "/arcade/report-settings"}, {"PUT", "/arcade/report-settings"}, {"PUT", "/arcade/inquiry-settings"}, {"PUT", "/user/arcade-account/credentials"}}
@@ -52,14 +54,11 @@ func syntheticOfficialPassword(t *testing.T) string {
 
 func TestCanonicalNativeOfficialSettingsShareWebDTOAndOwnedOnboarding(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	web, owner := createAuthUser(t, app)
 	_, creator := createAuthUser(t, app)
 	id, _ := seedArcade(t, app, creator.Id, arcadeSeed{Name: "Synthetic official venue", Address: "Synthetic road", Location: location{Lat: 37.5, Lon: 127}})
 	foreign, _ := seedPublicArcade(t, app, creator.Id, arcadeSeed{Name: "Other synthetic venue", Address: "Synthetic road", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{id})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, id)
 	_, session := nativeNearbySession(t, app, owner)
 	path := "/arcade/report-settings?arcade=" + id
 	initial := nativeBulkRequest(t, app, "GET", path, session.AccessToken, nil, 200)
@@ -118,10 +117,7 @@ func TestCanonicalNativeOfficialSettingsShareWebDTOAndOwnedOnboarding(t *testing
 		}
 	}
 	// Losing the explicit assignment affects both reads and writes immediately.
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	nativeBulkRequest(t, app, "GET", path, session.AccessToken, nil, 403)
 	nativeBulkRequest(t, app, "PUT", "/arcade/report-settings", session.AccessToken, body, 403)
 	out := nativeBulkRequest(t, app, "GET", "/user/arcade-inquiry-onboarding", session.AccessToken, nil, 200).(map[string]any)
@@ -139,12 +135,16 @@ func TestCanonicalNativeOfficialSettingsKeepRoleAndVisibilityMatrix(t *testing.T
 		role     string
 		assigned bool
 		status   int
-	}{{"developer", false, 200}, {"moderator", false, 200}, {"arcade_owner", true, 200}, {"arcade_owner", false, 403}, {"supporter", true, 403}, {"", true, 403}} {
-		web, user := createAuthUserWithTags(t, app, []string{rule.role})
+	}{{"admin", false, 200}, {"moderator", false, 200}, {"owner", true, 200}, {"owner", false, 403}, {"season_supporter", true, 403}, {"", true, 403}} {
+		web, user := createAuthUser(t, app)
+		if rule.role != "" && rule.role != "owner" {
+			accessfixture.Grant(t, app, user, rule.role)
+		}
 		if rule.assigned {
-			user.Set("owns", []string{id})
-			if err := app.Save(user); err != nil {
-				t.Fatal(err)
+			if rule.role == "owner" {
+				accessfixture.Own(t, app, user, id)
+			} else {
+				accessfixture.Membership(t, app, user, id, "manager")
 			}
 		}
 		_, session := nativeNearbySession(t, app, user)
@@ -156,14 +156,14 @@ func TestCanonicalNativeOfficialSettingsKeepRoleAndVisibilityMatrix(t *testing.T
 		}
 		result := nativeBulkRequest(t, app, "GET", "/user/arcade-inquiry-onboarding", session.AccessToken, nil, 200).(map[string]any)
 		want := 0
-		if rule.role == "arcade_owner" && rule.assigned {
+		if rule.role == "owner" && rule.assigned {
 			want = 1
 		}
 		if len(result["items"].([]any)) != want {
 			t.Fatal("onboarding did not require exact official ownership")
 		}
 		status := 403
-		if rule.role == "arcade_owner" {
+		if rule.role == "owner" && rule.assigned {
 			status = 400
 		}
 		nativeBulkRequest(t, app, "PUT", "/user/arcade-account/credentials", session.AccessToken, map[string]any{}, status)
@@ -172,7 +172,7 @@ func TestCanonicalNativeOfficialSettingsKeepRoleAndVisibilityMatrix(t *testing.T
 
 func TestCanonicalNativeOfficialCredentialsRotateWebAndNativeKeysAtomically(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, owner := createOtherOwner(t, app)
 	password := syntheticOfficialPassword(t)
 	owner.SetPassword(password)
 	owner.SetVerified(true)
@@ -205,7 +205,7 @@ func TestCanonicalNativeOfficialCredentialsRotateWebAndNativeKeysAtomically(t *t
 	}
 	exportNativeOfficial(t, "official-credentials", receipt)
 	saved, err := app.FindRecordById("user", owner.Id)
-	if err != nil || saved.TokenKey() == oldKey || !saved.ValidatePassword(next) || saved.ValidatePassword(password) || saved.Verified() || saved.EmailVisibility() || saved.Email() != "synthetic-official@example.invalid" || !reflect.DeepEqual(saved.GetStringSlice("tags"), []string{"arcade_owner"}) {
+	if err != nil || saved.TokenKey() == oldKey || !saved.ValidatePassword(next) || saved.ValidatePassword(password) || saved.Verified() || saved.EmailVisibility() || saved.Email() != "synthetic-official@example.invalid" || !accessfixture.Access(t, app, saved).Official() {
 		t.Fatal("credential normalization/rotation/role changed")
 	}
 	if _, err := service.Authenticate(app, session.AccessToken); err == nil {
@@ -230,7 +230,7 @@ func TestCanonicalNativeOfficialCredentialsRotateWebAndNativeKeysAtomically(t *t
 
 func TestCanonicalNativeOfficialSettingsRejectInvalidInactiveDisabledAndKeepLimits(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	web, owner := createOtherOwner(t, app)
 	service, session := nativeNearbySession(t, app, owner)
 	for _, op := range nativeOfficialOps {
 		for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -276,7 +276,7 @@ func TestCanonicalNativeOfficialSettingsRejectInvalidInactiveDisabledAndKeepLimi
 		nativeBulkRequest(t, app, op.method, op.path, session.AccessToken, map[string]any{}, 401)
 	}
 	disabled := nativeNearbyApp(t, false)
-	disabledWeb, actor := createAuthUserWithTags(t, disabled, []string{"arcade_owner"})
+	disabledWeb, actor := createOtherOwner(t, disabled)
 	s, issued := nativeNearbySession(t, disabled, actor)
 	if got, err := s.Authenticate(disabled, issued.AccessToken); err != nil || got.Id != actor.Id {
 		t.Fatal("disabled same-DB fixture invalid")
@@ -293,7 +293,7 @@ func TestCanonicalNativeOfficialSettingsRejectInvalidInactiveDisabledAndKeepLimi
 
 func TestCanonicalNativeOfficialSettingsKeepBodyRateAndProtocolBoundaries(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, owner := createOtherOwner(t, app)
 	_, session := nativeNearbySession(t, app, owner)
 	router, err := apis.NewRouter(app)
 	if err != nil {

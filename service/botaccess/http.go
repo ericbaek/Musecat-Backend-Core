@@ -15,16 +15,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/awards"
-	"github.com/ericbaek/musecat-backend-core/service/contribution"
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/contribution"
 )
 
 const tokenPrefix = "musecat_bot_"
 
+var errWithdrawn = errors.New("account withdrawn")
 var errInvalidKey = errors.New("invalid bot key")
 var errRateLimited = errors.New("bot key rate limited")
 
@@ -48,8 +49,8 @@ func List(re *core.RequestEvent) error {
 	if ownerID == "" {
 		ownerID = re.Auth.Id
 	}
-	if !CanInspectOwner(re.Auth, ownerID) {
-		return re.ForbiddenError("Only the owner or a developer may inspect bot keys.", nil)
+	if !CanInspectOwner(re.App, re.Auth, ownerID) {
+		return re.ForbiddenError("Only the owner or an admin may inspect bot keys.", nil)
 	}
 	items, err := re.App.FindRecordsByFilter(Keys, "owner={:owner}", "revoked,-created", 0, 0, dbx.Params{"owner": ownerID})
 	if err != nil {
@@ -68,7 +69,7 @@ func List(re *core.RequestEvent) error {
 
 func Create(re *core.RequestEvent) error {
 	noStore(re)
-	if !CanIssueKey(re.App, re.Auth) {
+	if !access.CanIssueBotKey(re.App, re.Auth) {
 		return re.ForbiddenError("An eligible API account role is required.", nil)
 	}
 	if re.Auth.GetString("username") == "" {
@@ -97,11 +98,22 @@ func Create(re *core.RequestEvent) error {
 	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
 	var record *core.Record
 	err = re.App.RunInTransaction(func(tx core.App) error {
-		active, err := tx.CountRecords(Keys, dbx.NewExp("owner={:owner} AND revoked=''", dbx.Params{"owner": re.Auth.Id}))
+		current, err := tx.FindRecordById("user", re.Auth.Id)
 		if err != nil {
 			return err
 		}
-		if active >= 5 {
+		active, err := access.ActiveViewer(tx, current)
+		if err != nil {
+			return err
+		}
+		if active == nil || active.GetString("username") == "" || active.TokenKey() != re.Auth.TokenKey() || !access.CanIssueBotKey(tx, active) {
+			return errInvalidKey
+		}
+		activeCount, err := tx.CountRecords(Keys, dbx.NewExp("owner={:owner} AND revoked=''", dbx.Params{"owner": re.Auth.Id}))
+		if err != nil {
+			return err
+		}
+		if activeCount >= 5 {
 			return errors.New("key_limit")
 		}
 		collection, err := tx.FindCollectionByNameOrId(Keys)
@@ -117,6 +129,9 @@ func Create(re *core.RequestEvent) error {
 		return tx.Save(record)
 	})
 	if err != nil {
+		if errors.Is(err, errInvalidKey) {
+			return re.ForbiddenError("An eligible API account role is required.", nil)
+		}
 		if err.Error() == "key_limit" {
 			return re.BadRequestError("At most five active bot keys are allowed.", nil)
 		}
@@ -167,7 +182,10 @@ func RequireKey() *hook.Handler[*core.RequestEvent] {
 			if err != nil || subtle.ConstantTimeCompare([]byte(record.GetString("owner_key_hash")), []byte(digest(owner.TokenKey()))) != 1 {
 				return errInvalidKey
 			}
-			if owner.GetString("username") == "" || !CanIssueKey(re.App, owner) {
+			if owner.GetBool("withdrawn") {
+				return errWithdrawn
+			}
+			if owner.GetString("username") == "" || !access.CanIssueBotKey(tx, owner) {
 				return errInvalidKey
 			}
 			now := time.Now().UTC()
@@ -187,6 +205,9 @@ func RequireKey() *hook.Handler[*core.RequestEvent] {
 			source = contribution.Source{Kind: "bot", ID: record.Id, Name: record.GetString("name")}
 			return nil
 		})
+		if errors.Is(err, errWithdrawn) {
+			return re.JSON(http.StatusForbidden, map[string]string{"error": "account withdrawn", "code": access.AccountWithdrawnCode})
+		}
 		if errors.Is(err, errRateLimited) {
 			re.Response.Header().Set("Retry-After", "60")
 			return re.JSON(http.StatusTooManyRequests, map[string]string{"error": "rate_limit_exceeded"})
@@ -203,25 +224,13 @@ func RequireKey() *hook.Handler[*core.RequestEvent] {
 	}}
 }
 
-// CanIssueKey is a role entitlement, independent of XP level: staff, arcade
-// owners, and users with current supporter perks.
-func CanIssueKey(app core.App, owner *core.Record) bool {
-	if owner == nil {
-		return false
-	}
-	if usertags.Has(owner, "arcade_owner", "designer", "moderator", "developer") {
-		return true
-	}
-	return awards.HasSupporterPerks(app, owner, awards.Now())
-}
-
-// CanInspectOwner permits read-only developer inspection without revealing names.
-func CanInspectOwner(viewer *core.Record, ownerID string) bool {
+// CanInspectOwner permits read-only admin inspection without revealing names.
+func CanInspectOwner(app core.App, viewer *core.Record, ownerID string) bool {
 	if viewer == nil {
 		return false
 	}
 	if viewer.Id == ownerID {
 		return true
 	}
-	return usertags.Has(viewer, "developer")
+	return access.Assignments(app, viewer).Admin
 }

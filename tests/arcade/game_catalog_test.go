@@ -140,7 +140,7 @@ func TestGameCatalog_ExcludesHistoricalVersionAliases(t *testing.T) {
 	for _, versionID := range []string{canonicalID, aliasID, otherID} {
 		linkVersionCabinet(t, app, versionID, cabinetID)
 	}
-	token, user := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, user := createAuthUserWithGrants(t, app, "moderator")
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{
 		Name: "Historical Arcade", Address: "History Street",
 		Location: location{Lat: 37.5, Lon: 127.0},
@@ -268,7 +268,7 @@ func TestGameCatalog_OrdersCabinetsByOldestCompatibleRelease(t *testing.T) {
 		}
 	}
 
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	management := executeJSONRequest(t, app, http.MethodGet, "/moderation/game/catalog?locale=en-US", "", map[string]string{"Authorization": "Bearer " + token})
 	defer management.Body.Close()
 	if management.StatusCode != http.StatusOK {

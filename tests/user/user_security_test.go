@@ -9,6 +9,8 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 func TestUserBan_CollectionEndpointsArePrivate(t *testing.T) {
@@ -78,6 +80,9 @@ func TestUser_CreateBlocksServerManagedFields(t *testing.T) {
 			name:    "owns cannot be specified on creation",
 			payload: `{"email":"hacker2_%d@example.com","password":"secret123456","passwordConfirm":"secret123456","owns":["pbc_fakearcade"]}`,
 		},
+		{"tag", `{"email":"legacy_%d@example.com","password":"secret123456","passwordConfirm":"secret123456","tag":["developer"]}`},
+		{"name badges", `{"email":"badges_%d@example.com","password":"secret123456","passwordConfirm":"secret123456","name_badges":[{"kind":"staff"}]}`},
+		{"capabilities", `{"email":"access_%d@example.com","password":"secret123456","passwordConfirm":"secret123456","capabilities":{"admin":true}}`},
 		{
 			name:    "withdrawn cannot be specified on creation",
 			payload: `{"email":"hacker3_%d@example.com","password":"secret123456","passwordConfirm":"secret123456","withdrawn":true}`,
@@ -121,4 +126,21 @@ func TestUser_CreateBlocksServerManagedFields(t *testing.T) {
 		}
 		scenario.Test(t)
 	})
+}
+
+// PocketBase strips hidden fields before the create rule and request hook run.
+func TestRawSignupCannotPersistHiddenBadgeChoices(t *testing.T) {
+	app := newUserFetchTestApp(t)
+	payload := "{\"email\":\"hidden-choice@example.com\",\"password\":\"secret123456\",\"passwordConfirm\":\"secret123456\",\"name_badge_picks\":[\"role:staff\"]}"
+	res := doUserRequest(t, app, http.MethodPost, "/api/collections/user/records", nil, payload)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("signup status = %d", res.StatusCode)
+	}
+	user, err := app.FindRecordById("user", decodeJSON(t, res)["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, picked := awards.NamePicks(user); picked {
+		t.Fatal("self-assigned badge choices survived signup")
+	}
 }

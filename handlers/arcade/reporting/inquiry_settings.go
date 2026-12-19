@@ -1,11 +1,14 @@
 package reporting
 
 import (
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/pocketbase/core"
-	"net/http"
-	"slices"
 )
 
 func UpdateInquirySettings(re *core.RequestEvent) error {
@@ -25,7 +28,7 @@ func UpdateInquirySettings(re *core.RequestEvent) error {
 			return re.NotFoundError("arcade not found", nil)
 		}
 		user, err := tx.FindRecordById("user", re.Auth.Id)
-		if err != nil || !arcadereport.CanManage(user, arcade) {
+		if err != nil || !access.CanManageArcade(tx, user, arcade) {
 			return re.ForbiddenError("arcade management is not permitted", nil)
 		}
 		arcade.Set("inquiry_settings", body.InquirySettingsData.Stored())
@@ -52,19 +55,21 @@ func InquiryOnboarding(re *core.RequestEvent) error {
 		ReportSettings arcadereport.Settings               `json:"reportSettings"`
 	}
 	items := []item{}
-	if slices.Contains(user.GetStringSlice("tags"), "arcade_owner") {
-		for _, id := range user.GetStringSlice("owns") {
-			arcade, err := re.App.FindRecordById("arcade", id)
-			if err != nil {
-				continue
-			}
-			settings := supportfeedback.InquirySettings(arcade)
-			name := ""
-			if basic, err := re.App.FindRecordById("arcade_basic", arcade.GetString("basic")); err == nil {
-				name = basic.GetString("name")
-			}
-			items = append(items, item{arcade.Id, name, settings, arcadereport.Read(arcade)})
+	assignments, err := roles.Load(re.App, user)
+	if err != nil {
+		return re.InternalServerError("Failed to load official arcades.", err)
+	}
+	for _, id := range assignments.OwnedArcades {
+		arcade, err := re.App.FindRecordById("arcade", id)
+		if err != nil {
+			continue
 		}
+		settings := supportfeedback.InquirySettings(arcade)
+		name := ""
+		if basic, err := re.App.FindRecordById("arcade_basic", arcade.GetString("basic")); err == nil {
+			name = basic.GetString("name")
+		}
+		items = append(items, item{arcade.Id, name, settings, arcadereport.Read(arcade)})
 	}
 	re.Response.Header().Set("Cache-Control", "private, no-store")
 	return re.JSON(http.StatusOK, map[string]any{"items": items})

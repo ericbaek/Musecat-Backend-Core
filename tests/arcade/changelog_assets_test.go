@@ -7,14 +7,17 @@ import (
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestChangelogPhotoAssets_BothTimelinesRespectCurrentAccessAndArcadeOwnership(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	ownerToken, owner := createAuthUserWithTags(t, app, nil)
-	contributorToken, _ := createAuthUserWithTags(t, app, nil)
-	supporterToken, _ := createAuthUserWithTags(t, app, []string{"supporter"})
-	moderatorToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	ownerToken, owner := createAuthUser(t, app)
+	contributorToken, _ := createAuthUser(t, app)
+	supporterToken, _ := createAuthUserWithGrants(t, app, "founding_supporter")
+	moderatorToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	arcadeID, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Photo history", Location: location{Lat: 37.5, Lon: 127}})
 	foreignArcade, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Other arcade", Location: location{Lat: 37.5, Lon: 127}})
 	published := seedPhotoAtom(t, app, arcadeID, owner.Id, true)
@@ -58,7 +61,7 @@ func TestChangelogPhotoAssets_BothTimelinesRespectCurrentAccessAndArcadeOwnershi
 			privateAccess bool
 		}{
 			{"anonymous", "", false}, {"owner", ownerToken, true},
-			{"contributor", contributorToken, false}, {"supporter", supporterToken, false},
+			{"contributor", contributorToken, false}, {"season_supporter", supporterToken, false},
 			{"moderator", moderatorToken, true},
 		} {
 			for _, scope := range []string{"arcade", "user"} {
@@ -143,7 +146,7 @@ func TestChangelogPhotoAssets_BothTimelinesRespectCurrentAccessAndArcadeOwnershi
 
 func TestChangelogMemoSnapshots_DistinguishAbsentMissingAndForeignRevisions(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, owner := createAuthUserWithTags(t, app, nil)
+	token, owner := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Memo history", Location: location{Lat: 37.5, Lon: 127}})
 	otherID, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Other memo", Location: location{Lat: 37.5, Lon: 127}})
 	saveMemo := func(id, document string) string {

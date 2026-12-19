@@ -8,19 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/testutil"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestCreateTestAccount(t *testing.T) {
 	app := testutil.NewTestApp(t)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error { coreapp.RegisterAPIRoutes(se); return se.Next() })
 	token, staff := createAuthUser(t, app, true)
-	staff.Set("tags", []string{"developer"})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, staff, "admin")
 	ordinary, _ := createAuthUser(t, app, true)
 	payload := `{"email":"test@example.com","username":"TestUser","password":" secret123 ","nickname":"테스트","tags":["developer"],"verified":true}`
 	request := func(token, body string, status int) map[string]any {
@@ -65,7 +64,7 @@ func TestCreateTestAccount(t *testing.T) {
 	if !user.ValidatePassword(" secret123 ") || user.GetString("username") != "TestUser" || user.Email() != "test@example.com" {
 		t.Fatal("credentials did not persist")
 	}
-	if len(user.GetStringSlice("tags")) != 0 || user.Verified() {
+	if accessfixture.ActiveRows(t, app, user, "staff_role") != 0 || accessfixture.ActiveRows(t, app, user, "arcade_member") != 0 || user.Verified() {
 		t.Fatal("privileged fields were accepted")
 	}
 	if result["password"] != nil || result["token"] != nil {
@@ -77,10 +76,7 @@ func TestCreateTestAccount(t *testing.T) {
 	request(token, payload, 409)
 	request(token, `{"email":"other@example.com","username":"testuser","password":"secret123","nickname":"테스트"}`, 409)
 	request(token, `{"email":"TEST@example.com","username":"OtherUser","password":"secret123","nickname":"테스트"}`, 409)
-	staff.Set("tags", []string{"moderator"})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, staff, "moderator")
 	request(token, `{"email":"modtest@example.com","username":"ModTest","password":"secret123","nickname":"테스트"}`, 201)
 	seedUserBanForUserTest(t, app, staff.Id, hashNormalizedEmailForUserTest(staff.Email()), "restricted", time.Time{})
 	request(token, payload, 403)
@@ -90,10 +86,7 @@ func TestCreateTestAccountRollsBackProfileFailure(t *testing.T) {
 	app := testutil.NewTestApp(t)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error { coreapp.RegisterAPIRoutes(se); return se.Next() })
 	token, staff := createAuthUser(t, app, true)
-	staff.Set("tags", []string{"moderator"})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, staff, "moderator")
 	app.OnRecordCreate("user_info").BindFunc(func(e *core.RecordEvent) error { return fmt.Errorf("profile save failure") })
 	res := doUserRequest(t, app, http.MethodPost, "/moderation/user/test-account", map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json"}, `{"email":"rollback@example.com","username":"Rollback","password":"secret123","nickname":"테스트"}`)
 	defer res.Body.Close()

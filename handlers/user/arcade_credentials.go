@@ -9,23 +9,13 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-)
 
-func isOfficialArcadeAccount(record *core.Record) bool {
-	if record == nil || record.Collection().Name != CollectionUser {
-		return false
-	}
-	for _, tag := range record.GetStringSlice("tags") {
-		if strings.EqualFold(strings.TrimSpace(tag), "arcade_owner") {
-			return true
-		}
-	}
-	return false
-}
+	"github.com/ericbaek/musecat-backend-core/service/access"
+)
 
 // UpdateArcadeCredentials changes only the caller's official account credentials.
 func UpdateArcadeCredentials(re *core.RequestEvent) error {
-	if !isOfficialArcadeAccount(re.Auth) {
+	if !access.Assignments(re.App, re.Auth).Official() {
 		return re.JSON(403, map[string]any{"error": "official arcade account required", "code": "not_official_account"})
 	}
 	var input struct {
@@ -62,7 +52,7 @@ func UpdateArcadeCredentials(re *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		if code != "" || !isOfficialArcadeAccount(account) {
+		if code != "" || !access.Assignments(app, account).Official() {
 			return restrictedAccount
 		}
 		if !account.ValidatePassword(input.CurrentPassword) {

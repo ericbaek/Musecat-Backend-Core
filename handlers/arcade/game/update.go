@@ -863,7 +863,7 @@ func UpdateArcadeGame(re *core.RequestEvent) error {
 		if findErr != nil {
 			return fmt.Errorf("arcade not found: %w", findErr)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		base, expErr := xp.LoadCurrentExp(txApp, re.Auth.Id)

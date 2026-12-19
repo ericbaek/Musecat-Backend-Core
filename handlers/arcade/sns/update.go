@@ -83,7 +83,7 @@ func UpdateArcadeSNS(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		if body.BaseSNSID != nil && strings.TrimSpace(*body.BaseSNSID) != strings.TrimSpace(arcadeRec.GetString("sns")) {

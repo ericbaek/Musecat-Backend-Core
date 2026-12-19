@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/ericbaek/musecat-backend-core/testutil"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 type inboxQueryApp struct {
@@ -50,13 +52,13 @@ func TestInboxBoundedPagingAndCurrentVisibility(t *testing.T) {
 	}
 	user := core.NewRecord(col)
 	user.Id = "inboxrecipient1"
-	user.Set("tags", []string{})
 	exec := func(sql string, params dbx.Params) {
 		t.Helper()
 		if _, err := app.DB().NewQuery(sql).Bind(params).Execute(); err != nil {
 			t.Fatal(err)
 		}
 	}
+	exec("INSERT INTO user (id,username) VALUES ('inboxrecipient1','recipient')", nil)
 	// Raw fixtures isolate reads from unrelated aggregate mutation hooks.
 	for _, id := range []string{"visiblearcade01", "privatearcade01", "externalarcade1"} {
 		settings := `{"mode":"internal"}`
@@ -95,13 +97,12 @@ func TestInboxBoundedPagingAndCurrentVisibility(t *testing.T) {
 	if err != nil || len(rows) != 5 || unread != 0 || next != "" || rows[0].Id != "notice000000040" {
 		t.Fatalf("second page len=%d unread=%d next=%q err=%v", len(rows), unread, next, err)
 	}
-	user.Set("tags", []string{"arcade_owner"})
-	user.Set("owns", []string{"privatearcade01", "visiblearcade01"})
+	accessfixture.Own(t, app, user, "privatearcade01", "visiblearcade01")
 	rows, unread, _, err = listInbox(app, user, "")
 	if err != nil || len(rows) != 20 || rows[0].Id != "notice000000301" || unread != 126 {
 		t.Fatalf("owner visibility len=%d unread=%d err=%v", len(rows), unread, err)
 	}
-	user.Set("tags", []string{})
+	accessfixture.RevokeGrants(t, app, user)
 	insert(302, "visiblearcade01", "report_reaction", false)
 	exec("UPDATE user_notification SET user='anotheruser0001' WHERE id='notice000000302'", nil)
 	for _, cursor := range []string{"missing", "notice000000302"} {
@@ -133,21 +134,19 @@ func TestInboxBoundedPagingAndCurrentVisibility(t *testing.T) {
 	// Feedback shares the current access check across reply/created event kinds,
 	// but never carries staff authorization into the next polling request.
 	exec("DELETE FROM user_notification", nil)
-	exec("INSERT INTO user (id,username,tags) VALUES ('inboxrecipient1','recipient','[\"moderator\"]')", nil)
 	exec("INSERT INTO messaging_conversation (id,kind) VALUES ('inquiry00000001','inquiry')", nil)
 	exec("INSERT INTO messaging_inquiry (id,conversation,requester,inbox_type,inbox_id) VALUES ('inquirycase0001','inquiry00000001','anotheruser0001','team','musecat')", nil)
 	for i, kind := range []string{"message", "message"} {
 		insert(i, "", kind, false)
 	}
 	exec("UPDATE user_notification SET conversation='inquiry00000001'", nil)
-	user.Set("tags", []string{"moderator"})
+	accessfixture.Grant(t, app, user, "moderator")
 	app.sourceReads = 0
 	rows, unread, _, err = listInbox(app, user, "")
 	if err != nil || len(rows) != 1 || unread != 1 || app.sourceReads != 2 {
 		t.Fatalf("feedback staff access: len=%d unread=%d sources=%d err=%v", len(rows), unread, app.sourceReads, err)
 	}
-	user.Set("tags", []string{})
-	exec("UPDATE user SET tags='[]' WHERE id='inboxrecipient1'", nil)
+	accessfixture.RevokeGrants(t, app, user)
 	rows, unread, _, err = listInbox(app, user, "")
 	if err != nil || len(rows) != 0 || unread != 0 {
 		t.Fatalf("revoked feedback access: len=%d unread=%d err=%v", len(rows), unread, err)

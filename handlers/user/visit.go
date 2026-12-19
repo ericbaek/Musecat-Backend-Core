@@ -14,7 +14,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
 
-	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const (
@@ -72,19 +72,6 @@ func SetVisitNowForTest(nowFn func() time.Time) func() {
 	return func() { visitNow = prev }
 }
 
-func visitRadiusMeters(app core.App, auth *core.Record) float64 {
-	for _, tag := range parseUserTag(auth) {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "moderator", "developer":
-			return 300
-		}
-	}
-	if awards.HasSupporterPerks(app, auth, awards.Now()) {
-		return 300
-	}
-	return 100
-}
-
 func VisitArcade(re *core.RequestEvent) error {
 	if re.Auth == nil {
 		return re.JSON(http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -120,7 +107,7 @@ func VisitArcade(re *core.RequestEvent) error {
 		return re.JSON(http.StatusConflict, map[string]any{"error": "arcade location unavailable"})
 	}
 	distance := visitDistanceMeters(in.Lat, in.Lon, lat, lon)
-	if distance > visitRadiusMeters(re.App, re.Auth) {
+	if distance > access.ExtendedVisitRadiusMeters {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": "outside visit radius", "distance_meters": distance})
 	}
 	loc, err := time.LoadLocation(strings.TrimSpace(arcade.GetString("timezone")))
@@ -138,7 +125,18 @@ func VisitArcade(re *core.RequestEvent) error {
 	var granted bool
 	var firstVisit bool
 	var restrictionCode string
+	var outsideRadius bool
 	err = re.App.RunInTransaction(func(tx core.App) error {
+		if distance > access.DefaultVisitRadiusMeters {
+			radius, err := access.VisitRadiusMeters(tx, re.Auth)
+			if err != nil {
+				return err
+			}
+			if distance > float64(radius) {
+				outsideRadius = true
+				return nil
+			}
+		}
 		existing, err := tx.FindRecordsByFilter(CollectionArcadeVisit, "user={:user} && arcade={:arcade} && visit_day={:day}", "", 1, 0, dbx.Params{"user": re.Auth.Id, "arcade": in.Arcade, "day": visitDay})
 		if err != nil {
 			return err
@@ -203,6 +201,9 @@ func VisitArcade(re *core.RequestEvent) error {
 	})
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "visit verification failed", "details": err.Error()})
+	}
+	if outsideRadius {
+		return re.JSON(http.StatusForbidden, map[string]any{"error": "outside visit radius", "distance_meters": distance})
 	}
 	if restrictionCode != "" {
 		return re.JSON(http.StatusForbidden, map[string]any{"code": restrictionCode, "error": "visit verification restricted"})

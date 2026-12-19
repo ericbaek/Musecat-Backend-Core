@@ -8,20 +8,19 @@ import (
 	"mime/multipart"
 	"net/url"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestOriginalInquiryPhotosRequireCurrentParticipants(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	otherToken, _ := createAuthUserWithTags(t, app, []string{})
+	authorToken, author := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
+	otherToken, _ := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Original photos", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	// This conversation fixture explicitly enables reception for its official owner.
 	configuredArcade, _ := app.FindRecordById("arcade", arcadeID)
 	configuredArcade.Set("inquiry_settings", map[string]any{"mode": "internal"})
@@ -85,10 +84,7 @@ func TestOriginalInquiryPhotosRequireCurrentParticipants(t *testing.T) {
 	get(guestPath, ownerToken, 200)
 	get(guestPath, staffToken, 200)
 	get(fmt.Sprintf("/api/files/support_feedback/%s/%s", guestID, guestFile), "", 404)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	get(path, ownerToken, 404)
 	get(guestPath, ownerToken, 404)
 }

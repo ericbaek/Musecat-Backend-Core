@@ -33,7 +33,7 @@ func TestListArcadeGames_FiltersByCountrySeriesAndVersion(t *testing.T) {
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
 
-		token, user := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, user := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 
 		arcadeID, _ = seedArcade(tb, app, user.Id, arcadeSeed{
@@ -154,7 +154,7 @@ func TestListArcadeGames_SortsBySeriesAndRelease(t *testing.T) {
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
 
-		token, user := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, user := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 
 		arcadeAID, _ := seedArcade(tb, app, user.Id, arcadeSeed{

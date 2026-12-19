@@ -3,10 +3,11 @@ package supportfeedback
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/pocketbase/dbx"
+
 	"github.com/pocketbase/pocketbase/core"
-	"slices"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 )
 
 type InquirySettingsData struct {
@@ -76,15 +77,7 @@ func EnsureInquirySettingsSchema(app core.App) error {
 }
 
 // HasOfficialAccount checks exact roles after narrowing by ownership.
-func HasOfficialAccount(app core.App, arcadeID string) bool {
-	users, err := app.FindRecordsByFilter("user", "owns ~ {:arcade} && tags ~ 'arcade_owner' && withdrawn = false", "", 0, 0, dbx.Params{"arcade": arcadeID})
-	if err != nil {
-		return false
-	}
-	for _, user := range users {
-		if slices.Contains(user.GetStringSlice("owns"), arcadeID) && slices.Contains(user.GetStringSlice("tags"), "arcade_owner") {
-			return true
-		}
-	}
-	return false
+func HasOfficialAccount(app core.App, arcadeID string) (bool, error) {
+	users, err := roles.Responders(app, arcadeID, false, 1)
+	return len(users) > 0, err
 }

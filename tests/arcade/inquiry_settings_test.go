@@ -3,22 +3,21 @@ package arcade_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestInquirySettingsRoutingPermissionsAndHistory(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	userToken, user := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	foreignToken, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"developer"})
+	userToken, user := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	foreignToken, _ := createOtherOwner(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "admin")
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Inquiry routing", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	call := func(method, path, body, token string, want int) map[string]any {
 		t.Helper()
 		headers := map[string]string{"Authorization": "Bearer " + token}
@@ -50,10 +49,7 @@ func TestInquirySettingsRoutingPermissionsAndHistory(t *testing.T) {
 	call("PUT", "/arcade/inquiry-settings", setting("internal", "url", ""), staffToken, 200)
 	call("POST", "/support_feedback", body, userToken, 200)
 	call("PUT", "/arcade/inquiry-settings", external, ownerToken, 200)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	call("POST", "/support_feedback", body, userToken, 200)
 	if err := supportfeedback.EnsureInquirySettingsSchema(app); err != nil {
 		t.Fatal(err)

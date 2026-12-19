@@ -20,6 +20,7 @@ import (
 
 	arcadeversion "github.com/ericbaek/musecat-backend-core/handlers/arcade/version"
 	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/cabinetorder"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const (
@@ -1084,7 +1085,14 @@ func saveChange(app core.App, actor *core.Record, body mutationBody, payloadHash
 	change.Set("operation_id", body.OperationID)
 	change.Set("payload_hash", payloadHash)
 	change.Set("actor", actor.Id)
-	change.Set("actor_tags", effectiveTags(actor))
+	principal, err := access.Load(app, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !principal.CanUseGameTools() {
+		return nil, &apiError{status: http.StatusForbidden, message: "game tools access required"}
+	}
+	change.Set("actor_tags", principal.CompatibilityTags())
 	change.Set("action", action)
 	change.Set("entity_type", entity)
 	change.Set("entity_id", entityID)
@@ -1241,24 +1249,6 @@ func localizedName(record *core.Record, locale string) string {
 		}
 	}
 	return "Untitled"
-}
-
-func effectiveTags(record *core.Record) []string {
-	seen := map[string]struct{}{}
-	tags := []string{}
-	for _, values := range [][]string{record.GetStringSlice("tag"), record.GetStringSlice("tags")} {
-		for _, value := range values {
-			value = strings.ToLower(strings.TrimSpace(value))
-			if value == "" {
-				continue
-			}
-			if _, exists := seen[value]; !exists {
-				seen[value] = struct{}{}
-				tags = append(tags, value)
-			}
-		}
-	}
-	return tags
 }
 
 func ensureKeys(values map[string]any, allowed []string) error {

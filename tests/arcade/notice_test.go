@@ -12,16 +12,9 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
-
-func addOwnedArcade(tb testing.TB, app *tests.TestApp, user *core.Record, arcadeID string) {
-	tb.Helper()
-
-	user.Set("owns", []string{arcadeID})
-	if err := app.Save(user); err != nil {
-		tb.Fatalf("failed to save owned arcades: %v", err)
-	}
-}
 
 func createNoticeBody(arcadeID string) []byte {
 	payload := map[string]any{
@@ -121,8 +114,8 @@ func TestArcadeNotice_OwnerCanCreateUpdateDelete(t *testing.T) {
 		Location: location{Lat: 37.5, Lon: 127.0},
 	})
 
-	token, user := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	addOwnedArcade(t, app, user, arcadeID)
+	token, user := createAuthUser(t, app)
+	accessfixture.Own(t, app, user, arcadeID)
 
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
@@ -231,6 +224,7 @@ func TestArcadeNotice_OptionalFieldsPreserveOrClear(t *testing.T) {
 }
 
 func TestArcadeNotice_SupporterCreateAndAuthorOnlyMutation(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{
 		Name:     "Community Arcade",
@@ -238,7 +232,7 @@ func TestArcadeNotice_SupporterCreateAndAuthorOnlyMutation(t *testing.T) {
 		Location: location{Lat: 37.91, Lon: 127.41},
 	})
 
-	token, user := createAuthUserWithTags(t, app, []string{"supporter"})
+	token, user := createAuthUserWithGrants(t, app, "founding_supporter")
 	setUserLevel(t, app, user.Id, 30)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	createResp := executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(createNoticeBody(arcadeID)), headers)
@@ -250,7 +244,7 @@ func TestArcadeNotice_SupporterCreateAndAuthorOnlyMutation(t *testing.T) {
 		t.Fatal("expected supporter notice id")
 	}
 
-	otherToken, otherUser := createAuthUserWithTags(t, app, []string{"supporter"})
+	otherToken, otherUser := createAuthUserWithGrants(t, app, "founding_supporter")
 	setUserLevel(t, app, otherUser.Id, 30)
 	otherHeaders := map[string]string{"Authorization": "Bearer " + otherToken}
 	updateBody, _ := json.Marshal(map[string]any{"id": noticeID, "document": noticeDocument("**blocked**")})
@@ -287,7 +281,8 @@ func TestArcadeNotice_SupporterCreateAndAuthorOnlyMutation(t *testing.T) {
 }
 
 func TestArcadeNotice_SupporterRequiresLevel30ForMutations(t *testing.T) {
-	for _, role := range []string{"supporter", "founding_supporter"} {
+	accessfixture.FoundingPeriod(t)
+	for _, role := range []string{"season_supporter", "founding_supporter"} {
 		t.Run(role, func(t *testing.T) {
 			app := newArcadeTestApp(t)
 			arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{
@@ -296,7 +291,7 @@ func TestArcadeNotice_SupporterRequiresLevel30ForMutations(t *testing.T) {
 				Location: location{Lat: 37.91, Lon: 127.41},
 			})
 
-			token, user := createAuthUserWithTags(t, app, []string{role})
+			token, user := createAuthUserWithGrants(t, app, role)
 			headers := map[string]string{"Authorization": "Bearer " + token}
 
 			setUserLevel(t, app, user.Id, 29)
@@ -339,6 +334,7 @@ func TestArcadeNotice_SupporterRequiresLevel30ForMutations(t *testing.T) {
 }
 
 func TestArcadeNotice_SupporterCannotCreateForOfficialManagedArcade(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{
 		Name:     "Official Arcade",
@@ -346,9 +342,9 @@ func TestArcadeNotice_SupporterCannotCreateForOfficialManagedArcade(t *testing.T
 		Location: location{Lat: 37.92, Lon: 127.42},
 	})
 
-	_, official := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	addOwnedArcade(t, app, official, arcadeID)
-	token, supporter := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	_, official := createAuthUser(t, app)
+	accessfixture.Own(t, app, official, arcadeID)
+	token, supporter := createAuthUserWithGrants(t, app, "founding_supporter")
 	setUserLevel(t, app, supporter.Id, 30)
 	res := executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(createNoticeBody(arcadeID)), map[string]string{"Authorization": "Bearer " + token})
 	if res.StatusCode != http.StatusForbidden {
@@ -365,13 +361,14 @@ func TestArcadeNotice_SupporterCannotCreateForOfficialManagedArcade(t *testing.T
 }
 
 func TestArcadeNotice_ModeratorCanMutateAnotherAuthorNotice(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{
 		Name:     "Moderated Arcade",
 		Address:  "8 Moderator St",
 		Location: location{Lat: 37.93, Lon: 127.43},
 	})
-	token, user := createAuthUserWithTags(t, app, []string{"supporter"})
+	token, user := createAuthUserWithGrants(t, app, "founding_supporter")
 	setUserLevel(t, app, user.Id, 30)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	created := executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(createNoticeBody(arcadeID)), headers)
@@ -380,7 +377,7 @@ func TestArcadeNotice_ModeratorCanMutateAnotherAuthorNotice(t *testing.T) {
 	}
 	noticeID, _ := decodeJSONMap(t, created)["id"].(string)
 
-	moderatorToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	moderatorToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	moderatorHeaders := map[string]string{"Authorization": "Bearer " + moderatorToken}
 	updateBody, _ := json.Marshal(map[string]any{"id": noticeID, "document": noticeDocument("**moderated**")})
 	if res := executeJSONRequest(t, app, http.MethodPut, "/arcade/notice", string(updateBody), moderatorHeaders); res.StatusCode != http.StatusOK {
@@ -388,7 +385,7 @@ func TestArcadeNotice_ModeratorCanMutateAnotherAuthorNotice(t *testing.T) {
 	} else {
 		res.Body.Close()
 	}
-	developerToken, _ := createAuthUserWithTags(t, app, []string{"developer"})
+	developerToken, _ := createAuthUserWithGrants(t, app, "admin")
 	deleteBody, _ := json.Marshal(map[string]any{"id": noticeID})
 	if res := executeJSONRequest(t, app, http.MethodDelete, "/arcade/notice", string(deleteBody), map[string]string{"Authorization": "Bearer " + developerToken}); res.StatusCode != http.StatusOK {
 		t.Fatalf("expected developer delete to succeed, got %d", res.StatusCode)
@@ -405,7 +402,7 @@ func TestArcadeNotice_ArcadeOwnerRequiresOwnership(t *testing.T) {
 		Location: location{Lat: 37.6, Lon: 127.1},
 	})
 
-	token, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	token, _ := createOtherOwner(t, app)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
 	createResp := executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(createNoticeBody(arcadeID)), headers)
@@ -441,7 +438,7 @@ func TestArcadeNotice_ModeratorAndDeveloperBypassOwnership(t *testing.T) {
 		tags []string
 	}{
 		{name: "moderator", tags: []string{"moderator"}},
-		{name: "developer", tags: []string{"developer"}},
+		{name: "admin", tags: []string{"admin"}},
 	}
 
 	for _, tc := range cases {
@@ -453,7 +450,7 @@ func TestArcadeNotice_ModeratorAndDeveloperBypassOwnership(t *testing.T) {
 				Location: location{Lat: 37.7, Lon: 127.2},
 			})
 
-			token, _ := createAuthUserWithTags(t, app, tc.tags)
+			token, _ := createAuthUserWithGrants(t, app, tc.tags...)
 			headers := map[string]string{"Authorization": "Bearer " + token}
 
 			createResp := executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(createNoticeBody(arcadeID)), headers)
@@ -578,7 +575,7 @@ func TestArcadeNotice_MultipartDocumentRoundTripsAndStoresPhotos(t *testing.T) {
 		Location: location{Lat: 37.9, Lon: 127.4},
 	})
 
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
 	documentText := "first line\n**second line**"
@@ -719,7 +716,8 @@ func buildNoticeMultipart(tb testing.TB, arcadeID, message string, files []uploa
 }
 
 func TestArcadeNotice_DeniedRequestsDoNotPersist(t *testing.T) {
-	for _, role := range []string{"", "arcade_owner", "supporter", "founding_supporter"} {
+	accessfixture.FoundingPeriod(t)
+	for _, role := range []string{"", "owner", "season_supporter", "founding_supporter"} {
 		t.Run(role, func(t *testing.T) {
 			app := newArcadeTestApp(t)
 			arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Protected notice", Address: "1 Test St", Location: location{Lat: 37.5, Lon: 127.0}})
@@ -727,7 +725,7 @@ func TestArcadeNotice_DeniedRequestsDoNotPersist(t *testing.T) {
 			if role != "" {
 				tags = append(tags, role)
 			}
-			token, _ := createAuthUserWithTags(t, app, tags)
+			token, _ := createAuthUserWithGrants(t, app, tags...)
 			headers := map[string]string{"Authorization": "Bearer " + token}
 			noticeID := seedNotice(t, app, arcadeID)
 			before, err := app.FindRecordById("arcade_notice", noticeID)
@@ -764,7 +762,7 @@ func TestArcadeNotice_DeniedRequestsDoNotPersist(t *testing.T) {
 func TestArcadeNotice_MalformedDocumentDoesNotPersist(t *testing.T) {
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Safe notice", Address: "1 Test St", Location: location{Lat: 37.5, Lon: 127.0}})
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	noticeID := seedNotice(t, app, arcadeID)
 	before, err := app.FindRecordById("arcade_notice", noticeID)
@@ -790,5 +788,37 @@ func TestArcadeNotice_MalformedDocumentDoesNotPersist(t *testing.T) {
 		if !bytes.Equal(original, after) {
 			t.Fatalf("%s: malformed document persisted", method)
 		}
+	}
+}
+
+func TestNoticeEditFlagAndWritesFollowLiveMembership(t *testing.T) {
+	app := newArcadeTestApp(t)
+	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Owned Arcade", Address: "1 Owner St", Location: location{Lat: 37.5, Lon: 127.0}})
+	token, user := createAuthUser(t, app)
+	accessfixture.Own(t, app, user, arcadeID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	payload, err := json.Marshal(map[string]any{"arcade": arcadeID, "title": "Live", "type": "alert", "document": noticeDocument("**notice**")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := decodeJSONMap(t, executeJSONRequest(t, app, http.MethodPost, "/arcade/notice", string(payload), headers))
+	if created["canEdit"] != true {
+		t.Fatal("missing edit grant after create")
+	}
+	check := func(h map[string]string, expected bool) {
+		t.Helper()
+		res := executeJSONRequest(t, app, http.MethodGet, "/arcade/notice?arcade="+arcadeID, "", h)
+		notices := decodeJSONMap(t, res)["items"].([]any)
+		if len(notices) != 1 || notices[0].(map[string]any)["canEdit"] != expected {
+			t.Fatalf("canEdit should be %t", expected)
+		}
+	}
+	check(headers, true)
+	check(nil, false)
+	accessfixture.RevokeMemberships(t, app, user)
+	check(headers, false)
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		body, _ := json.Marshal(map[string]any{"id": created["id"], "document": noticeDocument("**denied**")})
+		assertContractStatus(t, executeJSONRequest(t, app, method, "/arcade/notice", string(body), headers), http.StatusForbidden)
 	}
 }

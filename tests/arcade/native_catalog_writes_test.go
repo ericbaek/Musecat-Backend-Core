@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var nativeCatalogWriteOps = []struct{ method, path string }{{"POST", "/moderation/game/catalog"}, {"PUT", "/moderation/game/catalog"}, {"DELETE", "/moderation/game/catalog"}, {"POST", "/moderation/game/catalog/restore"}, {"POST", "/moderation/game/catalog/compatibilities"}, {"POST", "/moderation/game/catalog/changes/revert"}}
@@ -61,9 +63,9 @@ func catalogOperation() string { return strings.ToUpper(uuid.NewString()) }
 
 func TestCanonicalNativeCatalogWritesKeepWebAuditReplayRevisionsAndRollback(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, user := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, user)
-	_, other := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, other := createAuthUserWithGrants(t, app, "moderator")
 	_, foreign := nativeNearbySession(t, app, other)
 	cases := map[string]any{}
 	beforeXP := nativeBulkState(t, app)
@@ -137,7 +139,7 @@ func TestCanonicalNativeCatalogWritesKeepWebAuditReplayRevisionsAndRollback(t *t
 
 func TestCanonicalNativeCatalogCompatibilityKeepsDerivedIntentIDsAtomicityAndNoOp(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, user := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, user)
 	series := seedGameSeries(t, app, 74001, "Synthetic compatibility series")
 	version := seedGameSeriesVersionWithSeries(t, app, series, "2026-01-01", "Synthetic compatibility version")
@@ -271,14 +273,15 @@ func TestCanonicalNativeCatalogCompatibilityKeepsDerivedIntentIDsAtomicityAndNoO
 }
 
 func TestCanonicalNativeCatalogWritesKeepRoleAuthenticationAndBodyBoundaries(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	for _, test := range []struct {
 		name        string
 		tags        []string
 		exp, status int
-	}{{"ordinary30", nil, 300, 403}, {"designer", []string{"designer"}, 300, 403}, {"supporter29", []string{"supporter"}, 299, 403}, {"supporter30", []string{"supporter"}, 300, 400}, {"founding30", []string{"founding_supporter"}, 300, 400}, {"moderator", []string{"moderator"}, 0, 400}, {"developer", []string{"developer"}, 0, 400}} {
+	}{{"ordinary30", nil, 300, 403}, {"designer", []string{"designer"}, 300, 403}, {"supporter29", []string{"season_supporter"}, 299, 403}, {"supporter30", []string{"season_supporter"}, 300, 400}, {"founding30", []string{"founding_supporter"}, 300, 400}, {"moderator", []string{"moderator"}, 0, 400}, {"admin", []string{"admin"}, 0, 400}} {
 		t.Run(test.name, func(t *testing.T) {
 			app := nativeNearbyApp(t, true)
-			web, user := createAuthUserWithTags(t, app, test.tags)
+			web, user := createAuthUserWithGrants(t, app, test.tags...)
 			seedUserLevelExp(t, app, user.Id, test.exp)
 			_, session := nativeNearbySession(t, app, user)
 			before := nativeCatalogWriteState(t, app)
@@ -293,7 +296,7 @@ func TestCanonicalNativeCatalogWritesKeepRoleAuthenticationAndBodyBoundaries(t *
 		})
 	}
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"developer"})
+	web, user := createAuthUserWithGrants(t, app, "admin")
 	service, session := nativeNearbySession(t, app, user)
 	for _, op := range nativeCatalogWriteOps {
 		for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -321,7 +324,7 @@ func TestCanonicalNativeCatalogWritesKeepRoleAuthenticationAndBodyBoundaries(t *
 		nativeBulkRequest(t, app, op.method, op.path, session.AccessToken, map[string]any{}, 401)
 	}
 	disabled := nativeNearbyApp(t, false)
-	_, actor := createAuthUserWithTags(t, disabled, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, disabled, "admin")
 	valid, issued := nativeNearbySession(t, disabled, actor)
 	if u, err := valid.Authenticate(disabled, issued.AccessToken); err != nil || u.Id != actor.Id {
 		t.Fatal("disabled fixture is not valid sameDB session")
@@ -337,7 +340,7 @@ func TestCanonicalNativeCatalogWritesKeepRoleAuthenticationAndBodyBoundaries(t *
 
 func TestCanonicalNativeCatalogWritesKeepRateAndUnselectedCapabilities(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, user := createAuthUserWithTags(t, app, []string{"developer"})
+	_, user := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, user)
 	for _, op := range nativeCatalogWriteOps {
 		app.Settings().RateLimits = core.RateLimitsConfig{Enabled: true, Rules: []core.RateLimitRule{{Label: op.method + " " + op.path, MaxRequests: 1, Duration: 60}}}
@@ -358,7 +361,7 @@ func TestCanonicalNativeCatalogRevertRestoresEveryStoredActionWithoutRewritingHi
 		for _, action := range []string{"create-missing", "create-null", "update", "archive", "restore"} {
 			t.Run(transport+"/"+action, func(t *testing.T) {
 				app := nativeNearbyApp(t, true)
-				web, user := createAuthUserWithTags(t, app, []string{"moderator"})
+				web, user := createAuthUserWithGrants(t, app, "moderator")
 				_, session := nativeNearbySession(t, app, user)
 				body := map[string]any{"entity": "manufacturer", "operation_id": catalogOperation(), "reason": "Synthetic stored revert fixture", "values": map[string]any{"en": "Before maker", "kr": "이전 제조사", "jp": "以前メーカー"}}
 				target := nativeBulkRequest(t, app, "POST", "/moderation/game/catalog", web, body, 200).(map[string]any)
@@ -453,7 +456,7 @@ func TestCanonicalNativeCatalogRevertCorruptSnapshotsFailClosedWithoutMutation(t
 		t.Run(damaged.name, func(t *testing.T) {
 			bad := damaged.raw
 			app := nativeNearbyApp(t, true)
-			web, user := createAuthUserWithTags(t, app, []string{"moderator"})
+			web, user := createAuthUserWithGrants(t, app, "moderator")
 			_, session := nativeNearbySession(t, app, user)
 			create := map[string]any{"entity": "manufacturer", "operation_id": catalogOperation(), "reason": "Synthetic corrupt snapshot fixture", "values": map[string]any{"en": "Before", "kr": "이전", "jp": "以前"}}
 			first := nativeBulkRequest(t, app, "POST", "/moderation/game/catalog", web, create, 200).(map[string]any)

@@ -2,12 +2,13 @@ package query
 
 import (
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
 
 	arcadeanalytics "github.com/ericbaek/musecat-backend-core/handlers/arcade/analytics"
 	arcadgtk "github.com/ericbaek/musecat-backend-core/handlers/arcade/gtk"
@@ -15,10 +16,11 @@ import (
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	arcadesns "github.com/ericbaek/musecat-backend-core/handlers/arcade/sns"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // GetArcadeValues handles GET /arcade?id=... (or ?arcade=...)
@@ -62,8 +64,21 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 			"error": "arcade not found",
 		})
 	}
-	isCreator := re.Auth != nil && rec.GetString("createdBy") == re.Auth.Id
-	isReviewer := HasStrictReviewerAccess(re.Auth)
+	viewer := re.Auth
+	if allowDraft {
+		re.Response.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		viewer, err = access.OptionalViewer(re)
+		if err != nil {
+			return err
+		}
+	}
+	isCreator := viewer != nil && rec.GetString("createdBy") == viewer.Id
+	principal, err := access.Load(re.App, viewer)
+	if err != nil {
+		return re.InternalServerError("Failed to load arcade access", err)
+	}
+	isReviewer := principal.Staff()
 	if allowDraft {
 		// Draft reads are deliberately a separate capability. Public records are
 		// served only by GET /arcade so this route cannot become an alternate
@@ -109,15 +124,15 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 		}
 	}
 
-	officialAccounts, err := re.App.FindRecordsByFilter("user", "owns ~ {:arcade} && tags ~ 'arcade_owner' && withdrawn = false", "created,id", 0, 0, dbx.Params{"arcade": rec.Id})
+	var officialAccounts []*core.Record
+	if !delegated {
+		officialAccounts, err = roles.Responders(re.App, rec.Id, false, 0)
+	}
 	if err != nil {
 		return re.InternalServerError("Failed to load official arcade accounts", err)
 	}
 	officialAccountIDs := make([]string, 0, len(officialAccounts))
 	for _, account := range officialAccounts {
-		if !slices.Contains(account.GetStringSlice("owns"), rec.Id) || !slices.Contains(account.GetStringSlice("tags"), "arcade_owner") {
-			continue
-		}
 		officialAccountIDs = append(officialAccountIDs, account.Id)
 	}
 
@@ -128,11 +143,16 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	gtkId, _ := arcadeinternal.AsString(rec.Get("gtk"))
 	gameId, _ := arcadeinternal.AsString(rec.Get("game_v2"))
 	photoId, _ := arcadeinternal.AsString(rec.Get("photo"))
+	canPost := principal.CanPostNotice(rec.Id, len(officialAccountIDs) > 0)
 	admin := map[string]any{
 		"officialAccountIds": officialAccountIDs,
 		"reportSettings":     arcadereport.Read(rec),
 		"inquirySettings":    supportfeedback.InquirySettings(rec),
-		"canManageReports":   arcadereport.CanManage(re.Auth, rec),
+		"canManageReports":   principal.CanManage(rec.Id),
+		"canModerate":        isReviewer,
+		"isDraftCreator":     isCreator && !rec.GetBool("public"),
+		"canWriteNotice":     canPost,
+		"canManageStatus":    principal.CanManageStatus(rec, canPost),
 		"id":                 rec.Id,
 		"public":             rec.GetBool("public"),
 		"closed":             rec.GetBool("closed"),
@@ -189,7 +209,7 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	if want["hour"] && hourId != "" {
 		if hourRec, err := re.App.FindRecordById(arcadeinternal.CollectionArcadeHour, hourId); err == nil {
 			hourValue := arcadehour.BuildArcadeHourExpandedValue(hourRec)
-			if re.Auth == nil {
+			if viewer == nil {
 				hourValue = arcadehour.RedactGuestHour(hourValue, rec.GetString("timezone"))
 			}
 			out["hour"] = hourValue
@@ -236,11 +256,11 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 
 	if want["game"] && gameId != "" {
 		userID := ""
-		if re.Auth != nil {
-			userID = re.Auth.Id
+		if viewer != nil {
+			userID = viewer.Id
 		}
 		if gameObj, ok := arcadeinternal.BuildExpandedGameValueForUser(re.App, gameId, userID); ok {
-			if re.Auth == nil {
+			if viewer == nil {
 				gameObj = arcadeinternal.RedactGuestGame(gameObj)
 			}
 			out["game"] = gameObj

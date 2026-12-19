@@ -36,7 +36,7 @@ func TestBulkUpdateArcadeGameVersion_Success(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, user := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, user := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 
 		seriesID := seedGameSeries(tb, app, 99, "Bulk Series")
@@ -147,7 +147,7 @@ func TestBulkUpdateArcadeGameVersion_RejectsMismatchedCurrentGameAtomically(t *t
 	}
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, user := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, user := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		arcadeID, _ = seedArcade(tb, app, user.Id, arcadeSeed{Name: "Bulk Reject", Address: "Reject Street", Location: location{Lat: 37.5, Lon: 127.0}})
 		seriesID := seedGameSeries(tb, app, 100, "Bulk Reject Series")

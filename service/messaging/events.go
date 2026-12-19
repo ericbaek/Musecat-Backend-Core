@@ -1,9 +1,12 @@
 package messaging
 
 import (
-	"github.com/pocketbase/pocketbase/core"
 	"slices"
 	"sync"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 type Event struct {
@@ -91,6 +94,21 @@ func afterCommit(app core.App, event Event) {
 // RegisterEvents only invalidates committed notification/account changes. It
 // never manufactures notifications from raw message saves during Full backfill.
 func RegisterEvents(app core.App) {
+	// A role transfer, additional membership or revocation can change inbox
+	// access even when the displayed name badges are identical.
+	grants := []string{roles.StaffRole, roles.ArcadeMember}
+	refreshGrants := func(e *core.RecordEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		for _, id := range roles.AffectedUsers(e.Record) {
+			Events(e.App).Publish(Event{Name: "resync", UserID: id})
+		}
+		return nil
+	}
+	app.OnRecordAfterCreateSuccess(grants...).BindFunc(refreshGrants)
+	app.OnRecordAfterUpdateSuccess(grants...).BindFunc(refreshGrants)
+	app.OnRecordAfterDeleteSuccess(grants...).BindFunc(refreshGrants)
 	publishNotification := func(e *core.RecordEvent) error {
 		Events(e.App).Publish(Event{Name: "notifications.changed", UserID: e.Record.GetString("user")})
 		return e.Next()
