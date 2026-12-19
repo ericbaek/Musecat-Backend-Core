@@ -82,7 +82,7 @@ not the public upload contract. The strict reviewer-only GET queue is unchanged.
 
 ## Nickname badge eligibility
 
-Only roles, profile countries and at most one supporter badge can be displayed. Season medals, milestones and feats are collection-only. Season supporter trophies are selectable and visible only while their perks are active, ending at the start of the second subsequent half-year in KST. Expiry affects automatic and manual display, including cached lists, but preserves collection history. Founding supporter badges remain wearable after benefits expire.
+All earned badge types including hidden feats, lifetime milestones and season medals are eligible. Feats are manual picks only, even when automatic selection leaves empty slots. At most one supporter badge may be shown. Season supporter trophies are selectable and visible only while their perks are active, ending at the start of the second subsequent half-year in KST. Expiry affects automatic and manual display, including cached lists, but preserves collection history. Founding supporter badges remain wearable after benefits expire.
 
 ## Supporter application review
 

@@ -368,34 +368,43 @@ func TestNameBadges(t *testing.T) {
 		t.Fatalf("BadgeCount = %d, want 4", n)
 	}
 
-	// Collection items stay earned but cannot be picked.
+	// Medals stay wearable independently of supporter perks.
 	user, _ := app.FindRecordById("user", fan.Id)
 	state, err := awards.LoadNameBadgeState(app, user, now)
 	if err != nil || !state.Auto {
 		t.Fatalf("state = %+v, %v", state, err)
 	}
 	medal := award(t, app, fan.Id, "season_archive", awards.SeasonAt(now).ID).Id
-	var trophy, founding string
+	var trophy, founding, feat string
 	for _, b := range state.Candidates {
 		switch b.Kind {
 		case awards.BadgeSeasonSup:
 			trophy = b.ID
-		case awards.BadgeSeason, awards.BadgeFeat, awards.BadgeMilestone:
-			t.Fatalf("collection candidate %+v", b)
+		case awards.BadgeFeat:
+			feat = b.ID
 		case awards.BadgeFounding:
 			founding = b.ID
 		}
 	}
-	if err := awards.SaveNamePicks(app, user, []string{medal}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
-		t.Fatalf("medal: %v", err)
+	if err := awards.SaveNamePicks(app, user, []string{medal, feat}, now); err != nil {
+		t.Fatalf("medal and feat: %v", err)
+	}
+	if got := nameBadges(t, app, fan.Id); len(got) != 2 || got[1].ID != feat {
+		t.Fatalf("manual feat missing: %+v", got)
+	}
+	if err := awards.SaveNamePicks(app, user, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := nameBadges(t, app, fan.Id); len(got) != 1 || got[0].ID != trophy {
+		t.Fatalf("auto reset selected a manual badge: %+v", got)
 	}
 	if err := awards.SaveNamePicks(app, user, []string{trophy, founding}, now); !errors.Is(err, awards.ErrTooManyNameBadges) {
 		t.Fatalf("two supporters: %v", err)
 	}
-	if err := awards.SaveNamePicks(app, user, []string{founding}, now); err != nil {
+	if err := awards.SaveNamePicks(app, user, []string{medal, founding}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[founding_supporter]" {
+	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[season:archive:gold founding_supporter]" {
 		t.Fatalf("picked = %v", got)
 	}
 	if err := awards.SaveNamePicks(app, user, []string{"someone-elses"}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
@@ -1042,4 +1051,14 @@ func TestYeppiSpiritCheckIn(t *testing.T) {
 	check(true)
 	grant(t, app, user.Id, xp.CheckInKind("2027-12-18"), 1)
 	check(true)
+}
+
+func TestFeatsAreManualOnly(t *testing.T) {
+	items := []awards.NameBadge{{ID: "regular", Kind: awards.BadgeFeat, Domain: "regular"}, {ID: "hidden", Kind: awards.BadgeFeat, Domain: "first_step"}}
+	if got := awards.ResolveNameBadges(items, nil, false, awards.Now()); len(got) != 0 {
+		t.Fatalf("auto filled empty slots with feats: %+v", got)
+	}
+	if got := awards.ResolveNameBadges(items, []string{"hidden", "regular"}, true, awards.Now()); len(got) != 2 || got[0].ID != "hidden" || got[1].ID != "regular" {
+		t.Fatalf("manual picks: %+v", got)
+	}
 }
