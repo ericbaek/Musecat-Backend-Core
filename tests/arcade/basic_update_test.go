@@ -8,9 +8,61 @@ import (
 	"testing"
 
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
+
+func TestBasicEditRejectsOverlappingWriteWithoutClientToken(t *testing.T) {
+	app := newArcadeTestApp(t)
+	addressToken, addressEditor := createAuthUser(t, app)
+	nameToken, nameEditor := createAuthUser(t, app)
+	arcadeID, base := seedPublicArcade(t, app, addressEditor.Id, arcadeSeed{
+		Name: "Old name", Address: "Old address", Location: location{Lat: 37.5, Lon: 127},
+	})
+	// Interleave a complete second request between reading the snapshot and
+	// entering the first request's transaction, without timing or live HTTP.
+	var winner string
+	stubGeoLookupWithResolver(t, func(req *http.Request) (string, string, error) {
+		if winner == "" {
+			res := executeJSONRequest(t, app, http.MethodPut, "/arcade/basic",
+				fmt.Sprintf(`{"arcade":%q,"name":"New name"}`, arcadeID), map[string]string{"Authorization": "Bearer " + nameToken})
+			defer res.Body.Close()
+			var result struct{ Basic string }
+			if err := json.NewDecoder(res.Body).Decode(&result); err != nil || res.StatusCode != http.StatusOK || result.Basic == "" {
+				t.Fatalf("concurrent name edit: HTTP %d, basic=%q, err=%v", res.StatusCode, result.Basic, err)
+			}
+			winner = result.Basic
+		}
+		return "KR", "Asia/Seoul", nil
+	})
+	res := executeJSONRequest(t, app, http.MethodPut, "/arcade/basic",
+		fmt.Sprintf(`{"arcade":%q,"address":"New address"}`, arcadeID), map[string]string{"Authorization": "Bearer " + addressToken})
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusConflict || winner == "" {
+		t.Fatalf("overlapping edit: HTTP %d, winning revision=%q", res.StatusCode, winner)
+	}
+	arcade, err := app.FindRecordById("arcade", arcadeID)
+	if err != nil || arcade.GetString("basic") != winner {
+		t.Fatalf("winning pointer lost: %v", err)
+	}
+	basic, err := app.FindRecordById("arcade_basic", winner)
+	if err != nil || basic.GetString("name") != "New name" || basic.GetString("address") != "Old address" {
+		t.Fatalf("winning revision changed: %v", err)
+	}
+	if count, err := app.CountRecords("arcade_basic"); err != nil || count != 2 {
+		t.Fatalf("basic revisions=%d, err=%v", count, err)
+	}
+	changes := loadChangelogRecords(t, app, arcadeID, "basic")
+	if len(changes) != 1 || changes[0].GetString("from") != base || changes[0].GetString("to") != winner || changes[0].GetString("by") != nameEditor.Id {
+		t.Fatal("history does not describe the winning name edit")
+	}
+	for id, want := range map[string]int{addressEditor.Id: 0, nameEditor.Id: 2} {
+		if got, err := xp.LoadCurrentExp(app, id); err != nil || got != want {
+			t.Fatalf("XP=%d, want %d, err=%v", got, want, err)
+		}
+	}
+}
 
 func TestUpdateArcadeBasic_EnforcesLocationMovePolicy(t *testing.T) {
 	t.Run("level 9 is limited to 1 km", func(t *testing.T) {

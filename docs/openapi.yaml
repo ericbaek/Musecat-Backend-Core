@@ -7826,6 +7826,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The supplied base_basic_id is stale or the basic revision changed during the request. Reload before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '502':
           description: Load or persistence failure.
           content:
@@ -11795,6 +11801,12 @@ paths:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
           description: Withdrawn or banned user, or a location move denied by the level policy. Location policy codes are location_move_distance_exceeded, location_move_country_changed, and location_move_origin_missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The supplied base_basic_id is stale or the basic revision changed during the request. Reload before retrying.
           content:
             application/json:
               schema:

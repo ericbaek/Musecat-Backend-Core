@@ -374,8 +374,9 @@ The admin area and Passport city are derived values on `arcade`, recomputed in
 the same save whenever `arcade.basic` or `arcade.country` changes. They write
 no `arcade_changelog` row and grant no XP; the basic revision that moved the
 location already records the edit. `PUT /arcade/basic` still accepts the
-deprecated `city_id` but ignores it. `base_basic_id` optionally rejects a stale
-write with 409 before changing any row. Historic `basic_diff` rows may still
+deprecated `city_id` but ignores it. The server verifies the revision used for
+the merge at write time, and checks `base_basic_id` when supplied. Either
+conflict returns 409 before changing any row. Historic `basic_diff` rows may still
 contain `city_id` and remain immutable.
 
 

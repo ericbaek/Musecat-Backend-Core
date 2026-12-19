@@ -295,6 +295,11 @@ Unauthenticated (anonymous) callers of `GET /arcade` receive redacted sensitive 
 - When `expand=game`, each item has `tag: null`, `location: ""`, `updated: ""`, and `updated_by: ""`. `price` retains only representative price items (`represent=true`, falling back to the first item for legacy rows), sets `accept: null`, and marks `hasHiddenPrices=true` when additional items are hidden.
 - When `expand=hour`, the response retains only today's schedule for the arcade's resolved timezone and `Note`, omitting all other weekday keys.
 
+For `PUT /arcade/basic` the server always checks that the revision used to
+merge the request is still current inside the write transaction. An optional
+`base_basic_id` also guards the client's editing window. Either mismatch
+returns `409` without saving a revision, history, or XP. Reload before retrying.
+
 `PUT /arcade/basic` location changes use the authenticated editor's current
 level, regardless of supporter benefits or staff assignments. Levels below 10 may move the
 stored location by at most 1 km; levels 10-14 by at most 5 km; and levels
