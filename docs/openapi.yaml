@@ -5563,7 +5563,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Owned badges (candidates), picks, whether picks are automatic, the badges shown now, and the slot count. Empty before launch.
+          description: Wearable badges (candidates), eligible picks, whether picks are automatic, the badges shown now, and the slot count. Season supporter trophies require active perks through the end of the following season. Founding badges remain wearable after perks expire. Empty before launch.
     post:
       tags: [Support]
       summary: Choose the badges shown next to the nickname
@@ -5585,7 +5585,7 @@ paths:
         '200':
           description: The updated badge state.
         '400':
-          description: A pick is not owned, is pinned, or there are too many.
+          description: A pick is not owned, has expired, is pinned, or there are too many.
         '409':
           description: Badges are not open yet.
   /moderation/awards/recent:

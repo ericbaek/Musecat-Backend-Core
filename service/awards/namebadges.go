@@ -105,8 +105,22 @@ func milestoneDomain(key string) string {
 	return strings.TrimPrefix(key, "streak_")
 }
 
-// candidateBadges lists every badge user owns, in display order.
-func candidateBadges(app core.App, user *core.Record) ([]NameBadge, error) {
+// Stored badges omit perksUntil. The season boundary also applies before
+// the daily refresh rewrites the cached nickname.
+func (b NameBadge) inSeasonWindow(now time.Time) bool {
+	if b.Kind != BadgeSeasonSup {
+		return true
+	}
+	season, ok := ParseSeason(b.Season)
+	return ok && !now.Before(season.Start) && now.Before(SupporterPerksUntil(season))
+}
+
+func (b NameBadge) wearable(now time.Time) bool {
+	return b.Kind != BadgeSeasonSup || (now.Before(b.perksUntil) && b.inSeasonWindow(now))
+}
+
+// candidateBadges lists currently wearable badges in display order.
+func candidateBadges(app core.App, user *core.Record, now time.Time) ([]NameBadge, error) {
 	var out []NameBadge
 	roles := userRoles(app, user)
 	for _, kind := range []string{BadgeStaff, BadgeDesigner, BadgeDeveloper, BadgeArcadeOwner} {
@@ -127,7 +141,7 @@ func candidateBadges(app core.App, user *core.Record) ([]NameBadge, error) {
 		return nil, err
 	}
 	for _, v := range awardViews(recs) {
-		if v.Badge != nil {
+		if v.Badge != nil && v.Badge.wearable(now) {
 			b := *v.Badge
 			out = append(out, b)
 		}
@@ -346,7 +360,7 @@ func ResolveNameBadges(candidates []NameBadge, picks []string, picked bool, now 
 		}
 	}
 	add := func(b NameBadge) {
-		if len(out) >= MaxNameBadges || b.Pinned {
+		if len(out) >= MaxNameBadges || b.Pinned || !b.wearable(now) {
 			return
 		}
 		for _, x := range out {
@@ -385,9 +399,9 @@ func ResolveNameBadges(candidates []NameBadge, picks []string, picked bool, now 
 }
 
 // autoSupporterBadge picks the supporter badge shown by default: veteran, then
-// a season trophy with live perks, then founding, then the latest trophy.
+// a season trophy with live perks, then founding.
 func autoSupporterBadge(candidates []NameBadge, now time.Time) (NameBadge, bool) {
-	var founding, latestTrophy, liveTrophy *NameBadge
+	var founding, liveTrophy *NameBadge
 	for i := range candidates {
 		b := &candidates[i]
 		switch b.Kind {
@@ -396,15 +410,12 @@ func autoSupporterBadge(candidates []NameBadge, now time.Time) (NameBadge, bool)
 		case BadgeFounding:
 			founding = b
 		case BadgeSeasonSup:
-			if latestTrophy == nil || b.Season > latestTrophy.Season {
-				latestTrophy = b
-			}
-			if !b.perksUntil.IsZero() && now.Before(b.perksUntil) && (liveTrophy == nil || b.Season > liveTrophy.Season) {
+			if b.wearable(now) && (liveTrophy == nil || b.Season > liveTrophy.Season) {
 				liveTrophy = b
 			}
 		}
 	}
-	for _, b := range []*NameBadge{liveTrophy, founding, latestTrophy} {
+	for _, b := range []*NameBadge{liveTrophy, founding} {
 		if b != nil {
 			return *b, true
 		}
@@ -462,7 +473,7 @@ func refreshRecord(app core.App, user *core.Record, now time.Time, save bool) er
 	}
 	badges := []NameBadge{}
 	if Open() && !user.GetBool("withdrawn") {
-		candidates, err := candidateBadges(app, user)
+		candidates, err := candidateBadges(app, user, now)
 		if err != nil {
 			return err
 		}
@@ -542,24 +553,28 @@ func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBad
 	if !Open() {
 		return state, nil
 	}
-	candidates, err := candidateBadges(app, user)
+	candidates, err := candidateBadges(app, user, now)
 	if err != nil {
 		return state, err
 	}
 	picks, picked := NamePicks(user)
 	state.Open = true
 	state.Candidates = clean(candidates)
+	state.Current = ResolveNameBadges(candidates, picks, picked, now)
 	if picked {
-		state.Picks = picks
+		for _, b := range state.Current {
+			if !b.Pinned {
+				state.Picks = append(state.Picks, b.ID)
+			}
+		}
 	}
 	state.Auto = !picked
-	state.Current = ResolveNameBadges(candidates, picks, picked, now)
 	return state, nil
 }
 
 // SaveNamePicks stores picks (nil switches back to automatic) and refreshes.
 func SaveNamePicks(app core.App, user *core.Record, picks []string, now time.Time) error {
-	candidates, err := candidateBadges(app, user)
+	candidates, err := candidateBadges(app, user, now)
 	if err != nil {
 		return err
 	}
@@ -591,6 +606,8 @@ func ParseStoredNameBadges(raw string) []NameBadge {
 	if json.Unmarshal([]byte(raw), &out) != nil || out == nil {
 		return []NameBadge{}
 	}
+	now := Now()
+	out = slices.DeleteFunc(out, func(b NameBadge) bool { return !b.inSeasonWindow(now) })
 	if len(out) > MaxNameBadges {
 		out = out[:MaxNameBadges]
 	}
