@@ -61,6 +61,7 @@ backfill keep their existing policies.
   "qualified": true,
   "threshold": 300,
   "can_request": true,
+  "closed": false,
   "entries": [
     {
       "id": "log_124",
@@ -125,7 +126,7 @@ Creates a supporter verification request.
 
 ### Behavior
 - The server recomputes the current supporter XP at request time.
-- If the user has at least `300` XP, a request record is created with `pending` status.
+- While applications are open, if the user has at least `300` XP, a request record is created with `pending` status.
 - Telegram and Discord notifications are emitted immediately after creation.
 - If the XP is below `300`, the request is rejected.
 
@@ -144,6 +145,7 @@ Creates a supporter verification request.
     "qualified": true,
     "threshold": 300,
     "can_request": true,
+    "closed": false,
     "entries": []
   }
 }
@@ -153,6 +155,9 @@ Creates a supporter verification request.
 - `400 Bad Request` when the XP threshold is not met
 - `401 Unauthorized` when the token is missing or invalid
 - `409 Conflict` when an active pending or approved request already exists
+- `410 Gone` when founding applications have closed. At 2027-01-01 00:00 KST
+  the score returns `closed=true` and `can_request=false`. Seasonal grants
+  then use the award ledger. Pausing seasonal issuance does not reopen requests.
 - `502 Bad Gateway` for request creation failures
 
 ## Frontend Notes

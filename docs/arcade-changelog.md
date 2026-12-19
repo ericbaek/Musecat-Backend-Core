@@ -45,11 +45,11 @@ Each row uses these common columns:
 | `PUT /arcade/sns` | `sns` | one row per request | `sns_diff` | Replaces the current `arcade_sns` relation. |
 | `PUT /arcade/gtk` | `gtk` | one row per request | `gtk_diff` | Replaces the current `arcade_gtk` relation. |
 | `PUT /arcade/game` | `game` | one row per request | `game_diff` | Accepts required `add`/`modify`/`remove` arrays, materializes the current immutable state, validates `base_state_id`, creates a new immutable history batch, then moves `arcade.game_v2` to it. Item IDs are persistent `arcade_game_id` IDs. |
-| `POST /arcade/game/bulk_version` | `game` | one row per affected arcade | `game_diff` | Administrative version swap for developer/moderator accounts. It uses the normal immutable game-state batch flow. |
+| `POST /arcade/game/bulk_version` | `game` | one row per affected arcade | `game_diff` | Administrative version swap for admin/moderator accounts. It uses the normal immutable game-state batch flow. |
 | `POST /campaign/check` | `game` when an old target is updated or reverted | one row | `game_diff` | Campaign checks append a report event with location-verification status. `result=updated` uses the normal immutable game-state batch flow; location bypass is available at any level and awards 1 XP for `updated`. A location-verified `still_old` report awards the configured campaign XP once per user and target (unverified reports award no XP) and can revert the latest campaign update for seven days. |
 | `PUT /arcade/photo` | `photo` | one row per request | `photo_diff` | Replaces the current `arcade_photo` relation. |
 | `PUT /arcade/memo` | `memo` | one row per changed request | `memo_diff` | Creates an immutable Tiptap JSON revision and moves `arcade.memo` for an authenticated user with arcade write access. |
-| `POST /arcade/rollback` | the requested part | one row per request | `<part>_diff` | Generic rollback for `basic`, `hour`, `sns`, `gtk`, `game`, `photo`, or `memo`; private draft rollback requires the creator or a developer/moderator. |
+| `POST /arcade/rollback` | the requested part | one row per request | `<part>_diff` | Generic rollback for `basic`, `hour`, `sns`, `gtk`, `game`, `photo`, or `memo`; private draft rollback requires the creator or an admin/moderator. |
 
 The read-only arcade timeline accepts the optional
 `changed=basic|game|hour|sns|gtk|photo|memo` filter. The user timeline is available
@@ -57,7 +57,7 @@ through `GET /user/changelog?user=...` and accepts the same optional filter. It
 uses the same immutable rows, but scopes them by `arcade_changelog.by` and
 adds `arcade_name` for profile timelines. Anonymous callers see only rows whose
 arcade is public; the authenticated owner may also see their private arcade
-rows, and `developer`/`moderator` reviewers may audit all rows. The optional
+rows, and `admin`/`moderator` reviewers may audit all rows. The optional
 `changed` filter accepts exactly `basic`, `game`, `hour`, `sns`, `gtk`, or
 `photo`, or `memo`. These are the complete current changelog categories in the Core
 bootstrap schema and mutation handlers; activity-only values such as `flag`,
@@ -269,7 +269,7 @@ self-contained without any review-only game metadata.
 This endpoint uses the normal `game_diff` shape described for `PUT /arcade/game`.
 There is one changelog row per affected arcade. Its `state_from` and `state_to`
 identify the immutable revision batches, and `items[]` contains entry-level
-before/after snapshots. The operation is restricted to `developer`/`moderator`
+before/after snapshots. The operation is restricted to `admin`/`moderator`
 accounts; it does not award XP.
 
 ### `PUT /arcade/photo`
@@ -390,7 +390,7 @@ architecture contract and OpenAPI; Full retains ownership of existing-data migra
 
 `GET /moderation/arcade/requests` lists all `arcade_request_admin` records,
 including general inquiries, edit reports and rollback reports. Active users with
-`developer` or `moderator` tags may resolve a request through
+`admin` or `moderator` tags may resolve a request through
 `PUT /moderation/arcade/request` with `id`, `outcome=upheld|dismissed|actioned`
 and an optional note (up to 1200 characters). Resolution atomically records
 `status=done`, reviewer, review time, outcome and note; repeated resolution is 409.
@@ -406,7 +406,7 @@ status correction does not award publication/edit XP or create a content revisio
 or arcade changelog row; public-conversion requirements apply to the creator's
 publication workflow, not this administrative correction.
 
-## Delegated developer requests
+## Delegated admin requests
 
 The `/developer/v1/arcade/flag`, `/developer/v1/arcade/flag/reaction` and
 `/developer/v1/campaign/check` endpoints apply an OAuth scope boundary and then call the existing
@@ -447,7 +447,7 @@ timestamps retain their existing contracts.
 
 Support inquiry replies update support status only; they never write arcade changelog or arcade XP. Reply and recipient notifications are atomic in their private support transaction.
 
-- A `fixed` flag reaction from a current developer/moderator or the official owner assigned to that arcade resolves immediately regardless of level. The reaction attribution and notification/XP transaction are preserved; other users retain the existing resolution-voting delay.
+- A `fixed` flag reaction from a current admin/moderator or the official owner assigned to that arcade resolves immediately regardless of level. The reaction attribution and notification/XP transaction are preserved; other users retain the existing resolution-voting delay.
 
 Explicit inquiry resolve/reopen changes only private support status; no arcade changelog or XP is created. The author, current scoped official, or strict staff may act through the authenticated thread API.
 
