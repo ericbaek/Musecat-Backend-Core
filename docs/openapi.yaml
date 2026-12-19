@@ -462,6 +462,28 @@ components:
         lon:
           type: number
           format: double
+    CheckInResult:
+      type: object
+      required: [outcome, checked_in, already_checked_in, gained_exp, exp, level, day, xp_feedback]
+      properties:
+        outcome:
+          type: string
+          enum: [granted, already_checked_in, profile_incomplete, disabled]
+        checked_in:
+          type: boolean
+        already_checked_in:
+          type: boolean
+        gained_exp:
+          type: integer
+        exp:
+          type: integer
+        level:
+          type: integer
+        day:
+          type: string
+          description: KST date in `YYYY-MM-DD` format.
+        xp_feedback:
+          $ref: '#/components/schemas/XpFeedback'
     XpFeedback:
       type: object
       description: XP is awarded only when the authenticated user's account has a non-empty username. Before username setup, XP feedback reports no XP change.
@@ -8836,8 +8858,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [success, profile]
+                required: [success, profile, check_in]
                 properties:
+                  check_in:
+                    $ref: '#/components/schemas/CheckInResult'
                   success:
                     type: boolean
                   profile:
@@ -8888,24 +8912,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [checked_in, already_checked_in, gained_exp, exp, level, day, xp_feedback]
-                properties:
-                  checked_in:
-                    type: boolean
-                  already_checked_in:
-                    type: boolean
-                  gained_exp:
-                    type: integer
-                  exp:
-                    type: integer
-                  level:
-                    type: integer
-                  day:
-                    type: string
-                    description: KST date in `YYYY-MM-DD` format.
-                  xp_feedback:
-                    $ref: '#/components/schemas/XpFeedback'
+                $ref: '#/components/schemas/CheckInResult'
         '401':
           description: Missing or invalid bearer token.
           content:

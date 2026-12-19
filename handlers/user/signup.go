@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
 )
@@ -80,6 +81,7 @@ func SignUp(re *core.RequestEvent) error {
 	bio := strings.TrimSpace(input.Bio)
 
 	var profile *Profile
+	var checkIn xp.CheckInResult
 	err := re.App.RunInTransaction(func(txApp core.App) error {
 		userRec, err := txApp.FindRecordById(CollectionUser, re.Auth.Id)
 		if err != nil {
@@ -139,6 +141,10 @@ func SignUp(re *core.RequestEvent) error {
 			return fmt.Errorf("failed to create user_info: %w", err)
 		}
 
+		checkIn, err = xp.CheckInTx(txApp, userRec.Id, attendanceNow())
+		if err != nil {
+			return fmt.Errorf("signup check-in: %w", err)
+		}
 		profile = mergeProfileFromRecords(txApp, userRec, userInfoRec, false)
 		return nil
 	})
@@ -173,8 +179,9 @@ func SignUp(re *core.RequestEvent) error {
 	}
 
 	return re.JSON(http.StatusOK, map[string]any{
-		"success": true,
-		"profile": profile,
+		"success":  true,
+		"profile":  profile,
+		"check_in": checkIn,
 	})
 }
 

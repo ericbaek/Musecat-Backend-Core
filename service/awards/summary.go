@@ -21,6 +21,7 @@ type Summary struct {
 	SeasonDistinct int
 	Lifetime       map[string]int
 	Exp            int
+	yeppiVisit     bool
 }
 
 type ledgerRow struct {
@@ -51,6 +52,13 @@ func LoadSummary(app core.App, userID string, s Season) (Summary, error) {
 			sum.Points[d] += r.Diff
 		}
 		countLifetime(sum.Lifetime, r, d, attendance)
+		// Service check-ins encode the KST day, even when evaluated later.
+		if r.Diff > 0 && strings.HasPrefix(r.Kind, xp.CheckInKind("")) && strings.HasSuffix(r.Kind, "-12-18") {
+			day := strings.TrimPrefix(r.Kind, xp.CheckInKind(""))
+			if _, err := time.Parse(time.DateOnly, day); err == nil {
+				sum.yeppiVisit = true
+			}
+		}
 	}
 	sum.Lifetime["attendance_streak"] = longestStreak(attendance)
 
