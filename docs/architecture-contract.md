@@ -121,6 +121,10 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
 
 - List reads accept repeated `game_series` IDs and apply their union before
   counting and pagination. Omitted filters include all active posts.
+  Only `GET /community/posts` accepts `flair=info`. It selects active `tip` and
+  `news` posts together before sorting, counting, pagination and game facets.
+  The two individual filters still work. Each post keeps its original ID and
+  stored flair. POST and PUT reject `info` with 400.
 - Phase one labels originals as Korean (`ko-KR`) and assumes Korean authors;
   it does not reject Latin-only game or venue names. Active authenticated users
   may publish, and active posts are publicly readable immediately after persistence.
@@ -157,8 +161,11 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   may include an operator-maintained Musecat glossary.
 
 Community achievement posts require a valid game series and at least one attached
-photo; their body is optional. Other flairs still require a nonblank body. Updates
-validate the final retained/uploaded photo set inside the author transaction.
+photo. The body is optional. Other flairs require a nonblank body and allow
+an omitted or empty `game_series` on creation and edit. Either clears the game
+on edit. Untagged posts return `game_series: ""`, contribute no game facet
+and match only lists with no game filter. An empty game query value returns 400.
+Updates validate the final retained/uploaded photo set inside the author transaction.
 Optional `photo_order` selects retained filenames or upload indices in final order;
 omission retains the legacy append behavior. Invalid, duplicate, foreign, omitted
 upload references or a photo-less achievement return 400 without changing the post.

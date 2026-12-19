@@ -417,6 +417,14 @@ func ListPosts(re *core.RequestEvent) error {
 			continue
 		}
 		if name == "flair" {
+			// "info" groups two existing flairs for list reads only.
+			if value == "info" {
+				filter += " && (flair = 'tip' || flair = 'news')"
+				info := dbx.In("flair", "tip", "news")
+				countFilter = dbx.And(countFilter, info)
+				gameFacetFilter = dbx.And(gameFacetFilter, info)
+				continue
+			}
 			if _, ok := allowedFlairs[value]; !ok {
 				return re.JSON(http.StatusBadRequest, map[string]any{"error": "flair is invalid"})
 			}
