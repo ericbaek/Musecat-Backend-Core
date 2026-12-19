@@ -8,19 +8,17 @@ import (
 	"testing"
 
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestCanonicalNativeInquiryBotChoicesActualWireAndRetryIdentity(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	web, requester := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, requester)
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, owner := createAuthUser(t, app)
 	_, ownerSession := nativeNearbySession(t, app, owner)
 	venue, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Synthetic bot venue", Address: "Synthetic road", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{venue})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, venue)
 	a, err := app.FindRecordById("arcade", venue)
 	if err != nil {
 		t.Fatal(err)

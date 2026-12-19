@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/service/access"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
@@ -57,53 +58,62 @@ type BackgroundPosition struct {
 }
 
 type Profile struct {
-	ID                  string             `json:"id"`
-	Created             string             `json:"created"`
-	Username            string             `json:"username"`
-	Nickname            string             `json:"nickname"`
-	Level               int                `json:"level"`
-	Countries           []string           `json:"countries"`
-	CountryMode         string             `json:"country_mode"`
-	PrimaryCountry      string             `json:"primary_country"`
-	Bio                 string             `json:"bio"`
-	Avatar              string             `json:"avatar"`
-	Background          string             `json:"background"`
-	BackgroundPosition  BackgroundPosition `json:"background_position"`
-	Tag                 []string           `json:"tag"`
-	NameBadges          []awards.NameBadge `json:"name_badges"`
-	BadgeCount          int                `json:"badge_count"`
-	Owns                *[]string          `json:"owns,omitempty"`
-	OwnedArcades        *[]OwnedArcade     `json:"owned_arcades,omitempty"`
-	FavoriteArcades     *[]FavoriteArcade  `json:"favorite_arcades,omitempty"`
-	SNS                 ProfileSNS         `json:"sns"`
-	Withdrawn           bool               `json:"withdrawn"`
-	SeriesPublic        bool               `json:"series_public"`
-	Warp                *bool              `json:"warp,omitempty"`
-	Series              []ProfileSeries    `json:"series,omitempty"`
-	VisitTimelineHidden bool               `json:"visit_timeline_hidden"`
-	VisitVisibility     string             `json:"visit_visibility,omitempty"`
-	FavoriteVisibility  string             `json:"favorite_visibility,omitempty"`
-	VisitStats          *VisitStats        `json:"visit_stats,omitempty"`
+	ID                  string               `json:"id"`
+	Created             string               `json:"created"`
+	Username            string               `json:"username"`
+	Nickname            string               `json:"nickname"`
+	Level               int                  `json:"level"`
+	Countries           []string             `json:"countries"`
+	CountryMode         string               `json:"country_mode"`
+	PrimaryCountry      string               `json:"primary_country"`
+	Bio                 string               `json:"bio"`
+	Avatar              string               `json:"avatar"`
+	Background          string               `json:"background"`
+	BackgroundPosition  BackgroundPosition   `json:"background_position"`
+	Capabilities        *access.Capabilities `json:"capabilities,omitempty"`
+	Tag                 []string             `json:"tag"`
+	NameBadges          []awards.NameBadge   `json:"name_badges"`
+	BadgeCount          int                  `json:"badge_count"`
+	Owns                *[]string            `json:"owns,omitempty"`
+	OwnedArcades        *[]OwnedArcade       `json:"owned_arcades,omitempty"`
+	FavoriteArcades     *[]FavoriteArcade    `json:"favorite_arcades,omitempty"`
+	SNS                 ProfileSNS           `json:"sns"`
+	Withdrawn           bool                 `json:"withdrawn"`
+	SeriesPublic        bool                 `json:"series_public"`
+	Warp                *bool                `json:"warp,omitempty"`
+	Series              []ProfileSeries      `json:"series,omitempty"`
+	VisitTimelineHidden bool                 `json:"visit_timeline_hidden"`
+	VisitVisibility     string               `json:"visit_visibility,omitempty"`
+	FavoriteVisibility  string               `json:"favorite_visibility,omitempty"`
+	VisitStats          *VisitStats          `json:"visit_stats,omitempty"`
 }
+
+type profileAudience int
+
+const (
+	publicProfile profileAudience = iota
+	staffProfile
+	selfProfile
+)
 
 func FetchMergedProfile(app core.App, userID string) (*Profile, error) {
-	return fetchMergedProfile(app, userID, false)
+	return fetchMergedProfile(app, userID, publicProfile)
 }
 
-func fetchMergedProfile(app core.App, userID string, includePrivateSeries bool) (*Profile, error) {
+func fetchMergedProfile(app core.App, userID string, audience profileAudience) (*Profile, error) {
 	userRec, err := app.FindRecordById(CollectionUser, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	return mergeProfileFromRecords(app, userRec, findUserInfoRecord(app, userID), includePrivateSeries), nil
+	return mergeProfileFromRecords(app, userRec, findUserInfoRecord(app, userID), audience)
 }
 
 func FetchMergedProfileByUsername(app core.App, username string) (*Profile, error) {
-	return fetchMergedProfileByUsername(app, username, false)
+	return fetchMergedProfileByUsername(app, username, publicProfile)
 }
 
-func fetchMergedProfileByUsername(app core.App, username string, includePrivateSeries bool) (*Profile, error) {
+func fetchMergedProfileByUsername(app core.App, username string, audience profileAudience) (*Profile, error) {
 	userRec, err := app.FindFirstRecordByFilter(
 		CollectionUser,
 		"username = {:username}",
@@ -113,7 +123,7 @@ func fetchMergedProfileByUsername(app core.App, username string, includePrivateS
 		return nil, err
 	}
 
-	return mergeProfileFromRecords(app, userRec, findUserInfoRecord(app, userRec.Id), includePrivateSeries), nil
+	return mergeProfileFromRecords(app, userRec, findUserInfoRecord(app, userRec.Id), audience)
 }
 
 func BuildProfileFromAuth(app core.App, auth *core.Record) (*Profile, error) {
@@ -121,13 +131,11 @@ func BuildProfileFromAuth(app core.App, auth *core.Record) (*Profile, error) {
 		return nil, nil
 	}
 
-	return fetchMergedProfile(app, auth.Id, true)
+	return fetchMergedProfile(app, auth.Id, selfProfile)
 }
 
-func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *core.Record, includePrivateSeries bool) *Profile {
-	if userRec == nil {
-		return nil
-	}
+func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *core.Record, audience profileAudience) (*Profile, error) {
+	includePrivateSeries := audience != publicProfile
 
 	out := &Profile{
 		ID:          userRec.Id,
@@ -157,8 +165,7 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 		out.Avatar = ""
 		out.Background = ""
 		out.BackgroundPosition = BackgroundPosition{X: 50, Y: 50, Zoom: 1}
-		out.Tag = []string{}
-		return out
+		return out, nil
 	}
 
 	username := strings.TrimSpace(userRec.GetString("username"))
@@ -167,7 +174,23 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 	avatar := ""
 	background := ""
 	backgroundPosition := BackgroundPosition{X: 50, Y: 50, Zoom: 1}
-	tag := parseUserTag(userRec)
+	now := awards.Now()
+	principal, err := access.ForProfile(app, userRec, out.Level, now)
+	if err != nil {
+		return nil, err
+	}
+	if audience == selfProfile {
+		restricted, err := AccountRestricted(app, userRec)
+		if err != nil {
+			return nil, err
+		}
+		if restricted {
+			principal = access.Principal{}
+		} else {
+			caps := principal.Capabilities(now, username != "")
+			out.Capabilities = &caps
+		}
+	}
 	countryMode := ProfileCountryMode(userInfoRec)
 	profileCountries := []string{}
 
@@ -191,15 +214,15 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 	out.Avatar = avatar
 	out.Background = background
 	out.BackgroundPosition = backgroundPosition
-	out.Tag = tag
+	out.Tag = principal.CompatibilityTags()
 	out.NameBadges = awards.StoredNameBadges(userRec)
-	out.BadgeCount = awards.BadgeCount(app, userRec.Id, awards.Now())
-	if includePrivateSeries {
-		owns := userRec.GetStringSlice("owns")
+	out.BadgeCount = awards.BadgeCount(app, userRec.Id, now)
+	if audience == selfProfile {
+		owns := append([]string{}, principal.OwnedArcades...)
 		out.Owns = &owns
 	}
-	if hasProfileTag(tag, "arcade_owner") {
-		ownedArcades := loadPublicOwnedArcades(app, userRec)
+	if principal.Official() {
+		ownedArcades := loadPublicOwnedArcades(app, principal.OwnedArcades)
 		out.OwnedArcades = &ownedArcades
 	}
 	if includePrivateSeries || out.FavoriteVisibility == "public" {
@@ -219,7 +242,7 @@ func mergeProfileFromRecords(app core.App, userRec *core.Record, userInfoRec *co
 	}
 	out.CountryMode = countryMode
 
-	return out
+	return out, nil
 }
 
 func parseBackgroundPosition(raw string) BackgroundPosition {
@@ -307,68 +330,10 @@ func firstFileFilename(rec *core.Record, field string) string {
 	return ""
 }
 
-func parseUserTag(userRec *core.Record) []string {
-	if userRec == nil {
-		return []string{}
-	}
-
-	tags := trimmedStringSlice(userRec.GetStringSlice("tag"))
-	if len(tags) > 0 {
-		return tags
-	}
-
-	// Backward/forward compatibility for potential schema name drift.
-	tags = trimmedStringSlice(userRec.GetStringSlice("tags"))
-	if len(tags) > 0 {
-		return tags
-	}
-
-	tags = parseCSVList(userRec.GetString("tag"))
-	if len(tags) > 0 {
-		return tags
-	}
-
-	return parseCSVList(userRec.GetString("tags"))
-}
-
-func hasProfileTag(tags []string, target string) bool {
-	normalizedTarget := strings.TrimSpace(target)
-	for _, tag := range tags {
-		if strings.EqualFold(strings.TrimSpace(tag), normalizedTarget) {
-			return true
-		}
-	}
-	return false
-}
-
-func loadPublicOwnedArcades(app core.App, userRec *core.Record) []OwnedArcade {
-	if app == nil || userRec == nil {
-		return []OwnedArcade{}
-	}
-
-	ownedIDs := relationIDs(userRec, "owns")
-	if len(ownedIDs) == 0 {
-		return []OwnedArcade{}
-	}
-
-	uniqueIDs := make([]string, 0, len(ownedIDs))
-	seen := make(map[string]struct{}, len(ownedIDs))
-	for _, raw := range ownedIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		if _, exists := seen[id]; exists {
-			continue
-		}
-		seen[id] = struct{}{}
-		uniqueIDs = append(uniqueIDs, id)
-	}
-
+func loadPublicOwnedArcades(app core.App, uniqueIDs []string) []OwnedArcade {
 	if len(uniqueIDs) == 0 {
 		return []OwnedArcade{}
 	}
-
 	params := make(dbx.Params, len(uniqueIDs))
 	placeholders := make([]string, len(uniqueIDs))
 	for i, id := range uniqueIDs {
@@ -451,46 +416,6 @@ LIMIT 100
 		item.Address = strings.TrimSpace(item.Address)
 		out = append(out, item)
 	}
-	return out
-}
-
-func trimmedStringSlice(values []string) []string {
-	if len(values) == 0 {
-		return []string{}
-	}
-
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-
-	if len(out) == 0 {
-		return []string{}
-	}
-
-	return out
-}
-
-func parseCSVList(raw string) []string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return []string{}
-	}
-
-	parts := strings.Split(trimmed, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if value := strings.TrimSpace(p); value != "" {
-			out = append(out, value)
-		}
-	}
-
-	if len(out) == 0 {
-		return []string{}
-	}
-
 	return out
 }
 

@@ -4,13 +4,16 @@ import (
 	"crypto/elliptic"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
 func target(re *core.RequestEvent, id string) (*core.Record, error) {
@@ -18,7 +21,7 @@ func target(re *core.RequestEvent, id string) (*core.Record, error) {
 	if err != nil {
 		return nil, re.NotFoundError("arcade not found", nil)
 	}
-	if !arcadereport.CanManage(re.Auth, arcade) {
+	if !access.CanManageArcade(re.App, re.Auth, arcade) {
 		return nil, re.ForbiddenError("arcade management is not permitted", nil)
 	}
 	return arcade, nil
@@ -49,7 +52,7 @@ func UpdateSettings(re *core.RequestEvent) error {
 			return re.NotFoundError("arcade not found", nil)
 		}
 		user, err := tx.FindRecordById("user", re.Auth.Id)
-		if err != nil || !arcadereport.CanManage(user, arcade) {
+		if err != nil || !access.CanManageArcade(tx, user, arcade) {
 			return re.ForbiddenError("arcade management is not permitted", nil)
 		}
 		arcade.Set("report_settings", body.Settings)
@@ -97,7 +100,7 @@ func SaveSubscription(re *core.RequestEvent) error {
 			return re.NotFoundError("arcade not found", nil)
 		}
 		user, err := tx.FindRecordById("user", re.Auth.Id)
-		if err != nil || !arcadereport.CanManage(user, arcade) {
+		if err != nil || !access.CanManageArcade(tx, user, arcade) {
 			return re.ForbiddenError("arcade management is not permitted", nil)
 		}
 		device, err := usernotification.UpsertDeviceTx(tx, user.Id, s.Endpoint, s, "")

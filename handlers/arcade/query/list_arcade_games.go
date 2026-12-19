@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -55,25 +56,7 @@ func ListArcadeGames(re *core.RequestEvent) error {
 			return leftCountry < rightCountry
 		}
 
-		leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(items[i])
-		rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(items[j])
-		if leftHasSeriesNumber != rightHasSeriesNumber {
-			return leftHasSeriesNumber
-		}
-		if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
-			return leftSeriesNumber < rightSeriesNumber
-		}
-
-		leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(items[i])
-		rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(items[j])
-		if leftHasReleasedOn != rightHasReleasedOn {
-			return leftHasReleasedOn
-		}
-		if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
-			return leftReleasedOn > rightReleasedOn
-		}
-
-		return strings.TrimSpace(gameItemID(items[i])) < strings.TrimSpace(gameItemID(items[j]))
+		return arcadeinternal.GameItemLess(items[i], items[j])
 	})
 
 	return re.JSON(http.StatusOK, items)
@@ -136,12 +119,6 @@ INNER JOIN arcade_game_history r ON r.batch = a.game_v2
 INNER JOIN game_series_version v ON v.id = r.version
 INNER JOIN game_series s ON s.id = v.series
 WHERE %s
-ORDER BY
-	UPPER(TRIM(a.country)) ASC,
-	CAST(s.seriesNumber AS INTEGER) ASC,
-	CASE WHEN v.released_on IS NULL THEN 1 ELSE 0 END ASC,
-	v.released_on DESC,
-	r.entry ASC
 `, strings.Join(clauses, " AND "))
 
 	return sql, params

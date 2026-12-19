@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"fmt"
+
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -21,7 +22,7 @@ func changeInquiryStatus(tx core.App, u *participant, c, q *core.Record, status 
 			senderGuest = u.ID
 		}
 		acting := Identity{Type: u.Kind, ID: u.ID}
-		if Responder(tx, u.User, q) {
+		if u.responds(q) {
 			acting = Identity{Type: q.GetString("inbox_type"), ID: q.GetString("inbox_id")}
 		}
 		sequence := c.GetInt("last_sequence") + 1

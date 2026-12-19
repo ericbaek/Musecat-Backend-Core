@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	"github.com/pocketbase/pocketbase/core"
+
+	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestCanonicalNativeSupporterRequestSharesWebPolicyAndSideEffects(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	arcadeadmin.RegisterTelegramNotifyHooks(app)
 	web, user := createAuthUser(t, app)
@@ -48,7 +51,7 @@ func TestCanonicalNativeSupporterRequestSharesWebPolicyAndSideEffects(t *testing
 		t.Fatal("request trusted client actor/score/status", err)
 	}
 	actorAfter, err := app.FindRecordById("user", user.Id)
-	if err != nil || !reflect.DeepEqual(actorAfter.GetStringSlice("tags"), user.GetStringSlice("tags")) {
+	if err != nil || accessfixture.Access(t, app, actorAfter).Perks.Active || accessfixture.ActiveRows(t, app, actorAfter, "staff_role") != 0 {
 		t.Fatal("application creation granted a role", err)
 	}
 	if telegram != 1 || discord != 1 || !reflect.DeepEqual(before, nativeBulkState(t, app)) {
@@ -100,6 +103,7 @@ func TestCanonicalNativeSupporterRequestSharesWebPolicyAndSideEffects(t *testing
 }
 
 func TestCanonicalNativeSupporterRequestFailsClosedAndKeepsAccountGuards(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	web, user := createAuthUser(t, app)
 	service, session := nativeNearbySession(t, app, user)
@@ -130,6 +134,7 @@ func TestCanonicalNativeSupporterRequestFailsClosedAndKeepsAccountGuards(t *test
 }
 
 func TestCanonicalNativeSupporterRequestDisabledUsesValidSameDatabaseSession(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, false)
 	web, user := createAuthUser(t, app)
 	service, session := nativeNearbySession(t, app, user)
@@ -152,8 +157,9 @@ func TestCanonicalNativeSupporterRequestDisabledUsesValidSameDatabaseSession(t *
 }
 
 func TestCanonicalNativeSupporterRequestRetainsRateAndUnselectedBoundaries(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
-	_, user := createAuthUserWithTags(t, app, []string{"developer"})
+	_, user := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, user)
 	for _, op := range []struct {
 		method, path string
@@ -175,6 +181,7 @@ func TestCanonicalNativeSupporterRequestRetainsRateAndUnselectedBoundaries(t *te
 }
 
 func TestCanonicalNativeSupporterRequestSaveFailureDoesNotGrantXP(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	_, user := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, user)

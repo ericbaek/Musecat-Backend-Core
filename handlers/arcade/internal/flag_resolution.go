@@ -101,7 +101,10 @@ func FindCurrentFlagVotes(app core.App, flagID, round string) ([]FlagResolutionV
 	if err != nil {
 		return nil, err
 	}
+	return currentFlagVotes(reactions, round), nil
+}
 
+func currentFlagVotes(reactions []*core.Record, round string) []FlagResolutionVote {
 	byUser := map[string]FlagResolutionVote{}
 	for _, rec := range reactions {
 		if rec.GetString("resolution_context") != FlagResolutionContextVote ||
@@ -131,7 +134,7 @@ func FindCurrentFlagVotes(app core.App, flagID, round string) ([]FlagResolutionV
 	sort.SliceStable(votes, func(i, j int) bool {
 		return votes[i].Record.Id < votes[j].Record.Id
 	})
-	return votes, nil
+	return votes
 }
 
 func BuildFlagResolutionValue(app core.App, flagRec *core.Record) (map[string]any, error) {
@@ -142,6 +145,20 @@ func BuildFlagResolutionValueForUser(app core.App, flagRec *core.Record, userID 
 	if flagRec == nil {
 		return nil, fmt.Errorf("flag is required")
 	}
+	var reactions []*core.Record
+	if userID != "" || flagRec.GetString("resolution_vote_state") == FlagResolutionStateActive {
+		var err error
+		reactions, err = FindFlagReactions(app, flagRec.Id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return flagResolutionValue(flagRec, reactions, userID), nil
+}
+
+// flagResolutionValue uses the same oldest-first reactions as the expanded
+// discussion and report history, including the caller's most recent report.
+func flagResolutionValue(flagRec *core.Record, reactions []*core.Record, userID string) map[string]any {
 	state := flagRec.GetString("resolution_vote_state")
 	if state == "" {
 		state = FlagResolutionStateIdle
@@ -154,11 +171,7 @@ func BuildFlagResolutionValueForUser(app core.App, flagRec *core.Record, userID 
 		ResolveAt: flagRec.GetString("resolution_vote_resolve_at"),
 	}
 	if state == FlagResolutionStateActive && round != "" {
-		votes, err := FindCurrentFlagVotes(app, flagRec.Id, round)
-		if err != nil {
-			return nil, err
-		}
-		for _, vote := range votes {
+		for _, vote := range currentFlagVotes(reactions, round) {
 			if vote.Reaction == "fixed" {
 				resolution.FixedLevelTotal += vote.Level
 				resolution.FixedVoterCount++
@@ -175,12 +188,12 @@ func BuildFlagResolutionValueForUser(app core.App, flagRec *core.Record, userID 
 		resolution.DelaySeconds = int64(FlagResolutionDelay(resolution.Score).Seconds())
 	}
 	if userID != "" {
-		report, err := findUserReport(app, flagRec.Id, userID)
-		if err != nil {
-			return nil, err
-		}
-		if report != nil {
-			resolution.MyReport = buildReportState(report)
+		for i := len(reactions) - 1; i >= 0; i-- {
+			report := reactions[i]
+			if report.GetString("reaction") == "issue_persist" && report.GetString("createdBy") == userID {
+				resolution.MyReport = buildReportState(report)
+				break
+			}
 		}
 	}
 
@@ -197,25 +210,7 @@ func BuildFlagResolutionValueForUser(app core.App, flagRec *core.Record, userID 
 		"wrongVoterCount": resolution.WrongVoterCount,
 		"myVote":          resolution.MyVote,
 		"myReport":        resolution.MyReport,
-	}, nil
-}
-
-func findUserReport(app core.App, flagID, userID string) (*core.Record, error) {
-	records, err := app.FindRecordsByFilter(
-		CollectionArcadeFlagReaction,
-		"flag={:flag} && reaction='issue_persist' && createdBy={:user}",
-		"-created",
-		1,
-		0,
-		dbx.Params{"flag": flagID, "user": userID},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query user's issue reports: %w", err)
 	}
-	if len(records) == 0 {
-		return nil, nil
-	}
-	return records[0], nil
 }
 
 func buildReportState(report *core.Record) *FlagResolutionReport {
@@ -243,6 +238,10 @@ func BuildFlagReportHistoryValue(app core.App, flagRec *core.Record) ([]map[stri
 	if err != nil {
 		return nil, err
 	}
+	return flagReportHistory(flagRec, reactions), nil
+}
+
+func flagReportHistory(flagRec *core.Record, reactions []*core.Record) []map[string]any {
 	history := []map[string]any{{
 		"id":        "initial:" + flagRec.Id,
 		"kind":      "initial",
@@ -263,7 +262,7 @@ func BuildFlagReportHistoryValue(app core.App, flagRec *core.Record) ([]map[stri
 	sort.SliceStable(history, func(i, j int) bool {
 		return recordValueTime(history[i]["created"]).After(recordValueTime(history[j]["created"]))
 	})
-	return history, nil
+	return history
 }
 
 func ReconcileFlagResolutionTx(app core.App, flagRec *core.Record, now time.Time, resetDeadline bool) (bool, error) {

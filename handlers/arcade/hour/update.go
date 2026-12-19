@@ -192,7 +192,7 @@ func UpdateArcadeHour(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		if body.BaseHourID != nil && strings.TrimSpace(*body.BaseHourID) != strings.TrimSpace(arcadeRec.GetString("hour")) {

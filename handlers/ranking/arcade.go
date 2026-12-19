@@ -9,9 +9,9 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/ericbaek/musecat-backend-core/service/awards"
-
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
 const arcadeContributionRankingLimit = 5
@@ -68,7 +68,7 @@ func loadArcadeContributionRankings(app core.App, ctx context.Context, arcadeID,
 		"arcade": arcadeID,
 		"metric": metric,
 		"limit":  arcadeContributionRankingLimit,
-		"photo":  "xp:arcade-photo:" + arcadeID + ":%",
+		"photo":  xp.ArcadePhotoGrantKind(arcadeID, "%"),
 	}
 	editPredicates := make([]string, 0, len(arcadeEditRankingParts)+1)
 	for index, part := range arcadeEditRankingParts {
@@ -78,11 +78,6 @@ func loadArcadeContributionRankings(app core.App, ctx context.Context, arcadeID,
 	}
 
 	editPredicates = append(editPredicates, "l.kind LIKE {:photo}")
-
-	userTags := "'[]'"
-	if collection, err := app.FindCollectionByNameOrId("user"); err == nil && collection.Fields.GetByName("tags") != nil {
-		userTags = "COALESCE(u.tags, '[]')"
-	}
 
 	rows, err := app.DB().NewQuery(fmt.Sprintf(`
 WITH contributions AS (
@@ -117,7 +112,6 @@ SELECT
   COALESCE(ui.country_mode, 'auto') AS country_mode,
   COALESCE(ui.auto_primary_country, '') AS auto_primary_country,
   COALESCE(ul.exp, 0) AS exp,
-  %s AS tags,
   %s AS name_badges,
   RANK() OVER (ORDER BY scores.score DESC) AS rank,
   ROW_NUMBER() OVER (
@@ -131,11 +125,11 @@ LEFT JOIN user_info ui ON ui.id = u.id
 LEFT JOIN user_level ul ON ul.user = u.id
 WHERE COALESCE(u.withdrawn, 0) = 0
 )
-SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, tags, name_badges, rank
+SELECT score, id, nickname, username, avatar, countries, country_mode, auto_primary_country, exp, name_badges, rank
 FROM ranked
 WHERE leaderboard_position <= {:limit}
 ORDER BY leaderboard_position ASC
-`, strings.Join(editPredicates, " OR "), userTags, awards.NameBadgesSQL(app, "u"))).Bind(params).WithContext(ctx).Rows()
+`, strings.Join(editPredicates, " OR "), awards.NameBadgesSQL(app, "u"))).Bind(params).WithContext(ctx).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +141,7 @@ ORDER BY leaderboard_position ASC
 		var exp int
 		var countries string
 		var countryMode, autoPrimaryCountry string
-		var tags, nameBadges string
+		var nameBadges string
 		item.Profile = &profile{}
 		if err := rows.Scan(
 			&item.Score,
@@ -159,7 +153,6 @@ ORDER BY leaderboard_position ASC
 			&countryMode,
 			&autoPrimaryCountry,
 			&exp,
-			&tags,
 			&nameBadges,
 			&item.Rank,
 		); err != nil {
@@ -168,12 +161,11 @@ ORDER BY leaderboard_position ASC
 		item.Profile.Level = userhandler.LevelFromExp(exp)
 		profileCountries := userhandler.ProfileCountriesFromJSON(countries)
 		_, item.Profile.PrimaryCountry = userhandler.ResolveStoredProfileCountries(profileCountries, countryMode, autoPrimaryCountry)
-		item.Profile.Tags = parseTags(tags)
 		item.Profile.NameBadges = awards.ParseStoredNameBadges(nameBadges)
 		entries = append(entries, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return entries, nil
+	return entries, attachProfileTags(app, entries, nil)
 }

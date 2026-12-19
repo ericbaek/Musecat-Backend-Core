@@ -8,19 +8,19 @@ import (
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 )
 
-func decorateNearbyCampaigns(app core.App, page []arcadeDistance, campaigns []arcadeinternal.NearbyCampaign) ([]map[string]any, error) {
+func decorateNearbyCampaigns(app core.App, page []map[string]any, campaigns []arcadeinternal.NearbyCampaign) ([]map[string]any, error) {
 	summaries := make([]map[string]any, 0, len(campaigns))
 	for _, campaign := range campaigns {
 		nearbyTargetCount := 0
 		for _, result := range page {
-			arcadeID, _ := result.payload["id"].(string)
+			arcadeID, _ := result["id"].(string)
 			targetCount := campaign.ArcadeTargetCount[arcadeID]
 			if targetCount == 0 {
 				continue
 			}
 			nearbyTargetCount += targetCount
-			campaignsForArcade, _ := result.payload["campaigns"].([]map[string]any)
-			result.payload["campaigns"] = append(campaignsForArcade, map[string]any{
+			campaignsForArcade, _ := result["campaigns"].([]map[string]any)
+			result["campaigns"] = append(campaignsForArcade, map[string]any{
 				"id":           campaign.ID,
 				"target_count": targetCount,
 			})

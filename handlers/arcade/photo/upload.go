@@ -87,7 +87,7 @@ func UploadArcadePhotos(re *core.RequestEvent) error {
 			"error": "arcade not found",
 		})
 	}
-	if !arcadeinternal.CanWriteArcade(re.Auth, arcade) {
+	if !arcadeinternal.CanWriteArcade(re.App, re.Auth, arcade) {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": arcadeinternal.ErrArcadeWriteForbidden.Error()})
 	}
 

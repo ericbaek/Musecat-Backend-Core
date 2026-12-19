@@ -12,26 +12,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+
 	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	"github.com/ericbaek/musecat-backend-core/handlers/arcade/reporting"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestLegacySubscriptionTransfersUnifiedEndpointOwnership(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	oldToken, oldUser := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	newToken, newUser := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	oldToken, oldUser := createAuthUser(t, app)
+	newToken, newUser := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, oldUser.Id, arcadeSeed{Name: "Shared browser", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	for _, user := range []*core.Record{oldUser, newUser} {
-		user.Set("owns", []string{arcadeID})
-		if err := app.Save(user); err != nil {
-			t.Fatal(err)
-		}
+		accessfixture.Own(t, app, user, arcadeID)
 	}
 	x, y := elliptic.P256().ScalarBaseMult([]byte{1})
 	key := base64.RawURLEncoding.EncodeToString(elliptic.Marshal(elliptic.P256(), x, y))
@@ -70,18 +69,15 @@ func TestLegacySubscriptionTransfersUnifiedEndpointOwnership(t *testing.T) {
 func TestReportingWritesRecheckPersistedAccount(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	_, author := createAuthUserWithTags(t, app, []string{})
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, author := createAuthUser(t, app)
+	_, owner := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Private inquiry", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	arcade, _ := app.FindRecordById("arcade", arcadeID)
 	arcade.Set("public", false)
 	if err := app.Save(arcade); err != nil {
 		t.Fatal(err)
 	}
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	feedbackID := seedSupportFeedback(t, app, author.Id, "Private inquiry", "waiting")
 	inquiry, err := app.FindFirstRecordByFilter(messaging.Inquiries, "conversation={:c}", map[string]any{"c": feedbackID})
 	if err != nil {
@@ -95,10 +91,7 @@ func TestReportingWritesRecheckPersistedAccount(t *testing.T) {
 
 	// Simulate ownership revocation after authentication populated the request.
 	persisted, _ := app.FindRecordById("user", owner.Id)
-	persisted.Set("owns", []string{})
-	if err := app.Save(persisted); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, persisted)
 	for _, tc := range []struct {
 		path, body string
 		want       int

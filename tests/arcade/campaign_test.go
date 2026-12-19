@@ -12,10 +12,13 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestCampaignLocationBypass(t *testing.T) {
-	for _, tag := range []string{"supporter", "founding_supporter", "developer", "moderator"} {
+	accessfixture.FoundingPeriod(t)
+	for _, tag := range []string{"season_supporter", "founding_supporter", "admin", "moderator"} {
 		t.Run(tag+" can bypass location verification", func(t *testing.T) {
 			app := newArcadeTestApp(t)
 			token, arcadeID, campaignID, gameID, initialStateID := seedCampaignCheckFixture(t, app, []string{tag})
@@ -127,7 +130,7 @@ func TestArcadeCampaignPromptsReviewWindow(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			app := newArcadeTestApp(t)
-			token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"supporter"})
+			token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
 			campaign, err := app.FindRecordById("arcade_campaign", campaignID)
 			if err != nil {
 				t.Fatal(err)
@@ -316,7 +319,7 @@ func TestCampaignLocationBypassWithoutLevelRestriction(t *testing.T) {
 
 func TestCampaignStillOldBypassAwardsNoXP(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"supporter"})
+	token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
 	body := fmt.Sprintf(`{"campaign":%q,"arcade":%q,"game_id":%q,"result":"still_old","bypass_location":true}`, campaignID, arcadeID, gameID)
 
 	for index, wantExp := range []int{0, 0} {
@@ -389,9 +392,10 @@ func TestCampaignStillOldVerifiedAwardsCampaignXPOnlyOnce(t *testing.T) {
 }
 
 func TestCampaignStillOldRevertsRecentUpdateAndKeepsReportHistory(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	firstToken, arcadeID, campaignID, gameID, initialStateID := seedCampaignCheckFixture(t, app, []string{"supporter"})
-	secondToken, secondUser := createAuthUserWithTags(t, app, []string{"supporter"})
+	firstToken, arcadeID, campaignID, gameID, initialStateID := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
+	secondToken, secondUser := createAuthUserWithGrants(t, app, "founding_supporter")
 	setCampaignUserExp(t, app, secondUser.Id, 59)
 
 	updatedBody := fmt.Sprintf(`{"campaign":%q,"arcade":%q,"game_id":%q,"result":"updated","bypass_location":true}`, campaignID, arcadeID, gameID)
@@ -467,10 +471,11 @@ func TestCampaignStillOldRevertsRecentUpdateAndKeepsReportHistory(t *testing.T) 
 }
 
 func TestCampaignCheckStoresVerifiedLocation(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	for _, initialUnverified := range []bool{false, true} {
 		t.Run(fmt.Sprintf("initial_unverified=%t", initialUnverified), func(t *testing.T) {
 			app := newArcadeTestApp(t)
-			token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"supporter"})
+			token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
 			if initialUnverified {
 				response := executeJSONRequest(t, app, http.MethodPost, "/campaign/check", fmt.Sprintf(`{"campaign":%q,"arcade":%q,"game_id":%q,"result":"updated","bypass_location":true}`, campaignID, arcadeID, gameID), map[string]string{"Authorization": "Bearer " + token})
 				response.Body.Close()
@@ -530,7 +535,7 @@ func TestCampaignCheckStoresVerifiedLocation(t *testing.T) {
 				t.Fatalf("repeat verification created another report: count=%d err=%v", len(repeated), err)
 			}
 			// A Wrong report starts a new cycle even for an earlier verified reporter.
-			secondToken, secondUser := createAuthUserWithTags(t, app, []string{"supporter"})
+			secondToken, secondUser := createAuthUserWithGrants(t, app, "founding_supporter")
 			setCampaignUserExp(t, app, secondUser.Id, 59)
 			for _, result := range []string{"still_old", "updated"} {
 				response = executeJSONRequest(t, app, http.MethodPost, "/campaign/check", fmt.Sprintf(`{"campaign":%q,"arcade":%q,"game_id":%q,"result":%q,"bypass_location":true}`, campaignID, arcadeID, gameID, result), map[string]string{"Authorization": "Bearer " + secondToken})
@@ -554,15 +559,16 @@ func TestCampaignCheckStoresVerifiedLocation(t *testing.T) {
 }
 
 func TestGetCampaignIncludesUpdatedItemsAndReportLog(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	firstToken, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"supporter"})
-	secondToken, secondUser := createAuthUserWithTags(t, app, []string{"supporter"})
+	firstToken, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
+	secondToken, secondUser := createAuthUserWithGrants(t, app, "founding_supporter")
 	setCampaignUserExp(t, app, secondUser.Id, 59)
 	campaign, err := app.FindRecordById("arcade_campaign", campaignID)
 	if err != nil {
 		t.Fatalf("failed to load campaign: %v", err)
 	}
-	_, alreadyUpdatedOwner := createAuthUserWithTags(t, app, nil)
+	_, alreadyUpdatedOwner := createAuthUser(t, app)
 	alreadyUpdatedArcadeID, _ := seedPublicArcade(t, app, alreadyUpdatedOwner.Id, arcadeSeed{
 		Name:     "Already Updated Arcade",
 		Address:  "Updated Street",
@@ -659,7 +665,7 @@ func TestGetCampaignIncludesUpdatedItemsAndReportLog(t *testing.T) {
 
 func TestNearbyIncludesCampaignsForVisibleArcades(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"supporter"})
+	token, arcadeID, campaignID, gameID, _ := seedCampaignCheckFixture(t, app, []string{"season_supporter"})
 	campaign, err := app.FindRecordById("arcade_campaign", campaignID)
 	if err != nil {
 		t.Fatalf("failed to load campaign: %v", err)
@@ -760,7 +766,7 @@ func seedCampaignCheckFixture(tb testing.TB, app *tests.TestApp, tags []string) 
 	tb.Helper()
 	ensureCampaignCollectionsForTest(tb, app)
 
-	token, user := createAuthUserWithTags(tb, app, tags)
+	token, user := createAuthUserWithGrants(tb, app, tags...)
 	if len(tags) > 0 {
 		setCampaignUserExp(tb, app, user.Id, 59)
 	}

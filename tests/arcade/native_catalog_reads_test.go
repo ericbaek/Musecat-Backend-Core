@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var nativeCatalogReadPaths = []string{"/moderation/game/catalog?locale=en-US", "/moderation/game/catalog/changes"}
@@ -41,7 +43,7 @@ func exportNativeCatalogRead(t *testing.T, name string, value any) {
 
 func TestCanonicalNativeCatalogReadsShareActualWebSnapshotsAndLocale(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"developer"})
+	web, user := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, user)
 	create := func(entity string, values map[string]any) string {
 		t.Helper()
@@ -156,14 +158,15 @@ func TestCanonicalNativeCatalogReadsShareActualWebSnapshotsAndLocale(t *testing.
 }
 
 func TestCanonicalNativeCatalogReadsKeepAuthoritativeRoleAndXPGuard(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	for _, test := range []struct {
 		name      string
 		tags      []string
 		exp, want int
-	}{{"ordinary30", nil, 300, 403}, {"designer", []string{"designer"}, 300, 403}, {"supporter29", []string{"supporter"}, 299, 403}, {"supporter30", []string{"supporter"}, 300, 200}, {"founding30", []string{"founding_supporter"}, 300, 200}, {"developer", []string{"developer"}, 0, 200}, {"moderator", []string{"moderator"}, 0, 200}} {
+	}{{"ordinary30", nil, 300, 403}, {"designer", []string{"designer"}, 300, 403}, {"supporter29", []string{"season_supporter"}, 299, 403}, {"supporter30", []string{"season_supporter"}, 300, 200}, {"founding30", []string{"founding_supporter"}, 300, 200}, {"admin", []string{"admin"}, 0, 200}, {"moderator", []string{"moderator"}, 0, 200}} {
 		t.Run(test.name, func(t *testing.T) {
 			app := nativeNearbyApp(t, true)
-			web, user := createAuthUserWithTags(t, app, test.tags)
+			web, user := createAuthUserWithGrants(t, app, test.tags...)
 			seedUserLevelExp(t, app, user.Id, test.exp)
 			_, session := nativeNearbySession(t, app, user)
 			for _, path := range nativeCatalogReadPaths {
@@ -177,7 +180,7 @@ func TestCanonicalNativeCatalogReadsKeepAuthoritativeRoleAndXPGuard(t *testing.T
 
 func TestCanonicalNativeCatalogReadsRejectInvalidInactiveAndDisabledSessions(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"developer"})
+	web, user := createAuthUserWithGrants(t, app, "admin")
 	service, session := nativeNearbySession(t, app, user)
 	for _, path := range nativeCatalogReadPaths {
 		for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -200,7 +203,7 @@ func TestCanonicalNativeCatalogReadsRejectInvalidInactiveAndDisabledSessions(t *
 		nativeBulkRequest(t, app, "GET", path, session.AccessToken, nil, 401)
 	}
 	disabled := nativeNearbyApp(t, false)
-	disabledWeb, actor := createAuthUserWithTags(t, disabled, []string{"developer"})
+	disabledWeb, actor := createAuthUserWithGrants(t, disabled, "admin")
 	valid, issued := nativeNearbySession(t, disabled, actor)
 	if u, err := valid.Authenticate(disabled, issued.AccessToken); err != nil || u.Id != actor.Id {
 		t.Fatal("disabled fixture is not valid sameDB session")
@@ -216,7 +219,7 @@ func TestCanonicalNativeCatalogReadsRejectInvalidInactiveAndDisabledSessions(t *
 	for _, mode := range []string{"expired", "withdrawn"} {
 		t.Run(mode, func(t *testing.T) {
 			a := nativeNearbyApp(t, true)
-			_, u := createAuthUserWithTags(t, a, []string{"developer"})
+			_, u := createAuthUserWithGrants(t, a, "admin")
 			_, s := nativeNearbySession(t, a, u)
 			if mode == "expired" {
 				if _, err := a.DB().NewQuery("UPDATE native_auth_session SET access_expires=0 WHERE user_id={:user}").Bind(dbx.Params{"user": u.Id}).Execute(); err != nil {
@@ -237,7 +240,7 @@ func TestCanonicalNativeCatalogReadsRejectInvalidInactiveAndDisabledSessions(t *
 
 func TestCanonicalNativeCatalogReadsKeepOtherModerationUnselectedAndRateLimits(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, user := createAuthUserWithTags(t, app, []string{"developer"})
+	_, user := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, user)
 	for _, op := range []struct {
 		method, path string

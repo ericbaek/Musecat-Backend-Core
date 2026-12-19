@@ -1,12 +1,13 @@
 package user
 
 import (
-	"github.com/pocketbase/pocketbase/apis"
 	"net/http"
-	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 // RequireActiveUser blocks requests from withdrawn or banned users.
@@ -40,28 +41,10 @@ func RequireActiveUser() *hook.Handler[*core.RequestEvent] {
 	}
 }
 
-var staffAccessTags = map[string]struct{}{
-	"developer": {},
-	"moderator": {},
-}
-
-func HasStaffAccess(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if _, ok := staffAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func HasActiveStaffAccess(app core.App, auth *core.Record) (bool, error) {
-	if !HasStaffAccess(auth) || auth.Collection().Name != CollectionUser {
-		return false, nil
+	a, err := roles.Load(app, auth)
+	if err != nil || !a.Staff() {
+		return false, err
 	}
 	_, code, err := checkAccountRestrictionWithBan(app, auth, userBanNow())
 	return err == nil && code == "", err

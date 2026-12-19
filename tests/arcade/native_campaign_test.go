@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var nativeCampaignOps = []struct{ method, path string }{{"POST", "/campaign"}, {"PUT", "/campaign"}, {"POST", "/campaign/end"}, {"POST", "/campaign/check"}}
@@ -58,9 +60,9 @@ func nativeCampaignState(t *testing.T, app core.App) map[string]string {
 
 func TestCanonicalNativeCampaignManagementSharesWebDTOAndStaffScope(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, creator := createAuthUserWithTags(t, app, []string{"developer"})
+	_, creator := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, creator)
-	web, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, otherSession := nativeNearbySession(t, app, staff)
 	series := seedGameSeries(t, app, 1301, "Canonical campaign")
 	from := seedGameSeriesVersionWithSeries(t, app, series, "2025-01-01", "Before")
@@ -175,14 +177,15 @@ func TestCanonicalNativeCampaignChecksKeepVisitXPAndRollbackPolicy(t *testing.T)
 }
 
 func TestCanonicalNativeCampaignRetainsRolesAndRejectsInvalidInactiveDisabled(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
-	for _, role := range []string{"developer", "moderator", "supporter", "founding_supporter", "arcade_owner", ""} {
-		web, user := createAuthUserWithTags(t, app, []string{role})
+	for _, role := range []string{"admin", "moderator", "season_supporter", "founding_supporter", "owner", ""} {
+		web, user := createAuthUserWithGrants(t, app, role)
 		setUserLevel(t, app, user.Id, 30)
 		_, session := nativeNearbySession(t, app, user)
 		for i, op := range nativeCampaignOps {
 			status := 403
-			if i == 3 || role == "developer" || role == "moderator" {
+			if i == 3 || role == "admin" || role == "moderator" {
 				status = 400
 			}
 			for _, token := range []string{web, session.AccessToken} {
@@ -190,7 +193,7 @@ func TestCanonicalNativeCampaignRetainsRolesAndRejectsInvalidInactiveDisabled(t 
 			}
 		}
 	}
-	web, user := createAuthUserWithTags(t, app, []string{"developer"})
+	web, user := createAuthUserWithGrants(t, app, "admin")
 	service, session := nativeNearbySession(t, app, user)
 	before := nativeCampaignState(t, app)
 	for _, op := range nativeCampaignOps {
@@ -240,7 +243,7 @@ func TestCanonicalNativeCampaignRetainsRolesAndRejectsInvalidInactiveDisabled(t 
 		t.Fatal("denied campaign request changed domain")
 	}
 	disabled := nativeNearbyApp(t, false)
-	web, actor := createAuthUserWithTags(t, disabled, []string{"developer"})
+	web, actor := createAuthUserWithGrants(t, disabled, "admin")
 	disabledService, issued := nativeNearbySession(t, disabled, actor)
 	if got, err := disabledService.Authenticate(disabled, issued.AccessToken); err != nil || got.Id != actor.Id {
 		t.Fatal("invalid disabled same-database fixture")
@@ -257,7 +260,7 @@ func TestCanonicalNativeCampaignRetainsRolesAndRejectsInvalidInactiveDisabled(t 
 
 func TestCanonicalNativeCampaignKeepsRateLimitsAndCredentialScope(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, actor := createAuthUserWithTags(t, app, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, actor)
 	for _, op := range nativeCampaignOps {
 		app.Settings().RateLimits = core.RateLimitsConfig{Enabled: true, Rules: []core.RateLimitRule{{Label: op.method + " " + op.path, MaxRequests: 1, Duration: 60}}}

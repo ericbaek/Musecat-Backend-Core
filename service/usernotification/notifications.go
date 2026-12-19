@@ -2,11 +2,14 @@ package usernotification
 
 import (
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"slices"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 func CreateTx(app core.App, userID, actor, kind, event string, flag *core.Record, reactionID string) error {
@@ -88,11 +91,12 @@ func ReportDeviceEnabled(app core.App, user *core.Record, arcadeID, deviceID str
 	if len(preferences) > 0 {
 		return preferences[0].GetBool("enabled"), nil
 	}
-	return user != nil && slices.Contains(user.GetStringSlice("owns"), arcadeID), nil
+	a, err := roles.Load(app, user)
+	return a.Owns(arcadeID), err
 }
 func ReportCreatedTx(app core.App, flag, arcade *core.Record) error {
 	recipients := map[string]bool{}
-	owners, err := app.FindRecordsByFilter("user", "owns ~ {:arcade}", "", 0, 0, dbx.Params{"arcade": arcade.Id})
+	owners, err := roles.Responders(app, arcade.Id, false, 0)
 	if err != nil {
 		return err
 	}
@@ -121,7 +125,7 @@ func ReportCreatedTx(app core.App, flag, arcade *core.Record) error {
 			continue
 		}
 		user, err := app.FindRecordById("user", userID)
-		if err == nil && arcadereport.CanManage(user, arcade) {
+		if err == nil && access.CanManageArcade(app, user, arcade) {
 			if err := CreateTx(app, userID, flag.GetString("createdBy"), "report_created", "report:"+flag.Id, flag, ""); err != nil {
 				return err
 			}
@@ -167,9 +171,9 @@ func Visible(app core.App, user, row *core.Record) bool {
 		return false
 	}
 	if row.GetString("kind") == "report_created" {
-		return arcadereport.CanManage(user, arcade)
+		return access.CanManageArcade(app, user, arcade)
 	}
-	return arcade.GetBool("public") || arcadereport.CanManage(user, arcade)
+	return arcade.GetBool("public") || access.CanManageArcade(app, user, arcade)
 }
 func Item(app core.App, row *core.Record) map[string]any {
 	if IsCommunity(row.GetString("kind")) {

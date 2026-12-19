@@ -8,14 +8,15 @@ import (
 	"strings"
 	"time"
 
-	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
-	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
-	"github.com/ericbaek/musecat-backend-core/nativeauth"
-	"github.com/ericbaek/musecat-backend-core/service/announcement"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/announcement"
 )
 
 func RegisterRoutes(se *core.ServeEvent, nativeClients ...nativeauth.Client) {
@@ -28,7 +29,7 @@ func RegisterRoutes(se *core.ServeEvent, nativeClients ...nativeauth.Client) {
 	se.Router.GET("/announcements/{id}", Get).Bind(firstPartyAuth...)
 	se.Router.GET("/announcements/{id}/images/{filename}", Image).Bind(firstPartyAuth...)
 	se.Router.POST("/announcements/{id}/view", View).Bind(firstPartyAuth...).Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser(), apis.BodyLimit(4096))
-	staff := se.Router.Group("/moderation/announcements").Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser(), arcadequery.RequireStrictReviewerAccess())
+	staff := se.Router.Group("/moderation/announcements").Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser(), access.RequireStaff())
 	staff.GET("", ListAdmin).Bind(firstPartyAuth...)
 	staff.POST("", Create).Bind(firstPartyAuth...).Bind(apis.BodyLimit(announcement.MaxBodyBytes))
 	staff.PUT("/{id}", Update).Bind(firstPartyAuth...).Bind(apis.BodyLimit(announcement.MaxBodyBytes))

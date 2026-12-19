@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
@@ -268,7 +267,7 @@ func catalogVersionValues(seriesID, name, releasedOn string) map[string]any {
 
 func TestGameSeriesVersion_CreateAndUpdateAsModerator(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	seriesID := seedGameSeries(t, app, 12, "Moderator Series")
 
@@ -306,7 +305,7 @@ func TestGameSeriesVersion_CreateAndUpdateAsModerator(t *testing.T) {
 
 func TestGameSeriesVersion_RejectsMissingRequiredFields(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	res := executeJSONRequest(t, app, http.MethodPost, "/moderation/game/catalog", catalogVersionBody(t, "", 0, map[string]any{"en": "Missing Fields"}), map[string]string{"Authorization": "Bearer " + token})
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusBadRequest {
@@ -316,7 +315,7 @@ func TestGameSeriesVersion_RejectsMissingRequiredFields(t *testing.T) {
 
 func TestGameSeriesVersion_AllowsGlobalOnlyPriceDefault(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	seriesID := seedGameSeries(t, app, 13, "Global Only Series")
 	res := executeJSONRequest(t, app, http.MethodPost, "/moderation/game/catalog", catalogVersionBody(t, "", 0, catalogVersionValues(seriesID, "Global Only Version", "2026-04-20")), map[string]string{"Authorization": "Bearer " + token})
 	defer res.Body.Close()
@@ -350,7 +349,7 @@ func TestGameSeriesVersion_RejectsNonModerator(t *testing.T) {
 
 func TestGameSeriesVersion_LegacyMutationRoutesAreAbsent(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	for _, method := range []string{http.MethodPost, http.MethodPut} {
 		res := executeJSONRequest(t, app, method, "/game_series_version", `{}`, headers)

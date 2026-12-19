@@ -17,6 +17,7 @@ import (
 	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var kst = time.FixedZone("KST", 9*60*60)
@@ -114,10 +115,10 @@ func newUser(t *testing.T, app *tests.TestApp, tags []string, ageDays int) *core
 	rec.SetEmail(fmt.Sprintf("award_%d@example.com", n))
 	rec.Set("username", fmt.Sprintf("award_%d", n))
 	rec.SetPassword("secret123")
-	rec.Set("tags", tags)
 	if err := app.Save(rec); err != nil {
 		t.Fatal(err)
 	}
+	accessfixture.Grant(t, app, rec, tags...)
 	created := time.Now().AddDate(0, 0, -ageDays).UTC().Format("2006-01-02 15:04:05.000Z")
 	if _, err := app.DB().NewQuery("UPDATE user SET created = {:c} WHERE id = {:id}").Bind(dbx.Params{"c": created, "id": rec.Id}).Execute(); err != nil {
 		t.Fatal(err)
@@ -241,7 +242,7 @@ func TestPerksBeforeAndAfterLaunch(t *testing.T) {
 	founder := newUser(t, app, []string{"founding_supporter"}, 400)
 	before := time.Date(2026, 12, 31, 12, 0, 0, 0, kst)
 	if !awards.HasSupporterPerks(app, founder, before) {
-		t.Fatal("legacy tag grants perks before launch")
+		t.Fatal("founding badge grants perks before launch")
 	}
 	if !awards.HasSupporterPerks(app, founder, time.Date(2027, 6, 30, 23, 0, 0, 0, kst)) {
 		t.Fatal("founding perks continue through 2027 S1")
@@ -249,26 +250,11 @@ func TestPerksBeforeAndAfterLaunch(t *testing.T) {
 	if awards.HasSupporterPerks(app, founder, time.Date(2027, 7, 1, 0, 0, 0, 0, kst)) {
 		t.Fatal("founding perks end with 2027 S1")
 	}
-	if err := awards.Backfill(app); err != nil {
+	if err := awards.EnsureFoundingAwardTx(app, founder.Id, awards.SourceAuto); err != nil {
 		t.Fatal(err)
 	}
-	if award(t, app, founder.Id, awards.AwardFoundingSupporter, "") == nil {
-		t.Fatal("backfill keeps the founding badge")
-	}
-	if err := awards.Backfill(app); err != nil {
-		t.Fatal("backfill must be idempotent:", err)
-	}
-}
-
-func TestBackfillRolesAndMembers(t *testing.T) {
-	app := testutil.NewTestApp(t)
-	dev := newUser(t, app, []string{"developer", "founding_supporter"}, 100)
-	if err := awards.Backfill(app); err != nil {
-		t.Fatal(err)
-	}
-	rec, err := app.FindFirstRecordByFilter(awards.CollectionStaffRole, "user = {:u}", dbx.Params{"u": dev.Id})
-	if err != nil || rec.GetString("role") != "admin" {
-		t.Fatal("developer tag becomes the admin staff role", err)
+	if award(t, app, founder.Id, awards.AwardFoundingSupporter, "") == nil || accessfixture.ActiveRows(t, app, founder, "user_award") != 1 {
+		t.Fatal("expected one permanent founding badge")
 	}
 }
 
@@ -344,9 +330,6 @@ func TestNameBadges(t *testing.T) {
 
 	// Automatic: founding sprout until a season trophy with live perks.
 	fan := newUser(t, app, []string{"founding_supporter"}, 400)
-	if err := awards.Backfill(app); err != nil {
-		t.Fatal(err)
-	}
 	if err := awards.RefreshNameBadges(app, fan.Id, now); err != nil {
 		t.Fatal(err)
 	}
@@ -421,15 +404,12 @@ func TestNameBadges(t *testing.T) {
 	}
 
 	// Staff is pinned first and leaves two picks.
-	team := newUser(t, app, []string{"developer", "founding_supporter"}, 400)
-	if err := awards.Backfill(app); err != nil {
-		t.Fatal(err)
-	}
+	team := newUser(t, app, []string{"admin", "founding_supporter"}, 400)
 	team, _ = app.FindRecordById("user", team.Id)
-	team.Set("tags", []string{"developer", "founding_supporter", "arcade_owner"})
-	if err := app.Save(team); err != nil {
+	if _, err := app.DB().NewQuery("INSERT INTO arcade (id) VALUES ('badgearcade0001')").Execute(); err != nil {
 		t.Fatal(err)
 	}
+	accessfixture.Own(t, app, team, "badgearcade0001")
 	got = badgeKinds(nameBadges(t, app, team.Id))
 	if fmt.Sprint(got) != "[staff founding_supporter arcade_owner]" {
 		t.Fatalf("staff auto = %v", got)
@@ -501,7 +481,7 @@ func TestOpenPass(t *testing.T) {
 	// Activity before the first season earns no season medal.
 	grant(t, app, fan.Id, "arcade_visit_new", 5000)
 	if !awards.HasSupporterPerks(app, fan, awards.Now()) {
-		t.Fatal("legacy perks hold until the first season")
+		t.Fatal("founding perks hold until the first season")
 	}
 	for _, rec := range listAwardsOf(t, app, fan.Id) {
 		if strings.HasPrefix(rec, "season_") {
@@ -518,10 +498,13 @@ func TestOpenPass(t *testing.T) {
 	if !awards.FilledBefore(app, types.NowDateTime().Add(time.Hour)) {
 		t.Fatal("a feat award fills the collection")
 	}
-	late := newUser(t, app, []string{"founding_supporter"}, 400)
+	late := newUser(t, app, nil, 400)
+	if _, err := app.DB().NewQuery("INSERT INTO staff_role (id,user,role) VALUES ('lateassign00001',{:id},'designer')").Bind(dbx.Params{"id": late.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
 	awards.RegisterReconcileCron(app)
 	openJob()()
-	if award(t, app, late.Id, "founding_supporter", "") != nil {
+	if len(nameBadges(t, app, late.Id)) != 0 {
 		t.Fatal("open pass ran again on a filled collection")
 	}
 }
@@ -546,9 +529,6 @@ func TestCountryNameBadges(t *testing.T) {
 	now := time.Now()
 
 	fan := newUser(t, app, []string{"founding_supporter"}, 400)
-	if err := awards.Backfill(app); err != nil {
-		t.Fatal(err)
-	}
 	if err := awards.RefreshNameBadges(app, fan.Id, now); err != nil {
 		t.Fatal(err)
 	}
@@ -1061,4 +1041,54 @@ func TestFeatsAreManualOnly(t *testing.T) {
 	if got := awards.ResolveNameBadges(items, []string{"hidden", "regular"}, true, awards.Now()); len(got) != 2 || got[0].ID != "hidden" || got[1].ID != "regular" {
 		t.Fatalf("manual picks: %+v", got)
 	}
+}
+
+func TestSupporterBenefitsRespectSeasonWindowAndEarlierExpiry(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	user := newUser(t, app, nil, 400)
+	col, err := app.FindCollectionByNameOrId(awards.CollectionUserAward)
+	if err != nil {
+		t.Fatal(err)
+	}
+	season := awards.SeasonAt(awards.LaunchAt).Next()
+	end := awards.SupporterPerksUntil(season)
+	row := core.NewRecord(col)
+	row.Set("user", user.Id)
+	row.Set("award", awards.AwardSeasonSupporter)
+	row.Set("earned_at", season.Start)
+	row.Set("season", season.ID)
+	row.Set("perks_until", end.AddDate(1, 0, 0))
+	if err := app.Save(row); err != nil {
+		t.Fatal(err)
+	}
+	check := func(now, wantEnd time.Time) {
+		t.Helper()
+		got, err := awards.LoadPerks(app, []string{user.Id}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := got[user.Id]
+		if wantEnd.IsZero() {
+			if p.Active || p.Until != nil || len(p.Sources) != 0 {
+				t.Fatalf("unexpected benefit at %v: %+v", now, p)
+			}
+		} else if !p.Active || p.Until == nil || !p.Until.Equal(wantEnd) {
+			t.Fatalf("benefit at %v: %+v, want end %v", now, p, wantEnd)
+		}
+	}
+	check(season.Start.Add(-time.Second), time.Time{})
+	check(season.Start, end)
+	check(end.Add(-time.Millisecond), end)
+	check(end, time.Time{})
+	row.Set("perks_until", season.End)
+	if err := app.Save(row); err != nil {
+		t.Fatal(err)
+	}
+	check(season.Start, season.End)
+	check(season.End, time.Time{})
+	row.Set("season", season.ID+"-invalid")
+	if err := app.Save(row); err != nil {
+		t.Fatal(err)
+	}
+	check(season.Start, time.Time{})
 }

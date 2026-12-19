@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestArcadeMutations_RejectOtherUsersPrivateDraft(t *testing.T) {
@@ -80,9 +82,10 @@ func TestArcadeBasic_PublicEditDoesNotRequireLevel(t *testing.T) {
 }
 
 func TestArcadeFlagAndNotice_RejectOtherUsersPrivateDraft(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	_, creator := createAuthUser(t, app)
-	otherToken, other := createAuthUserWithTags(t, app, []string{"supporter"})
+	otherToken, other := createAuthUserWithGrants(t, app, "founding_supporter")
 	setUserLevel(t, app, other.Id, 30)
 	arcadeID, _ := seedArcade(t, app, creator.Id, arcadeSeed{
 		Name: "Private draft", Address: "Seoul", Location: location{Lat: 37.5665, Lon: 126.978},

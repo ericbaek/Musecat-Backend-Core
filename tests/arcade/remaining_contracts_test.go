@@ -103,7 +103,7 @@ func TestFlagAndNoticeUploadLimits(t *testing.T) {
 				headers := map[string]string{}
 				scenario := tests.ApiScenario{Name: tc.name, Method: route.method, URL: route.path, Headers: headers, ExpectedStatus: tc.status, ExpectedContent: []string{"{"}, TestAppFactory: newArcadeTestApp}
 				scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-					token, user := createAuthUserWithTags(tb, app, []string{"moderator"})
+					token, user := createAuthUserWithGrants(tb, app, "moderator")
 					headers["Authorization"] = "Bearer " + token
 					arcadeID, _ := seedArcade(tb, app, user.Id, arcadeSeed{Name: "Upload limits", Address: "Test", Location: location{Lat: 37, Lon: 127}})
 					var body bytes.Buffer
@@ -161,7 +161,7 @@ func TestFlagAndNoticeBodyLimit(t *testing.T) {
 			}
 			scenario := tests.ApiScenario{Name: fmt.Sprintf("%s %s declared=%t", tc.method, tc.path, declared), Method: tc.method, URL: tc.path, Headers: headers, ExpectedStatus: http.StatusRequestEntityTooLarge, ExpectedContent: []string{`"status":413`}, TestAppFactory: newArcadeTestApp}
 			scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-				token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+				token, _ := createAuthUserWithGrants(tb, app, "moderator")
 				headers["Authorization"] = "Bearer " + token
 				scenario.Body = strings.NewReader(`{"message":"` + strings.Repeat("x", tc.limit))
 				if !declared {

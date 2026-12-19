@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func canonicalReadJSON(t *testing.T, app *tests.TestApp, path, token string) map[string]any {
@@ -151,10 +153,7 @@ func TestCanonicalOrdinaryNativeReadsMatchWebAndPreservePrivateBoundaries(t *tes
 
 	// Staff retain the same strict reviewer private-history policy as web, but
 	// own-list endpoints must not become reviewer directories.
-	other.Set("tags", []string{"moderator"})
-	if err := app.Save(other); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, other, "moderator")
 	canonicalReadJSON(t, app, "/arcade/changelog?arcade="+private, foreign)
 	drafts := canonicalReadJSON(t, app, "/arcade/drafts", foreign)["items"].([]any)
 	if len(drafts) != 1 || drafts[0].(map[string]any)["id"] != otherPrivate {

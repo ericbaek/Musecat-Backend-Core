@@ -12,8 +12,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
-
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 )
 
@@ -120,7 +118,7 @@ func createArcadeEditReportTx(app core.App, body CreateArcadeEditReportBody, rep
 	if err != nil {
 		return nil, errEditReportNotFound
 	}
-	if !arcade.GetBool("public") && arcade.GetString("createdBy") != reporter.Id && !hasStrictReviewerAccess(reporter) {
+	if !arcadeinternal.CanWriteArcade(app, reporter, arcade) {
 		return nil, errEditReportNotFound
 	}
 	changelog, err := app.FindRecordById(arcadeinternal.CollectionArcadeChangelog, body.Changelog)
@@ -271,11 +269,4 @@ func editReportPayload(record *core.Record) map[string]any {
 		"created":         record.Get("created"),
 		"updated":         record.Get("updated"),
 	}
-}
-
-func hasStrictReviewerAccess(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-	return usertags.IsStaff(auth)
 }

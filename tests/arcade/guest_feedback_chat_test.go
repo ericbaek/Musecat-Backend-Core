@@ -12,19 +12,17 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestGuestFeedbackChat(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	_, user := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	outsiderToken, _ := createAuthUserWithTags(t, app, []string{})
+	_, user := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	outsiderToken, _ := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Guest chat", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	key := strings.Repeat("a", 64)
 	other := strings.Repeat("b", 64)
 	call := func(method, path, body, guestKey, token string, want int) map[string]any {
@@ -98,17 +96,14 @@ func TestGuestFeedbackChat(t *testing.T) {
 	call("POST", "/support_feedback", fmt.Sprintf(`{"arcade":%q,"message":"New question"}`, arcadeID), key, "", 401)
 	call("GET", path, "", key, "", 200)
 	call("POST", "/guest/feedback/thread", body, key, "", 201)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	call("GET", "/user/feedback/thread?id="+id, "", "", ownerToken, 404)
 }
 
 func TestGuestFeedbackPhotoPrivacy(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	key := strings.Repeat("c", 64)
 	other := strings.Repeat("d", 64)
 	upload := func(path, id, guestKey, token string, want int) map[string]any {

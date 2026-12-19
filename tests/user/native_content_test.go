@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
-	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
-	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativeContentDocument(text string) map[string]any {
@@ -73,10 +75,7 @@ func TestCanonicalNativeMemoKeepsWebWirePrivateAccessAndImmutableNoOp(t *testing
 		nativeReadRequest(t, app, "PUT", "/arcade/memo", credential, body, 403)
 	}
 	nativeReadRequest(t, app, "PUT", "/arcade/memo", token, body, 200)
-	foreign.Set("tags", []string{"moderator"})
-	if err := app.Save(foreign); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, foreign, "moderator")
 	nativeReadRequest(t, app, "PUT", "/arcade/memo", foreignToken, body, 200)
 	before = editorState(t, app, private.Id, owner.Id, "memo")
 	body["document"] = map[string]any{"type": "doc", "content": []any{map[string]any{"type": "heading", "attrs": map[string]any{"level": 7}}}}
@@ -90,11 +89,7 @@ func TestCanonicalNativeNoticeMultipartPartialWebParityAndSoftDelete(t *testing.
 	app := nativeReadApp(t, true)
 	web, owner := createAuthUser(t, app, true)
 	arcade := nativeEditorArcade(t, app, owner.Id)
-	owner.Set("tags", []string{"arcade_owner"})
-	owner.Set("owns", []string{arcade.Id})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcade.Id)
 	token := nativeLoginIssue(t, app, web).AccessToken
 	document := nativeContentDocument("Canonical notice")
 	var data bytes.Buffer
@@ -155,6 +150,7 @@ func TestCanonicalNativeNoticeMultipartPartialWebParityAndSoftDelete(t *testing.
 }
 
 func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeReadApp(t, true)
 	web, owner := createAuthUser(t, app, true)
 	arcade := nativeEditorArcade(t, app, owner.Id)
@@ -163,10 +159,7 @@ func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T
 	for _, credential := range []string{web, token} {
 		nativeReadRequest(t, app, "POST", "/arcade/notice", credential, body, 403)
 	}
-	owner.Set("tags", []string{"supporter"})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, owner, "founding_supporter")
 	setUserLevelForCountriesTest(t, app, owner.Id, userhandler.LevelBaseExp(29))
 	for _, credential := range []string{web, token} {
 		nativeReadRequest(t, app, "POST", "/arcade/notice", credential, body, 403)
@@ -187,11 +180,7 @@ func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T
 		t.Fatal("conflict partially mutated notice", err)
 	}
 	officialWeb, official := createAuthUser(t, app, true)
-	official.Set("tags", []string{"arcade_owner"})
-	official.Set("owns", []string{arcade.Id})
-	if err := app.Save(official); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, official, arcade.Id)
 	officialToken := nativeLoginIssue(t, app, officialWeb).AccessToken
 	for _, credential := range []string{web, token} {
 		nativeReadRequest(t, app, "POST", "/arcade/notice", credential, body, 403)
@@ -205,10 +194,7 @@ func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T
 	body["arcade"] = foreignArcade.Id
 	nativeReadRequest(t, app, "POST", "/arcade/notice", officialToken, body, 403)
 	// Official ownership does not bypass a foreign private draft's creator gate.
-	official.Set("owns", []string{arcade.Id, foreignArcade.Id})
-	if err := app.Save(official); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, official, foreignArcade.Id)
 	foreignArcade.Set("public", false)
 	if err := app.Save(foreignArcade); err != nil {
 		t.Fatal(err)
@@ -234,10 +220,7 @@ func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T
 		t.Fatal("legacy notice author was fabricated")
 	}
 	nativeReadRequest(t, app, "DELETE", "/arcade/notice", officialToken, map[string]any{"id": legacy.Id}, 200)
-	owner.Set("tags", []string{"moderator"})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, owner, "moderator")
 	nativeReadRequest(t, app, "PUT", "/arcade/notice", token, map[string]any{"id": ownNotice["id"], "title": "Staff correction"}, 200)
 	nativeReadRequest(t, app, "DELETE", "/arcade/notice", token, map[string]any{"id": ownNotice["id"]}, 200)
 	// Once an authored notice exists, denied mutation must not alter its author or state.
@@ -250,10 +233,7 @@ func TestCanonicalNativeNoticeKeepsRolesOwnershipAndDisplayConflict(t *testing.T
 func TestCanonicalNativeContentRejectsInvalidSessionsLimitsAndUnselectedRoutes(t *testing.T) {
 	app := nativeReadApp(t, true)
 	web, owner := createAuthUser(t, app, true)
-	owner.Set("tags", []string{"moderator"})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, owner, "moderator")
 	credentials := nativeLoginIssue(t, app, web)
 	arcade := nativeEditorArcade(t, app, owner.Id)
 	create := map[string]any{"arcade": arcade.Id, "title": "Original", "document": nativeContentDocument("Protected notice")}
@@ -364,10 +344,7 @@ func TestCanonicalNativeContentRejectsInvalidSessionsLimitsAndUnselectedRoutes(t
 func TestCanonicalNativeContentRetainsRouteRateLimits(t *testing.T) {
 	app := nativeReadApp(t, true)
 	web, owner := createAuthUser(t, app, true)
-	owner.Set("tags", []string{"moderator"})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, owner, "moderator")
 	token := nativeLoginIssue(t, app, web).AccessToken
 	arcade := nativeEditorArcade(t, app, owner.Id)
 	create := map[string]any{"arcade": arcade.Id, "title": "Rate fixture", "document": nativeContentDocument("Rate fixture")}

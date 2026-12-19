@@ -1,8 +1,6 @@
 package user
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,11 +10,12 @@ import (
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const (
-	AccountWithdrawnCode    = "ACCOUNT_WITHDRAWN"
+	AccountWithdrawnCode    = access.AccountWithdrawnCode
 	AccountBannedCode       = "ACCOUNT_BANNED"
 	withdrawCooldownReason  = "withdraw_cooldown"
 	userBanBlockedErrorText = "account banned"
@@ -50,12 +49,7 @@ func registerUserBanHooks(app core.App) {
 	app.OnRecordCreate(CollectionUser).Bind(&hook.Handler[*core.RecordEvent]{
 		Id: "blockBannedUserAuthCreate",
 		Func: func(e *core.RecordEvent) error {
-			hashedEmail := hashNormalizedEmail(e.Record.Email())
-			if hashedEmail == "" {
-				return e.Next()
-			}
-
-			banRec, err := findActiveBanByHashedEmail(e.App, hashedEmail, userBanNow())
+			banRec, err := access.ActiveEmailBan(e.App, e.Record.Email(), userBanNow())
 			if err != nil {
 				return fmt.Errorf("failed to check user ban: %w", err)
 			}
@@ -77,7 +71,7 @@ func registerUserBanHooks(app core.App) {
 				email = e.OAuth2User.Email
 			}
 
-			banRec, err := findActiveBanByHashedEmail(e.App, hashNormalizedEmail(email), userBanNow())
+			banRec, err := access.ActiveEmailBan(e.App, email, userBanNow())
 			if err != nil {
 				return e.JSON(http.StatusBadGateway, map[string]any{
 					"error":   "failed to check user ban",
@@ -99,7 +93,7 @@ func registerUserBanHooks(app core.App) {
 					}
 				}
 				if targetUser != nil {
-					banRec, err = findActiveBanForUser(e.App, targetUser, userBanNow())
+					banRec, err = access.ActiveBan(e.App, targetUser, userBanNow())
 					if err != nil {
 						return e.JSON(http.StatusBadGateway, map[string]any{
 							"error":   "failed to check user ban",
@@ -121,7 +115,7 @@ func registerUserBanHooks(app core.App) {
 		Id: "blockBannedUserPasswordAuth",
 		Func: func(e *core.RecordAuthWithPasswordRequestEvent) error {
 			if e.Record != nil {
-				banRec, err := findActiveBanForUser(e.App, e.Record, userBanNow())
+				banRec, err := access.ActiveBan(e.App, e.Record, userBanNow())
 				if err != nil {
 					return e.JSON(http.StatusBadGateway, map[string]any{
 						"error":   "failed to check user ban",
@@ -140,7 +134,7 @@ func registerUserBanHooks(app core.App) {
 		Id: "blockBannedUserAuthRefresh",
 		Func: func(e *core.RecordAuthRefreshRequestEvent) error {
 			if e.Record != nil {
-				banRec, err := findActiveBanForUser(e.App, e.Record, userBanNow())
+				banRec, err := access.ActiveBan(e.App, e.Record, userBanNow())
 				if err != nil {
 					return e.JSON(http.StatusBadGateway, map[string]any{
 						"error":   "failed to check user ban",
@@ -163,7 +157,7 @@ func registerUserBanHooks(app core.App) {
 			}
 			reqInfo, _ := e.RequestInfo()
 			if reqInfo != nil && reqInfo.Body != nil {
-				restricted := []string{"tags", "owns", "withdrawn", "withdrawnAt", "withdrawReason", "verified"}
+				restricted := []string{"tag", "tags", "owns", "name_badges", "name_badge_picks", "capabilities", "withdrawn", "withdrawnAt", "withdrawReason", "verified"}
 				var errs validation.Errors
 				for _, field := range restricted {
 					if _, exists := reqInfo.Body[field]; exists {
@@ -247,150 +241,6 @@ func enforceArcadeWriteAllowed(re *core.RecordRequestEvent) error {
 	return re.Next()
 }
 
-func hashNormalizedEmail(email string) string {
-	normalized := strings.ToLower(strings.TrimSpace(email))
-	if normalized == "" {
-		return ""
-	}
-
-	sum := sha256.Sum256([]byte(normalized))
-	return hex.EncodeToString(sum[:])
-}
-
-func isBanActive(until string, now time.Time) bool {
-	trimmed := strings.TrimSpace(until)
-	if trimmed == "" {
-		return true
-	}
-
-	dt, err := types.ParseDateTime(trimmed)
-	if err != nil || dt.IsZero() {
-		return false
-	}
-
-	return dt.Time().After(now.UTC())
-}
-
-func findBanByUserID(app core.App, userID string) (*core.Record, error) {
-	if app == nil || strings.TrimSpace(userID) == "" {
-		return nil, nil
-	}
-
-	rec, err := app.FindRecordById(CollectionUserBan, userID)
-	if err != nil {
-		if isNotFoundError(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	return rec, nil
-}
-
-func findActiveBanByUserID(app core.App, userID string, now time.Time) (*core.Record, error) {
-	rec, err := findBanByUserID(app, userID)
-	if err != nil || rec == nil {
-		return nil, err
-	}
-	if !isBanActive(rec.GetString("until"), now) {
-		return nil, nil
-	}
-	return rec, nil
-}
-
-func findActiveBanForUser(app core.App, userRec *core.Record, now time.Time) (*core.Record, error) {
-	if app == nil || userRec == nil {
-		return nil, nil
-	}
-
-	banRec, err := findActiveBanByUserID(app, userRec.Id, now)
-	if err != nil {
-		return nil, err
-	}
-	if banRec != nil {
-		return banRec, nil
-	}
-
-	if email := userRec.Email(); email != "" {
-		return findActiveBanByHashedEmail(app, hashNormalizedEmail(email), now)
-	}
-
-	return nil, nil
-}
-
-func findActiveBanByHashedEmail(app core.App, hashedEmail string, now time.Time) (*core.Record, error) {
-	if app == nil || strings.TrimSpace(hashedEmail) == "" {
-		return nil, nil
-	}
-
-	recs, err := app.FindRecordsByFilter(
-		CollectionUserBan,
-		"hashed_email = {:hashed_email}",
-		"-updated",
-		0,
-		0,
-		map[string]any{"hashed_email": hashedEmail},
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, rec := range recs {
-		if rec != nil && isBanActive(rec.GetString("until"), now) {
-			return rec, nil
-		}
-	}
-
-	return nil, nil
-}
-
-func upsertUserBanByUserID(
-	app core.App,
-	userID string,
-	hashedEmail string,
-	reason string,
-	until time.Time,
-) (*core.Record, error) {
-	if app == nil {
-		return nil, fmt.Errorf("app is required")
-	}
-	if strings.TrimSpace(userID) == "" {
-		return nil, fmt.Errorf("user id is required")
-	}
-
-	banRec, err := findBanByUserID(app, userID)
-	if err != nil {
-		return nil, err
-	}
-
-	if banRec == nil {
-		coll, err := app.FindCollectionByNameOrId(CollectionUserBan)
-		if err != nil {
-			return nil, fmt.Errorf("failed to find user_ban collection: %w", err)
-		}
-
-		banRec = core.NewRecord(coll)
-		banRec.Set("id", userID)
-	}
-
-	if strings.TrimSpace(hashedEmail) != "" {
-		banRec.Set("hashed_email", hashedEmail)
-	}
-
-	banRec.Set("reason", strings.TrimSpace(reason))
-	if until.IsZero() {
-		banRec.Set("until", "")
-	} else {
-		banRec.Set("until", until.UTC())
-	}
-
-	if err := app.Save(banRec); err != nil {
-		return nil, err
-	}
-
-	return banRec, nil
-}
-
 func checkArcadeWriteRestriction(app core.App, authRec *core.Record, now time.Time) (string, string, error) {
 	_, code, err := checkAccountRestrictionWithBan(app, authRec, now)
 	if err != nil {
@@ -414,7 +264,7 @@ func checkAccountRestrictionWithBan(app core.App, authRec *core.Record, now time
 		return nil, AccountWithdrawnCode, nil
 	}
 
-	banRec, err := findActiveBanForUser(app, authRec, now)
+	banRec, err := access.ActiveBan(app, authRec, now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -534,8 +384,7 @@ func CreateOrUpdateUserBan(re *core.RequestEvent) error {
 		})
 	}
 
-	hashedEmail := hashNormalizedEmail(user.Email())
-	banRec, err := upsertUserBanByUserID(re.App, body.User, hashedEmail, body.Reason, untilTime)
+	banRec, err := access.UpsertBan(re.App, user, body.Reason, untilTime)
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{
 			"error":   "failed to save user ban",
@@ -572,7 +421,7 @@ func DeleteUserBan(re *core.RequestEvent) error {
 		})
 	}
 
-	banRec, err := findBanByUserID(re.App, userID)
+	banRec, err := access.BanByUserID(re.App, userID)
 	if err != nil || banRec == nil {
 		return re.JSON(http.StatusNotFound, map[string]any{
 			"error": "user ban not found",

@@ -9,6 +9,7 @@ import (
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/cabinetorder"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 )
 
 type gameCatalogResponse struct {
@@ -46,6 +47,7 @@ type gameCatalogVersion struct {
 }
 
 type gameCatalogCabinet struct {
+	seriesID     string
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	PriceDefault any    `json:"price_default"`
@@ -128,7 +130,7 @@ func GetGameCatalog(re *core.RequestEvent) error {
 	}
 	versionsByID := make(map[string]gameCatalogVersion, len(versionRecords))
 	for _, record := range versionRecords {
-		if record.GetBool("archived") || strings.TrimSpace(record.GetString("alias_of")) != "" {
+		if !selection.ActiveVersion(record) {
 			continue
 		}
 		seriesID := record.GetString("series")
@@ -164,8 +166,9 @@ func GetGameCatalog(re *core.RequestEvent) error {
 			continue
 		}
 		cabinetsByID[record.Id] = gameCatalogCabinet{
-			ID:   record.Id,
-			Name: catalogName(record, locale),
+			seriesID: record.GetString("series"),
+			ID:       record.Id,
+			Name:     catalogName(record, locale),
 		}
 	}
 
@@ -190,7 +193,7 @@ func GetGameCatalog(re *core.RequestEvent) error {
 		}
 		version, versionExists := versionsByID[record.GetString("version")]
 		cabinet, cabinetExists := cabinetsByID[record.GetString("cabinet")]
-		if !versionExists || !cabinetExists {
+		if !versionExists || !cabinetExists || cabinet.seriesID != version.SeriesID {
 			continue
 		}
 		cabinet.PriceDefault = record.Get("price_default")

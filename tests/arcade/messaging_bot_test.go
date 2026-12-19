@@ -2,14 +2,16 @@ package arcade_test
 
 import (
 	"encoding/json"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"strings"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMessagingVerificationBotPreviewAndPersistedHistory(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{})
+	token, user := createAuthUser(t, app)
 	in := messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InquiryContext: "arcadeOfficial.ko-KR", InitialMessage: messaging.SendInput{ClientMessageID: "verification"}}
 	for range 3 {
 		preview, err := messaging.PreviewInquiry(app, messaging.Principal{UserID: user.Id}, in)
@@ -61,14 +63,11 @@ func TestMessagingVerificationBotPreviewAndPersistedHistory(t *testing.T) {
 }
 func TestMessagingArcadeBotChoicesSnapshotRestartAndHandoff(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	_, requester := createAuthUserWithTags(t, app, []string{})
-	_, outsider := createAuthUserWithTags(t, app, []string{})
+	_, owner := createAuthUser(t, app)
+	_, requester := createAuthUser(t, app)
+	_, outsider := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "별빛 게임센터", Address: "주소", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	arcade, _ := app.FindRecordById("arcade", arcadeID)
 	arcade.Set("inquiry_settings", map[string]any{"mode": "internal", "loginRequired": false})
 	if err := app.Save(arcade); err != nil {

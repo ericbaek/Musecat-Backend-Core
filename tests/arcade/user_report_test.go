@@ -270,7 +270,7 @@ func TestListAllUserReports(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -301,7 +301,7 @@ func TestReviewUserReport(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, _ := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		headers["Content-Type"] = "application/json"
 		_, userA := createAuthUser(tb, app)

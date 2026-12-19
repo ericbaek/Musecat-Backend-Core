@@ -3,9 +3,6 @@ package user
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/botaccess"
-	"github.com/ericbaek/musecat-backend-core/service/contribution"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +12,10 @@ import (
 
 	memoDiff "github.com/ericbaek/musecat-backend-core/handlers/arcade/memo/diff"
 	photo "github.com/ericbaek/musecat-backend-core/handlers/arcade/photo/read"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/botaccess"
+	"github.com/ericbaek/musecat-backend-core/service/contribution"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 )
 
 const (
@@ -44,7 +45,11 @@ func GetUserChangelog(re *core.RequestEvent) error {
 	if re.Auth == nil && strings.TrimSpace(re.Request.Header.Get("Authorization")) != "" {
 		return re.JSON(http.StatusUnauthorized, map[string]any{"error": "authentication required"})
 	}
-	includeDetails := re.Auth != nil && re.Auth.Collection().Name == CollectionUser
+	viewer, err := access.OptionalViewer(re)
+	if err != nil {
+		return err
+	}
+	includeDetails := viewer != nil
 	q := re.Request.URL.Query()
 	userID := strings.TrimSpace(q.Get("user"))
 	if userID == "" {
@@ -56,8 +61,8 @@ func GetUserChangelog(re *core.RequestEvent) error {
 		if !includeDetails {
 			return re.UnauthorizedError("Authentication is required for bot history.", nil)
 		}
-		if !botaccess.CanInspectOwner(re.Auth, userID) {
-			return re.ForbiddenError("Only the owner or a developer may inspect its bot console.", nil)
+		if !botaccess.CanInspectOwner(re.App, viewer, userID) {
+			return re.ForbiddenError("Only the owner or an admin may inspect its bot console.", nil)
 		}
 		if bot != "all" {
 			key, err := re.App.FindRecordById(botaccess.Keys, bot)
@@ -84,7 +89,7 @@ func GetUserChangelog(re *core.RequestEvent) error {
 	if userRecord.GetBool("withdrawn") {
 		return re.JSON(http.StatusOK, userChangelogPage(page, perPage, 0, 0, []map[string]any{}))
 	}
-	where, params := userChangelogVisibility(re, userID, changed)
+	where, params := userChangelogVisibility(re.App, viewer, userID, changed)
 	if bot != "" {
 		where += " AND json_extract(c.contribution_source, '$.kind') = 'bot'"
 		if bot != "all" {
@@ -155,8 +160,8 @@ LIMIT {:limit} OFFSET {:offset}
 		}
 		if includeDetails || source != nil {
 			viewerID := ""
-			if re.Auth != nil {
-				viewerID = re.Auth.Id
+			if viewer != nil {
+				viewerID = viewer.Id
 			}
 			item["contribution_source"] = contribution.ForViewer(source, userID, viewerID)
 		}
@@ -247,7 +252,7 @@ func parseUserChangelogCategory(raw string) (string, error) {
 	return changed, nil
 }
 
-func userChangelogVisibility(re *core.RequestEvent, userID, changed string) (string, dbx.Params) {
+func userChangelogVisibility(app core.App, viewer *core.Record, userID, changed string) (string, dbx.Params) {
 	parts := []string{"c.\"by\" = {:user}"}
 	params := dbx.Params{"user": userID}
 	if changed != "" {
@@ -258,11 +263,11 @@ func userChangelogVisibility(re *core.RequestEvent, userID, changed string) (str
 	}
 
 	switch {
-	case hasStrictReviewerAccess(re.Auth):
+	case access.IsStaff(app, viewer):
 		// Reviewers can audit private arcade history as well as public history.
-	case re.Auth != nil:
+	case viewer != nil:
 		parts = append(parts, "(a.public = 1 OR a.\"createdBy\" = {:viewer})")
-		params["viewer"] = re.Auth.Id
+		params["viewer"] = viewer.Id
 	default:
 		parts = append(parts, "a.public = 1")
 	}
@@ -286,19 +291,4 @@ func userChangelogString(raw dbx.NullStringMap, key string) string {
 		return ""
 	}
 	return value.String
-}
-
-func hasStrictReviewerAccess(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-	for _, values := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, value := range values {
-			switch strings.ToLower(strings.TrimSpace(value)) {
-			case "developer", "moderator":
-				return true
-			}
-		}
-	}
-	return false
 }

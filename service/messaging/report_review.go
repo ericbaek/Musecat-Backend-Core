@@ -2,13 +2,15 @@ package messaging
 
 import (
 	"encoding/json"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 type MessageReport struct {
@@ -35,7 +37,7 @@ func RequireReviewer(app core.App, user string) error {
 	if err != nil {
 		return err
 	}
-	if !supportfeedback.IsStaff(u) {
+	if !access.IsStaff(app, u) {
 		return apis.NewForbiddenError("Staff access required.", nil)
 	}
 	return nil

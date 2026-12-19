@@ -8,12 +8,13 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestUnifiedGuestInquiriesUseCanonicalStorageAndAccountResponderProfiles(t *testing.T) {
 	app := newArcadeTestApp(t)
-	staffToken, staff := createAuthUserWithTags(t, app, []string{"moderator"})
-	_, otherStaff := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffToken, staff := createAuthUserWithGrants(t, app, "moderator")
+	_, otherStaff := createAuthUserWithGrants(t, app, "moderator")
 	for _, name := range []string{"support_feedback", "support_feedback_message"} {
 		if _, err := app.FindCollectionByNameOrId(name); err == nil {
 			t.Fatal("fresh schema retained legacy store", name)
@@ -90,17 +91,14 @@ func TestUnifiedGuestInquiriesUseCanonicalStorageAndAccountResponderProfiles(t *
 	if legacy["conversationId"] != id {
 		t.Fatal("legacy adapter created another thread")
 	}
-	staff.Set("tags", []string{})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeGrants(t, app, staff)
 	call("GET", "/user/conversations/"+id, "", "", staffToken, 404)
 }
 
 func TestMessagingProfilesUseCurrentUserReferenceWithoutSnapshots(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, author := createAuthUserWithTags(t, app, []string{})
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, author := createAuthUser(t, app)
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	c, err := messaging.Create(app, author.Id, messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InitialMessage: messaging.SendInput{Text: "Question", ClientMessageID: "initial"}})
 	if err != nil {
 		t.Fatal(err)
@@ -148,8 +146,8 @@ func TestMessagingProfilesUseCurrentUserReferenceWithoutSnapshots(t *testing.T) 
 
 func TestMessagingUserReferenceDoesNotDeleteMessages(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, author := createAuthUserWithTags(t, app, []string{})
-	_, peer := createAuthUserWithTags(t, app, []string{})
+	_, author := createAuthUser(t, app)
+	_, peer := createAuthUser(t, app)
 	room, err := messaging.Create(app, author.Id, messaging.CreateInput{Kind: "dm", PeerUserID: peer.Id})
 	if err != nil {
 		t.Fatal(err)
@@ -169,8 +167,8 @@ func TestMessagingUserReferenceDoesNotDeleteMessages(t *testing.T) {
 
 func TestMessagingDeletingBothAuthorsPreservesReusedClientMessageIDs(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, first := createAuthUserWithTags(t, app, []string{})
-	_, second := createAuthUserWithTags(t, app, []string{})
+	_, first := createAuthUser(t, app)
+	_, second := createAuthUser(t, app)
 	room, err := messaging.Create(app, first.Id, messaging.CreateInput{Kind: "dm", PeerUserID: second.Id})
 	if err != nil {
 		t.Fatal(err)

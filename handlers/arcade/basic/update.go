@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"strings"
@@ -74,17 +73,7 @@ func validateUpdateBasicBody(body UpdateArcadeBasicBody) error {
 	return nil
 }
 
-// getCurrentBasic loads the arcade and its current basic record and returns
-// their values as BasicFields.
-func getCurrentBasic(app core.App, arcadeID string) (BasicFields, error) {
-	// load arcade
-	arcade, err := app.FindRecordById(arcadeinternal.CollectionArcade, arcadeID)
-	if err != nil {
-		return BasicFields{}, fmt.Errorf("arcade not found: %w", err)
-	}
-
-	// read basic relation id (string or single-item slice)
-	basicID, _ := arcadeinternal.AsString(arcade.Get("basic"))
+func loadBasicFields(app core.App, basicID string) (BasicFields, error) {
 	if basicID == "" {
 		return BasicFields{}, fmt.Errorf("arcade.basic is empty")
 	}
@@ -99,16 +88,10 @@ func getCurrentBasic(app core.App, arcadeID string) (BasicFields, error) {
 	cur.Name, _ = arcadeinternal.AsString(current.Get("name"))
 	cur.Address, _ = arcadeinternal.AsString(current.Get("address"))
 	cur.Direction, _ = arcadeinternal.AsString(current.Get("direction"))
-	// nickname: robust parse from various PocketBase representations
-	// rawNick := current.Get("nickname")
-	// cur.Nickname = toStringSlice(rawNick)
 	cur.Nickname = current.GetStringSlice("nickname")
 	cur.SubwayLine = current.GetStringSlice("subway_line")
-
-	// log.Printf("[update_basic] nickname raw =%#v parsed=%#v", rawNick, cur.Nickname)
 	cur.Lat, cur.Lon, cur.HasLocation = arcadeinternal.ReadLocation(current.Get("location"))
 	cur.RawLocation = current.Get("location")
-	// log.Printf("[update_basic] current RawLocation: %#v | parsed: %f, %f", cur.RawLocation, cur.Lat, cur.Lon)
 
 	return cur, nil
 }
@@ -157,7 +140,6 @@ func computeChangedFields(cur, merged BasicFields, body UpdateArcadeBasicBody) [
 		changed = append(changed, "direction")
 	}
 	if body.Nickname != nil && !equalStringSlices(merged.Nickname, cur.Nickname) {
-		log.Printf("[update_basic] merged : %#v | current_parsed: %#v", merged.Nickname, cur.Nickname)
 		changed = append(changed, "nickname")
 	}
 	if body.SubwayLine != nil && !equalStringSlices(merged.SubwayLine, cur.SubwayLine) {
@@ -231,12 +213,17 @@ func UpdateArcadeBasic(re *core.RequestEvent) error {
 	if err != nil {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
 	}
-	if !arcadeinternal.CanWriteArcade(re.Auth, arcade) {
+	if !arcadeinternal.CanWriteArcade(re.App, re.Auth, arcade) {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": arcadeinternal.ErrArcadeWriteForbidden.Error()})
 	}
 
-	// 3) load current state
-	cur, err := getCurrentBasic(re.App, body.Arcade)
+	// The immutable revision used for the merge is also the transaction's
+	// precondition, even when the client omits its own concurrency token.
+	baseBasicID := arcade.GetString("basic")
+	if body.BaseBasicID != nil && *body.BaseBasicID != baseBasicID {
+		return re.JSON(http.StatusConflict, map[string]any{"error": errStaleBasic.Error()})
+	}
+	cur, err := loadBasicFields(re.App, baseBasicID)
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{
 			"error":   "load failed",
@@ -274,10 +261,10 @@ func UpdateArcadeBasic(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
-		if body.BaseBasicID != nil && arcadeRec.GetString("basic") != *body.BaseBasicID {
+		if arcadeRec.GetString("basic") != baseBasicID {
 			return errStaleBasic
 		}
 		baseExp, err := xp.LoadCurrentExp(txApp, re.Auth.Id)
@@ -342,7 +329,7 @@ func UpdateArcadeBasic(re *core.RequestEvent) error {
 			return re.JSON(http.StatusForbidden, map[string]any{"error": err.Error()})
 		}
 		if errors.Is(err, errStaleBasic) {
-			return re.JSON(409, map[string]any{"error": err.Error()})
+			return re.JSON(http.StatusConflict, map[string]any{"error": err.Error()})
 		}
 		if code := locationMovePolicyCode(err); code != "" {
 			return re.JSON(http.StatusForbidden, map[string]any{
@@ -396,7 +383,7 @@ func ApplyCityAssignment(app core.App, arcadeID, baseBasicID, cityID, actorID st
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		cur, err := getCurrentBasic(txApp, arcadeID)
+		cur, err := loadBasicFields(txApp, arcadeRec.GetString("basic"))
 		if err != nil {
 			return err
 		}

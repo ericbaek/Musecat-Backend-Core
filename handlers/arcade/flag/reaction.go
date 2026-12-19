@@ -4,16 +4,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"net/http"
 	"strings"
 	"time"
 
-	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
 const (
@@ -104,7 +106,7 @@ func UpdateArcadeFlagReaction(re *core.RequestEvent) error {
 		if arcadereport.Read(arcadeRec).Mode == "external" {
 			return arcadereport.ErrExternal
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		baseExp, err := xp.LoadCurrentExp(txApp, re.Auth.Id)
@@ -172,7 +174,7 @@ func UpdateArcadeFlagReaction(re *core.RequestEvent) error {
 			if err != nil {
 				return err
 			}
-			if body.Reaction == "fixed" && arcadereport.CanManage(actor, arcadeRec) {
+			if body.Reaction == "fixed" && access.CanManageArcade(txApp, actor, arcadeRec) {
 				// Keep the actor's fixed reaction for attribution, but bypass voting delays.
 				flagRec.Set("solved", true)
 				flagRec.Set("resolution_vote_state", arcadeinternal.FlagResolutionStateIdle)

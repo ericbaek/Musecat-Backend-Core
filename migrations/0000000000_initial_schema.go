@@ -595,7 +595,7 @@ func init() {
 					"body": "<p>Hello,</p>\n<p>Click on the button below to confirm your new email address.</p>\n<p>\n  <a class=\"btn\" href=\"{APP_URL}/_/#/auth/confirm-email-change/{TOKEN}\" target=\"_blank\" rel=\"noopener\">Confirm new email</a>\n</p>\n<p><i>If you didn't ask to change your email address, you can ignore this email.</i></p>\n<p>\n  Thanks,<br/>\n  {APP_NAME} team\n</p>",
 					"subject": "Confirm your {APP_NAME} new email address"
 				},
-				"createRule": "@request.body.tags:isset = false && @request.body.owns:isset = false && @request.body.withdrawn:isset = false && @request.body.withdrawnAt:isset = false && @request.body.withdrawReason:isset = false && @request.body.verified:isset = false",
+				"createRule": "@request.body.tags:isset = false && @request.body.owns:isset = false && @request.body.withdrawn:isset = false && @request.body.withdrawnAt:isset = false && @request.body.withdrawReason:isset = false && @request.body.verified:isset = false && @request.body.tag:isset = false && @request.body.name_badges:isset = false && @request.body.name_badge_picks:isset = false && @request.body.capabilities:isset = false",
 				"deleteRule": null,
 				"emailChangeToken": {
 					"duration": 1800
@@ -738,37 +738,6 @@ func init() {
 						"required": false,
 						"system": false,
 						"type": "text"
-					},
-					{
-						"hidden": false,
-						"id": "select1874629670",
-						"maxSelect": 3,
-						"name": "tags",
-						"presentable": false,
-						"required": false,
-						"system": false,
-						"type": "select",
-						"values": [
-							"developer",
-							"moderator",
-							"supporter",
-							"founding_supporter",
-							"arcade_owner",
-							"designer"
-						]
-					},
-					{
-						"cascadeDelete": false,
-						"collectionId": "pbc_2594468147",
-						"hidden": false,
-						"id": "relation567091251",
-						"maxSelect": 999,
-						"minSelect": 0,
-						"name": "owns",
-						"presentable": false,
-						"required": false,
-						"system": false,
-						"type": "relation"
 					}
 				],
 				"fileToken": {

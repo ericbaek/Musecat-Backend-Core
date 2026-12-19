@@ -102,7 +102,7 @@ changes the setting. Private and deleted arcade records are omitted.
 
 Profile countries are optional. Active accounts below level 15 may store one
 country, while accounts at level 15 or above may store up to three. This limit
-is based only on level; supporter and staff tags do not change it. The list is
+is based only on level; supporter benefits and staff assignments do not change it. The list is
 ordered, and its first code is the representative country. Codes are normalized
 to ISO 3166-1 alpha-2 uppercase values.
 
@@ -124,7 +124,7 @@ Replaces the authenticated active user's full ordered selection.
 ```
 
 An empty array clears the selection. Duplicate, invalid, or non-alpha-2 codes
-return `400`; a non-supporter attempting multiple values returns `403`. The
+return `400`; a user below level 15 attempting multiple values returns `403`. The
 successful response is `{ "countries": ["KR", "JP"], "primary_country": "KR" }`.
 
 ## Country-picker recommendations
@@ -266,7 +266,11 @@ Authenticated self profile lookup.
 - Status: `200 OK`
 - Body: Profile DTO
 - `series` is always included for the authenticated user when stored in `user_info.series`, even if `series_public = false`
-- `owns` is included only for the authenticated user and lists arcade IDs they may manage.
+- `capabilities` is present on active self responses only. Use the action flags in
+  [AccountCapabilities](openapi.yaml) and reload when the account or benefits change.
+  A missing capability grants no access. `tag` and name badges are display data.
+- `owns` lists current owner arcade IDs on the self profile only.
+  Public reads expose only the filtered summaries below.
 - `owned_arcades` contains the public arcade summaries for an authenticated official
   arcade account as well.
 

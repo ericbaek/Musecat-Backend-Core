@@ -12,6 +12,7 @@ import (
 
 // GetMe handles GET /user/me.
 func GetMe(re *core.RequestEvent) error {
+	re.Response.Header().Set("Cache-Control", "no-store")
 	if re.Auth == nil {
 		return re.JSON(http.StatusUnauthorized, map[string]any{
 			"error": "authentication required",
@@ -50,15 +51,19 @@ func GetUserByID(re *core.RequestEvent) error {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to verify account restriction"})
 	}
 
+	audience := publicProfile
+	if isStaff {
+		audience = staffProfile
+	}
 	var (
 		profile *Profile
 		err     error
 	)
 	switch {
 	case id != "":
-		profile, err = fetchMergedProfile(re.App, id, isStaff)
+		profile, err = fetchMergedProfile(re.App, id, audience)
 	case username != "":
-		profile, err = fetchMergedProfileByUsername(re.App, username, isStaff)
+		profile, err = fetchMergedProfileByUsername(re.App, username, audience)
 	default:
 		return re.JSON(http.StatusBadRequest, map[string]any{
 			"error": "missing required query param 'id' or 'username'",

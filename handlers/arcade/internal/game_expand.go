@@ -80,129 +80,144 @@ func BuildGameSeriesBundle(app core.App, versionID string) (map[string]any, erro
 // BuildExpandedGameValue expands an immutable game-state batch. Item ids are
 // durable arcade_game_id ids; state data always comes from this batch.
 func BuildExpandedGameValue(app core.App, stateID string) (map[string]any, bool) {
-	return buildExpandedGameValue(app, stateID, "")
+	return BuildExpandedGameValueForUser(app, stateID, "")
 }
 
-// BuildExpandedGameValueForUser includes the authenticated user's current
-// resolution vote in each expanded flag while preserving the same public
-// aggregate shape for anonymous callers.
 func BuildExpandedGameValueForUser(app core.App, stateID, userID string) (map[string]any, bool) {
-	return buildExpandedGameValue(app, stateID, userID)
-}
-
-func buildExpandedGameValue(app core.App, stateID, userID string) (map[string]any, bool) {
-	if strings.TrimSpace(stateID) == "" {
-		return nil, false
-	}
-
-	batch, err := app.FindRecordById(CollectionArcadeGameRevisionBatch, stateID)
+	games, err := BuildExpandedGameValuesForUser(app, []string{stateID}, userID)
 	if err != nil {
 		return nil, false
 	}
+	game, ok := games[stateID]
+	return game, ok
+}
 
-	revisions, _ := app.FindRecordsByFilter(CollectionArcadeGameRevision, "batch={:id}", "", 0, 0, dbx.Params{"id": batch.Id})
+// BuildExpandedGameValuesForUser loads only requested immutable batches. All
+// catalog and report reads are shared across a page, never across viewers.
+func BuildExpandedGameValuesForUser(app core.App, stateIDs []string, userID string) (map[string]map[string]any, error) {
+	batches, err := FindRecordsByValues(app, CollectionArcadeGameRevisionBatch, "id", stateIDs)
+	if err != nil {
+		return nil, err
+	}
+	revisions, err := FindRecordsByValues(app, CollectionArcadeGameRevision, "batch", recordValues(batches, "id"))
+	if err != nil {
+		return nil, err
+	}
+	versions, err := FindRecordsByValues(app, CollectionGameSeriesVersion, "id", recordValues(revisions, "version"))
+	if err != nil {
+		return nil, err
+	}
+	series, err := FindRecordsByValues(app, CollectionGameSeries, "id", recordValues(versions, "series"))
+	if err != nil {
+		return nil, err
+	}
+	cabinets, err := FindRecordsByValues(app, CollectionGameCabinet, "id", recordValues(revisions, "cabinet"))
+	if err != nil {
+		return nil, err
+	}
+	flags, reactions, err := loadGameFlags(app, recordValues(batches, "arcade"))
+	if err != nil {
+		return nil, err
+	}
+	catalog := expansionCatalog{versions: recordsByID(versions), series: recordsByID(series), cabinets: recordsByID(cabinets)}
+	byBatch := groupRecords(revisions, "batch")
+	games := make(map[string]map[string]any, len(batches))
+	for _, batch := range batches {
+		games[batch.Id] = catalog.expand(batch.Id, byBatch[batch.Id], flags[batch.GetString("arcade")], reactions, userID)
+	}
+	return games, nil
+}
+
+type expansionCatalog struct {
+	versions, series, cabinets map[string]*core.Record
+}
+
+func (c expansionCatalog) expand(batchID string, revisions, flags []*core.Record, reactions map[string][]*core.Record, userID string) map[string]any {
 	items := make([]map[string]any, 0, len(revisions))
-	activeEntries := map[string]struct{}{}
-
+	byEntry := make(map[string]map[string]any, len(revisions))
 	for _, revision := range revisions {
 		entryID := strings.TrimSpace(revision.GetString("entry"))
 		if entryID == "" {
 			continue
 		}
-		activeEntries[entryID] = struct{}{}
-		price := revision.Get("price")
-		tags := DecodeGameTagPayload(revision.Get("tag"))
-
-		gameID := revision.GetString("version")
-		var versionObj any
-		var seriesObj any
-		if gameID != "" {
-			if bundle, err := BuildGameSeriesBundle(app, gameID); err == nil {
-				versionObj = bundle["version"]
-				seriesObj = bundle["series"]
-			}
+		version := c.versions[revision.GetString("version")]
+		var series *core.Record
+		if version != nil {
+			series = c.series[version.GetString("series")]
 		}
 		cabinetID := strings.TrimSpace(revision.GetString("cabinet"))
-		var cabinetObj any
-		if cabinetID != "" {
-			cabinetRec, err := app.FindRecordById(CollectionGameCabinet, cabinetID)
-			if err == nil {
-				cabinetObj = exportGameCabinet(cabinetRec)
-			} else {
-				cabinetObj = map[string]any{
-					"id": cabinetID,
-					"en": "",
-					"kr": "",
-					"jp": "",
-				}
-			}
+		cabinet := exportGameCabinet(c.cabinets[cabinetID])
+		if cabinetID != "" && cabinet == nil {
+			cabinet = map[string]any{"id": cabinetID, "en": "", "kr": "", "jp": ""}
 		}
-
 		item := map[string]any{
-			"version":    versionObj,
-			"series":     seriesObj,
-			"cabinet":    cabinetObj,
+			"version":    exportGameSeriesVersion(version),
+			"series":     exportGameSeries(series),
+			"cabinet":    cabinet,
 			"location":   revision.GetString("location"),
 			"quantity":   revision.GetInt("quantity"),
-			"price":      price,
-			"tag":        tags,
+			"price":      revision.Get("price"),
+			"tag":        DecodeGameTagPayload(revision.Get("tag")),
 			"id":         entryID,
 			"updated":    revision.GetString("last_modified_at"),
 			"updated_by": revision.GetString("last_modified_by"),
+			"flags":      []map[string]any{},
 		}
-		flagRecs, _ := app.FindRecordsByFilter(CollectionArcadeFlag, "game_id={:entry} && solved=false", "created", 0, 0, dbx.Params{"entry": entryID})
-		flags := make([]map[string]any, 0, len(flagRecs))
-		for _, flagRec := range flagRecs {
-			flagObj, ok := expandFlag(app, flagRec.Id, flagRec, userID)
-			if !ok {
-				continue
-			}
-			flags = append(flags, flagObj)
-		}
-		item["flags"] = flags
+		byEntry[entryID] = item
 		items = append(items, item)
 	}
-
 	sortExpandedGameItems(items)
-
-	gameObj := map[string]any{
-		"id":       batch.Id,
-		"state_id": batch.Id,
-		"items":    items,
-	}
-
-	arcadeFlags, _ := app.FindRecordsByFilter(
-		CollectionArcadeFlag,
-		"arcade={:id} && solved=false",
-		"created",
-		0,
-		0,
-		dbx.Params{"id": batch.GetString("arcade")},
-	)
-	orphanFlags := make([]map[string]any, 0)
-	for _, flagRec := range arcadeFlags {
-		if flagRec.GetBool("solved") {
-			continue
+	game := map[string]any{"id": batchID, "state_id": batchID, "items": items}
+	var orphans []map[string]any
+	for _, flag := range flags {
+		value := expandFlag(flag, reactions[flag.Id], userID)
+		if item := byEntry[flag.GetString("game_id")]; item != nil {
+			item["flags"] = append(item["flags"].([]map[string]any), value)
+		} else {
+			// Legacy unassigned flags and reports on removed entries stay
+			// visible without being auto-resolved or attached to another game.
+			orphans = append(orphans, value)
 		}
-		entryID := strings.TrimSpace(flagRec.GetString("game_id"))
-		if entryID != "" {
-			if _, active := activeEntries[entryID]; active {
-				continue
-			}
-		}
-		// Unassigned legacy flags and flags attached to removed entries are
-		// intentionally surfaced as orphans; neither is auto-resolved.
-		flagObj, ok := expandFlag(app, flagRec.Id, flagRec, userID)
-		if !ok {
-			continue
-		}
-		orphanFlags = append(orphanFlags, flagObj)
 	}
-	if len(orphanFlags) > 0 {
-		gameObj["orphanFlags"] = orphanFlags
+	if len(orphans) > 0 {
+		game["orphanFlags"] = orphans
 	}
+	return game
+}
 
-	return gameObj, true
+func loadGameFlags(app core.App, arcadeIDs []string) (map[string][]*core.Record, map[string][]*core.Record, error) {
+	flags, err := FindRecordsByValues(app, CollectionArcadeFlag, "arcade", arcadeIDs, dbx.HashExp{"solved": false})
+	if err != nil || len(flags) == 0 {
+		return nil, nil, err
+	}
+	arcades, err := FindRecordsByValues(app, CollectionArcade, "id", recordValues(flags, "arcade"))
+	if err != nil {
+		return nil, nil, err
+	}
+	internal := map[string]bool{}
+	for _, arcade := range arcades {
+		internal[arcade.Id] = arcadereport.Read(arcade).Mode != "external"
+	}
+	visible := flags[:0]
+	for _, flag := range flags {
+		if internal[flag.GetString("arcade")] {
+			visible = append(visible, flag)
+		}
+	}
+	reactions, err := FindRecordsByValues(app, CollectionArcadeFlagReaction, "flag", recordValues(visible, "id"))
+	if err != nil {
+		return nil, nil, err
+	}
+	byArcade := groupRecords(visible, "arcade")
+	byFlag := groupRecords(reactions, "flag")
+	for _, groups := range []map[string][]*core.Record{byArcade, byFlag} {
+		for _, records := range groups {
+			sort.SliceStable(records, func(i, j int) bool {
+				return records[i].GetDateTime("created").Time().Before(records[j].GetDateTime("created").Time())
+			})
+		}
+	}
+	return byArcade, byFlag, nil
 }
 
 func GameAtomUpdatedValue(atom *core.Record) string {
@@ -249,32 +264,7 @@ func BuildExpandedGameValueForArcadeFlag(app core.App, arcadeID, flagID string) 
 	}, false
 }
 
-func expandFlag(app core.App, flagID string, flagRec *core.Record, userID string) (map[string]any, bool) {
-	if flagID == "" {
-		return nil, false
-	}
-	if flagRec == nil {
-		var err error
-		flagRec, err = app.FindRecordById(CollectionArcadeFlag, flagID)
-		if err != nil {
-			return map[string]any{"id": flagID}, true
-		}
-	}
-	arcade, err := app.FindRecordById(CollectionArcade, flagRec.GetString("arcade"))
-	if err != nil || arcadereport.Read(arcade).Mode == "external" {
-		return nil, false
-	}
-	if flagRec.GetBool("solved") {
-		return nil, false
-	}
-	reactionRecs, _ := app.FindRecordsByFilter(
-		CollectionArcadeFlagReaction,
-		"flag={:id}",
-		"created",
-		0,
-		0,
-		dbx.Params{"id": flagRec.Id},
-	)
+func expandFlag(flagRec *core.Record, reactionRecs []*core.Record, userID string) map[string]any {
 	reactions := make([]map[string]any, 0, len(reactionRecs))
 	for _, rr := range reactionRecs {
 		reactions = append(reactions, map[string]any{
@@ -288,8 +278,6 @@ func expandFlag(app core.App, flagID string, flagRec *core.Record, userID string
 			"levelSnapshot":     rr.GetInt("level_snapshot"),
 		})
 	}
-	resolution, _ := BuildFlagResolutionValueForUser(app, flagRec, userID)
-	reportHistory, _ := BuildFlagReportHistoryValue(app, flagRec)
 	createdByID := flagRec.GetString("createdBy")
 	return map[string]any{
 		"id":            flagRec.Id,
@@ -302,36 +290,41 @@ func expandFlag(app core.App, flagID string, flagRec *core.Record, userID string
 		"created":       flagRec.Get("created"),
 		"updated":       flagRec.Get("updated"),
 		"reactions":     reactions,
-		"resolution":    resolution,
-		"reportHistory": reportHistory,
+		"resolution":    flagResolutionValue(flagRec, reactionRecs, userID),
+		"reportHistory": flagReportHistory(flagRec, reactionRecs),
 		"canWithdraw":   CanWithdrawFlag(flagRec, userID, time.Now().UTC()),
-	}, true
+	}
 }
 
 func sortExpandedGameItems(items []map[string]any) {
 	sort.SliceStable(items, func(i, j int) bool {
-		leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(items[i])
-		rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(items[j])
-
-		if leftHasSeriesNumber != rightHasSeriesNumber {
-			return leftHasSeriesNumber
-		}
-		if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
-			return leftSeriesNumber < rightSeriesNumber
-		}
-
-		leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(items[i])
-		rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(items[j])
-
-		if leftHasReleasedOn != rightHasReleasedOn {
-			return leftHasReleasedOn
-		}
-		if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
-			return leftReleasedOn > rightReleasedOn
-		}
-
-		return strings.TrimSpace(gameItemID(items[i])) < strings.TrimSpace(gameItemID(items[j]))
+		return GameItemLess(items[i], items[j])
 	})
+}
+
+// GameItemLess orders rows by series, newest release, and durable entry ID.
+func GameItemLess(left, right map[string]any) bool {
+	leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(left)
+	rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(right)
+
+	if leftHasSeriesNumber != rightHasSeriesNumber {
+		return leftHasSeriesNumber
+	}
+	if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
+		return leftSeriesNumber < rightSeriesNumber
+	}
+
+	leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(left)
+	rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(right)
+
+	if leftHasReleasedOn != rightHasReleasedOn {
+		return leftHasReleasedOn
+	}
+	if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
+		return leftReleasedOn > rightReleasedOn
+	}
+
+	return strings.TrimSpace(gameItemID(left)) < strings.TrimSpace(gameItemID(right))
 }
 
 func gameItemSeriesNumber(item map[string]any) (int64, bool) {

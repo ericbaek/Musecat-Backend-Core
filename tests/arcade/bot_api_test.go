@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
+
 	"github.com/ericbaek/musecat-backend-core/service/botaccess"
 	"github.com/ericbaek/musecat-backend-core/service/contribution"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func botRequest(t *testing.T, app *tests.TestApp, token, method, path, body string, status int) map[string]any {
@@ -44,9 +46,10 @@ func issueBotKey(t *testing.T, app *tests.TestApp, session, name string) (string
 }
 
 func TestBotKeysAreAccountBoundAndNotSessions(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
-	other, _ := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
+	other, _ := createAuthUserWithGrants(t, app, "founding_supporter")
 	key, id := issueBotKey(t, app, session, "Importer")
 	stored, err := app.FindRecordById(botaccess.Keys, id)
 	if err != nil {
@@ -79,8 +82,9 @@ func TestBotKeysAreAccountBoundAndNotSessions(t *testing.T) {
 }
 
 func TestBotKeysDoNotExpireAndRetainRateAndAccountRestrictions(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
 	key, id := issueBotKey(t, app, session, "Importer")
 	stored, _ := app.FindRecordById(botaccess.Keys, id)
 	if stored.GetString("expires") != "" {
@@ -115,9 +119,10 @@ func TestBotKeysDoNotExpireAndRetainRateAndAccountRestrictions(t *testing.T) {
 }
 
 func TestBotCreationAndEditsRetainAccountAndBotIdentity(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	stubGeoLookup(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
 	first, firstID := issueBotKey(t, app, session, "Importer")
 	second, secondID := issueBotKey(t, app, session, "Updater")
 	created := botRequest(t, app, first, "POST", "/bot/v1/arcade/new", `{"name":"Bot Arcade","address":"Seoul","location":{"lat":37.5665,"lon":126.978}}`, 200)
@@ -151,7 +156,7 @@ func TestBotCreationAndEditsRetainAccountAndBotIdentity(t *testing.T) {
 			t.Fatalf("wrong bot history count for %s: %v", target.bot, history["total"])
 		}
 	}
-	other, _ := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	other, _ := createAuthUserWithGrants(t, app, "founding_supporter")
 	otherKey, _ := issueBotKey(t, app, other, "Foreign bot")
 	botRequest(t, app, other, "GET", "/user/changelog?user="+owner.Id+"&bot=all", "", 403)
 	botRequest(t, app, other, "GET", "/user/changelog?user="+owner.Id+"&bot="+firstID, "", 403)
@@ -178,11 +183,12 @@ func TestBotCreationAndEditsRetainAccountAndBotIdentity(t *testing.T) {
 }
 
 func TestBotNamesArePrivateToTheirIssuingAccount(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	stubGeoLookup(t)
-	ownerSession, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
-	visitorSession, _ := createAuthUserWithTags(t, app, nil)
-	reviewerSession, _ := createAuthUserWithTags(t, app, []string{"developer"})
+	ownerSession, owner := createAuthUserWithGrants(t, app, "founding_supporter")
+	visitorSession, _ := createAuthUser(t, app)
+	reviewerSession, _ := createAuthUserWithGrants(t, app, "admin")
 	const privateName = "PRIVATE_BOT_NAME_SENTINEL"
 	key, keyID := issueBotKey(t, app, ownerSession, privateName)
 	created := botRequest(t, app, key, "POST", "/bot/v1/arcade/new", `{"name":"Privacy fixture","address":"Seoul","location":{"lat":37.5665,"lon":126.978}}`, 200)
@@ -226,9 +232,10 @@ func TestBotNamesArePrivateToTheirIssuingAccount(t *testing.T) {
 }
 
 func TestBotPublicEditsEarnNoXPButWebEditsStillDo(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	stubGeoLookup(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
 	key, _ := issueBotKey(t, app, session, "Updater")
 	id, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Arcade", Address: "Seoul", Location: location{Lat: 37.5665, Lon: 126.978}})
 	before, _ := xp.LoadCurrentExp(app, owner.Id)
@@ -245,9 +252,10 @@ func TestBotPublicEditsEarnNoXPButWebEditsStillDo(t *testing.T) {
 }
 
 func TestBotGamePhotoAndPublicationFlow(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	stubGeoLookup(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
 	key, _ := issueBotKey(t, app, session, "Importer")
 	created := botRequest(t, app, key, "POST", "/bot/v1/arcade/new", `{"name":"Complete Bot Arcade","address":"Seoul","location":{"lat":37.5665,"lon":126.978}}`, 200)
 	id := created["id"].(string)
@@ -296,14 +304,15 @@ func TestBotGamePhotoAndPublicationFlow(t *testing.T) {
 }
 
 func TestBotKeyRoleEligibility(t *testing.T) {
-	for _, role := range []string{"", "arcade_owner", "founding_supporter", "supporter", "designer", "moderator", "developer"} {
+	accessfixture.FoundingPeriod(t)
+	for _, role := range []string{"", "owner", "founding_supporter", "season_supporter", "designer", "moderator", "admin"} {
 		t.Run("role="+role, func(t *testing.T) {
 			app := newArcadeTestApp(t)
 			tags := []string{}
 			if role != "" {
 				tags = append(tags, role)
 			}
-			session, owner := createAuthUserWithTags(t, app, tags)
+			session, owner := createAuthUserWithGrants(t, app, tags...)
 			if role == "" {
 				botRequest(t, app, session, "POST", "/user/bot-keys", `{"name":"Denied"}`, 403)
 				count, err := app.CountRecords(botaccess.Keys)
@@ -314,10 +323,7 @@ func TestBotKeyRoleEligibility(t *testing.T) {
 			}
 			key, id := issueBotKey(t, app, session, "Eligible")
 			botRequest(t, app, key, "GET", "/bot/v1/arcade/drafts", "", 200)
-			owner.Set("tags", []string{})
-			if err := app.Save(owner); err != nil {
-				t.Fatal(err)
-			}
+			accessfixture.RevokeGrants(t, app, owner)
 			botRequest(t, app, key, "GET", "/bot/v1/arcade/drafts", "", 401)
 			// Removing the entitlement must not prevent the owner from revoking a key.
 			botRequest(t, app, session, "DELETE", "/user/bot-keys/"+id, "", 204)
@@ -326,8 +332,9 @@ func TestBotKeyRoleEligibility(t *testing.T) {
 }
 
 func TestBotKeyListRetainsOldBotsAndEnforcesActiveLimit(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
 	collection, err := app.FindCollectionByNameOrId(botaccess.Keys)
 	if err != nil {
 		t.Fatal(err)
@@ -368,12 +375,13 @@ func TestBotKeyListRetainsOldBotsAndEnforcesActiveLimit(t *testing.T) {
 }
 
 func TestDeveloperCanInspectForeignBotConsoleWithoutNamesOrManagement(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	stubGeoLookup(t)
-	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
-	developer, _ := createAuthUserWithTags(t, app, []string{"developer"})
-	moderator, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	visitor, _ := createAuthUserWithTags(t, app, nil)
+	session, owner := createAuthUserWithGrants(t, app, "founding_supporter")
+	developer, _ := createAuthUserWithGrants(t, app, "admin")
+	moderator, _ := createAuthUserWithGrants(t, app, "moderator")
+	visitor, _ := createAuthUser(t, app)
 	key, keyID := issueBotKey(t, app, session, "Private importer")
 	created := botRequest(t, app, key, "POST", "/bot/v1/arcade/new", `{"name":"Bot inspection","address":"Seoul","location":{"lat":37.5665,"lon":126.978}}`, 200)
 	arcade, err := app.FindRecordById("arcade", created["id"].(string))
@@ -414,7 +422,7 @@ func TestDeveloperCanInspectForeignBotConsoleWithoutNamesOrManagement(t *testing
 		botRequest(t, app, denied, "GET", "/user/changelog?user="+owner.Id+"&bot=all", "", 403)
 	}
 	botRequest(t, app, developer, "DELETE", "/user/bot-keys/"+keyID, "", 404)
-	_, other := createAuthUserWithTags(t, app, nil)
+	_, other := createAuthUser(t, app)
 	botRequest(t, app, developer, "GET", "/user/changelog?user="+other.Id+"&bot="+keyID, "", 404)
 	response := executeJSONRequest(t, app, "GET", "/user/changelog?user="+owner.Id, "", nil)
 	defer response.Body.Close()

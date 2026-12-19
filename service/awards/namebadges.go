@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 // Name badges are the up to three icons shown next to a nickname. The user
@@ -124,8 +123,8 @@ func (b NameBadge) inSeasonWindow(now time.Time) bool {
 	if b.Kind != BadgeSeasonSup {
 		return true
 	}
-	season, ok := ParseSeason(b.Season)
-	return ok && !now.Before(season.Start) && now.Before(SupporterPerksUntil(season))
+	_, ok := seasonBenefitEnd(b.Season, now)
+	return ok
 }
 
 func (b NameBadge) wearable(now time.Time) bool {
@@ -135,9 +134,19 @@ func (b NameBadge) wearable(now time.Time) bool {
 // candidateBadges lists currently wearable badges in display order.
 func candidateBadges(app core.App, user *core.Record, now time.Time) ([]NameBadge, error) {
 	var out []NameBadge
-	roles := userRoles(app, user)
+	a, err := roles.Load(app, user)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := listAwards(app, user.Id, false)
+	if err != nil {
+		return nil, err
+	}
+	// The developer badge belongs to program participants, independent of admin.
+	developer := slices.ContainsFunc(recs, func(r *core.Record) bool { return r.GetString("award") == AwardDeveloper })
+	available := map[string]bool{BadgeStaff: a.Staff(), BadgeDesigner: a.Designer, BadgeDeveloper: developer, BadgeArcadeOwner: a.Official()}
 	for _, kind := range []string{BadgeStaff, BadgeDesigner, BadgeDeveloper, BadgeArcadeOwner} {
-		if roles[kind] {
+		if available[kind] {
 			out = append(out, roleBadge(kind))
 		}
 	}
@@ -145,13 +154,6 @@ func candidateBadges(app core.App, user *core.Record, now time.Time) ([]NameBadg
 		for _, code := range options.Countries(app, user) {
 			out = append(out, countryBadge(code))
 		}
-	}
-	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err != nil {
-		return out, nil
-	}
-	recs, err := listAwards(app, user.Id, false)
-	if err != nil {
-		return nil, err
 	}
 	for _, v := range awardViews(recs) {
 		if v.Badge != nil && v.Badge.wearable(now) {
@@ -304,52 +306,6 @@ func trophyOf(criteria Criteria, medals []*core.Record) (string, string) {
 	return string(DomainArchive), MetalSilver
 }
 
-// userRoles reads roles from the role tables and, during the transition, the
-// legacy tags. The old "developer" tag meant the Musecat team.
-func userRoles(app core.App, user *core.Record) map[string]bool {
-	roles := map[string]bool{}
-	for _, tag := range LegacyTags(user) {
-		switch tag {
-		case "developer", "moderator":
-			roles[BadgeStaff] = true
-		case "designer":
-			roles[BadgeDesigner] = true
-		case "arcade_owner":
-			roles[BadgeArcadeOwner] = true
-		}
-	}
-	var staff []string
-	_ = app.DB().NewQuery("SELECT role FROM " + CollectionStaffRole + " WHERE user = {:user} AND (revoked_at = '' OR revoked_at IS NULL)").
-		Bind(dbx.Params{"user": user.Id}).Column(&staff)
-	for _, role := range staff {
-		switch role {
-		case "admin", "moderator":
-			roles[BadgeStaff] = true
-		case "designer":
-			roles[BadgeDesigner] = true
-		}
-	}
-	var developers int
-	_ = app.DB().NewQuery("SELECT COUNT(*) FROM " + CollectionUserAward + " WHERE user = {:user} AND award = {:award} AND (revoked_at = '' OR revoked_at IS NULL)").
-		Bind(dbx.Params{"user": user.Id, "award": AwardDeveloper}).Row(&developers)
-	if developers > 0 {
-		roles[BadgeDeveloper] = true
-	}
-	var owners int
-	_ = app.DB().NewQuery("SELECT COUNT(*) FROM " + CollectionArcadeMember + " WHERE user = {:user} AND role = 'owner' AND (revoked_at = '' OR revoked_at IS NULL)").
-		Bind(dbx.Params{"user": user.Id}).Row(&owners)
-	if owners > 0 {
-		roles[BadgeArcadeOwner] = true
-	}
-	return roles
-}
-
-// LegacyTags returns the user's normalized legacy tags.
-func LegacyTags(user *core.Record) []string { return usertags.Normalized(user) }
-
-// HasLegacyTag reports whether user carries any of tags.
-func HasLegacyTag(user *core.Record, tags ...string) bool { return usertags.Has(user, tags...) }
-
 // NamePicks returns the user's picks; ok is false when they never chose, so
 // the badges are picked automatically.
 func NamePicks(user *core.Record) (picks []string, ok bool) {
@@ -480,8 +436,7 @@ func ValidatePicks(candidates []NameBadge, picks []string) error {
 	return nil
 }
 
-// RefreshNameBadges recomputes and stores user's name badges. Before launch
-// it stores an empty list, so clients keep drawing the legacy tag badge.
+// RefreshNameBadges updates the display cache. Access checks never read this cache.
 func RefreshNameBadges(app core.App, userID string, now time.Time) error {
 	user, err := app.FindRecordById("user", userID)
 	if err != nil {
@@ -537,7 +492,7 @@ func RefreshAllNameBadges(app core.App, now time.Time) (int, error) {
 		return 0, err
 	}
 	var ids []string
-	q := "SELECT id FROM user WHERE (tags != '' AND tags != '[]' AND tags IS NOT NULL) OR (" + FieldNameBadges + " != '' AND " + FieldNameBadges + " != '[]' AND " + FieldNameBadges + " IS NOT NULL)"
+	q := "SELECT id FROM user WHERE (" + FieldNameBadges + " != '' AND " + FieldNameBadges + " != '[]' AND " + FieldNameBadges + " IS NOT NULL)"
 	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err == nil {
 		q += " OR id IN (SELECT user FROM " + CollectionUserAward + ") OR id IN (SELECT user FROM " + CollectionStaffRole + ") OR id IN (SELECT user FROM " + CollectionArcadeMember + ")"
 	}

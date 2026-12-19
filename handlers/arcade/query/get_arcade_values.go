@@ -1,13 +1,12 @@
 package query
 
 import (
-	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"net/http"
 	"net/url"
-	"slices"
-	"sort"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
 
 	arcadeanalytics "github.com/ericbaek/musecat-backend-core/handlers/arcade/analytics"
 	arcadgtk "github.com/ericbaek/musecat-backend-core/handlers/arcade/gtk"
@@ -15,10 +14,11 @@ import (
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	arcadesns "github.com/ericbaek/musecat-backend-core/handlers/arcade/sns"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // GetArcadeValues handles GET /arcade?id=... (or ?arcade=...)
@@ -62,8 +62,21 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 			"error": "arcade not found",
 		})
 	}
-	isCreator := re.Auth != nil && rec.GetString("createdBy") == re.Auth.Id
-	isReviewer := HasStrictReviewerAccess(re.Auth)
+	viewer := re.Auth
+	if allowDraft {
+		re.Response.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		viewer, err = access.OptionalViewer(re)
+		if err != nil {
+			return err
+		}
+	}
+	isCreator := viewer != nil && rec.GetString("createdBy") == viewer.Id
+	principal, err := access.Load(re.App, viewer)
+	if err != nil {
+		return re.InternalServerError("Failed to load arcade access", err)
+	}
+	isReviewer := principal.Staff()
 	if allowDraft {
 		// Draft reads are deliberately a separate capability. Public records are
 		// served only by GET /arcade so this route cannot become an alternate
@@ -109,15 +122,15 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 		}
 	}
 
-	officialAccounts, err := re.App.FindRecordsByFilter("user", "owns ~ {:arcade} && tags ~ 'arcade_owner' && withdrawn = false", "created,id", 0, 0, dbx.Params{"arcade": rec.Id})
+	var officialAccounts []*core.Record
+	if !delegated {
+		officialAccounts, err = roles.Responders(re.App, rec.Id, false, 0)
+	}
 	if err != nil {
 		return re.InternalServerError("Failed to load official arcade accounts", err)
 	}
 	officialAccountIDs := make([]string, 0, len(officialAccounts))
 	for _, account := range officialAccounts {
-		if !slices.Contains(account.GetStringSlice("owns"), rec.Id) || !slices.Contains(account.GetStringSlice("tags"), "arcade_owner") {
-			continue
-		}
 		officialAccountIDs = append(officialAccountIDs, account.Id)
 	}
 
@@ -128,11 +141,16 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	gtkId, _ := arcadeinternal.AsString(rec.Get("gtk"))
 	gameId, _ := arcadeinternal.AsString(rec.Get("game_v2"))
 	photoId, _ := arcadeinternal.AsString(rec.Get("photo"))
+	canPost := principal.CanPostNotice(rec.Id, len(officialAccountIDs) > 0)
 	admin := map[string]any{
 		"officialAccountIds": officialAccountIDs,
 		"reportSettings":     arcadereport.Read(rec),
 		"inquirySettings":    supportfeedback.InquirySettings(rec),
-		"canManageReports":   arcadereport.CanManage(re.Auth, rec),
+		"canManageReports":   principal.CanManage(rec.Id),
+		"canModerate":        isReviewer,
+		"isDraftCreator":     isCreator && !rec.GetBool("public"),
+		"canWriteNotice":     canPost,
+		"canManageStatus":    principal.CanManageStatus(rec, canPost),
 		"id":                 rec.Id,
 		"public":             rec.GetBool("public"),
 		"closed":             rec.GetBool("closed"),
@@ -189,7 +207,7 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	if want["hour"] && hourId != "" {
 		if hourRec, err := re.App.FindRecordById(arcadeinternal.CollectionArcadeHour, hourId); err == nil {
 			hourValue := arcadehour.BuildArcadeHourExpandedValue(hourRec)
-			if re.Auth == nil {
+			if viewer == nil {
 				hourValue = arcadehour.RedactGuestHour(hourValue, rec.GetString("timezone"))
 			}
 			out["hour"] = hourValue
@@ -236,11 +254,11 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 
 	if want["game"] && gameId != "" {
 		userID := ""
-		if re.Auth != nil {
-			userID = re.Auth.Id
+		if viewer != nil {
+			userID = viewer.Id
 		}
 		if gameObj, ok := arcadeinternal.BuildExpandedGameValueForUser(re.App, gameId, userID); ok {
-			if re.Auth == nil {
+			if viewer == nil {
 				gameObj = arcadeinternal.RedactGuestGame(gameObj)
 			}
 			out["game"] = gameObj
@@ -309,138 +327,4 @@ func buildPhotoCreatedBy(app core.App, userID string) map[string]any {
 	out["nickname"] = profile.Nickname
 	out["username"] = profile.Username
 	return out
-}
-
-func expandFlag(app core.App, flagID string, flagRec *core.Record) (map[string]any, bool) {
-	if flagID == "" {
-		return nil, false
-	}
-
-	if flagRec == nil {
-		var err error
-		flagRec, err = app.FindRecordById(arcadeinternal.CollectionArcadeFlag, flagID)
-		if err != nil {
-			return map[string]any{"id": flagID}, true
-		}
-	}
-	if flagRec.GetBool("solved") {
-		return nil, false
-	}
-
-	reactionRecs, _ := app.FindRecordsByFilter(
-		arcadeinternal.CollectionArcadeFlagReaction,
-		"flag={:id}",
-		"created",
-		0,
-		0,
-		dbx.Params{"id": flagRec.Id},
-	)
-	reactions := make([]map[string]any, 0, len(reactionRecs))
-	for _, rr := range reactionRecs {
-		createdByID := rr.GetString("createdBy")
-		reactions = append(reactions, map[string]any{
-			"id":                rr.Id,
-			"reaction":          rr.GetString("reaction"),
-			"createdBy":         createdByID,
-			"created":           rr.Get("created"),
-			"updated":           rr.Get("updated"),
-			"resolutionContext": rr.GetString("resolution_context"),
-			"voteRound":         rr.GetString("vote_round"),
-			"levelSnapshot":     rr.GetInt("level_snapshot"),
-		})
-	}
-	resolution, _ := arcadeinternal.BuildFlagResolutionValue(app, flagRec)
-	reportHistory, _ := arcadeinternal.BuildFlagReportHistoryValue(app, flagRec)
-
-	createdByID := flagRec.GetString("createdBy")
-	return map[string]any{
-		"id":            flagRec.Id,
-		"arcade":        flagRec.GetString("arcade"),
-		"disruption":    flagRec.GetString("disruption"),
-		"solved":        flagRec.GetBool("solved"),
-		"message":       flagRec.GetString("message"),
-		"photos":        flagRec.GetStringSlice("photos"),
-		"createdBy":     createdByID,
-		"created":       flagRec.Get("created"),
-		"updated":       flagRec.Get("updated"),
-		"reactions":     reactions,
-		"resolution":    resolution,
-		"reportHistory": reportHistory,
-	}, true
-}
-
-func sortExpandedGameItems(items []map[string]any) {
-	sort.SliceStable(items, func(i, j int) bool {
-		leftSeriesNumber, leftHasSeriesNumber := gameItemSeriesNumber(items[i])
-		rightSeriesNumber, rightHasSeriesNumber := gameItemSeriesNumber(items[j])
-
-		if leftHasSeriesNumber != rightHasSeriesNumber {
-			return leftHasSeriesNumber
-		}
-		if leftHasSeriesNumber && leftSeriesNumber != rightSeriesNumber {
-			return leftSeriesNumber < rightSeriesNumber
-		}
-
-		leftReleasedOn, leftHasReleasedOn := gameItemReleasedOn(items[i])
-		rightReleasedOn, rightHasReleasedOn := gameItemReleasedOn(items[j])
-
-		if leftHasReleasedOn != rightHasReleasedOn {
-			return leftHasReleasedOn
-		}
-		if leftHasReleasedOn && leftReleasedOn != rightReleasedOn {
-			return leftReleasedOn > rightReleasedOn
-		}
-
-		return strings.TrimSpace(gameItemID(items[i])) < strings.TrimSpace(gameItemID(items[j]))
-	})
-}
-
-func gameItemSeriesNumber(item map[string]any) (int64, bool) {
-	series, ok := item["series"].(map[string]any)
-	if !ok || series == nil {
-		return 0, false
-	}
-
-	switch value := series["seriesNumber"].(type) {
-	case int:
-		return int64(value), true
-	case int8:
-		return int64(value), true
-	case int16:
-		return int64(value), true
-	case int32:
-		return int64(value), true
-	case int64:
-		return value, true
-	case float32:
-		return int64(value), true
-	case float64:
-		return int64(value), true
-	default:
-		return 0, false
-	}
-}
-
-func gameItemReleasedOn(item map[string]any) (string, bool) {
-	version, ok := item["version"].(map[string]any)
-	if !ok || version == nil {
-		return "", false
-	}
-
-	rawReleasedOn, ok := version["released_on"]
-	if !ok || rawReleasedOn == nil {
-		return "", false
-	}
-
-	releasedOn := strings.TrimSpace(fmt.Sprint(rawReleasedOn))
-	if releasedOn == "" || releasedOn == "<nil>" {
-		return "", false
-	}
-
-	return releasedOn, true
-}
-
-func gameItemID(item map[string]any) string {
-	id, _ := item["id"].(string)
-	return id
 }

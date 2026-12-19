@@ -4,18 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"net/http"
 	"strings"
 
-	arcadeanalytics "github.com/ericbaek/musecat-backend-core/handlers/arcade/analytics"
-	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
+
+	arcadeanalytics "github.com/ericbaek/musecat-backend-core/handlers/arcade/analytics"
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
 var validDisruptions = map[string]struct{}{
@@ -132,7 +133,7 @@ func CreateArcadeFlag(re *core.RequestEvent) error {
 		if arcadereport.Read(arcadeRec).Mode == "external" {
 			return arcadereport.ErrExternal
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 

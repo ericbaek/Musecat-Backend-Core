@@ -14,6 +14,7 @@ import (
 
 	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestRequestPublicArcade_Success(t *testing.T) {
@@ -153,8 +154,9 @@ func TestRequestPublicArcade_Success(t *testing.T) {
 }
 
 func TestRequestPublicArcade_SupporterCannotBypassPublishRequirements(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{"supporter"})
+	token, user := createAuthUserWithGrants(t, app, "founding_supporter")
 	arcadeID, _ := seedArcade(t, app, user.Id, arcadeSeed{
 		Name:     "Supporter Draft",
 		Address:  "Supporter Street",

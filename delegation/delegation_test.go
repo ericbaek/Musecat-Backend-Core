@@ -5,14 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/coreapp"
-	"github.com/ericbaek/musecat-backend-core/delegation"
-	dh "github.com/ericbaek/musecat-backend-core/handlers/delegation"
-	"github.com/ericbaek/musecat-backend-core/handlers/user"
-	"github.com/ericbaek/musecat-backend-core/testutil"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +12,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/coreapp"
+	"github.com/ericbaek/musecat-backend-core/delegation"
+	dh "github.com/ericbaek/musecat-backend-core/handlers/delegation"
+	"github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 const secret = "test-client-secret-at-least-32-characters"
@@ -570,11 +573,7 @@ func TestPrivateArcadeVisibilityIsPreserved(t *testing.T) {
 	if e := f.app.Save(pub); e != nil {
 		t.Fatal(e)
 	}
-	ownerRec.Set("owns", []string{pub.Id})
-	ownerRec.Set("tags", []string{"arcade_owner"})
-	if e := f.app.Save(ownerRec); e != nil {
-		t.Fatal(e)
-	}
+	accessfixture.Own(t, f.app, ownerRec, pub.Id)
 	body := f.access(token["access_token"].(string), "/developer/v1/arcade?id="+pub.Id+"&source=nearby", 200)
 	raw := fmt.Sprint(body)
 	if strings.Contains(raw, f.user.Id) || strings.Contains(raw, ownerRec.Id) || strings.Contains(raw, "canManageReports") || strings.Contains(raw, "reportSettings") {

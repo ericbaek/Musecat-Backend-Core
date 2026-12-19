@@ -5,17 +5,19 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"testing"
+
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"testing"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestFeedbackConversationAccessRepliesAndNotifications(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	otherToken, _ := createAuthUserWithTags(t, app, []string{})
-	staffToken, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	authorToken, author := createAuthUser(t, app)
+	otherToken, _ := createAuthUser(t, app)
+	staffToken, staff := createAuthUserWithGrants(t, app, "moderator")
 	call := func(method, path, body, token string, status int) map[string]any {
 		t.Helper()
 		headers := map[string]string{}
@@ -95,11 +97,7 @@ func TestFeedbackConversationAccessRepliesAndNotifications(t *testing.T) {
 	call("PATCH", "/user/feedback/thread", statusBody("solved"), staffToken, 200)
 	call("PATCH", "/user/feedback/thread", statusBody("waiting"), authorToken, 400)
 	// Role removal revokes private staff notifications and thread access.
-	staff.Set("tags", []string{})
-	staff.Set("tag", []string{})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeGrants(t, app, staff)
 	call("GET", "/user/feedback/thread?id="+id, "", staffToken, 404)
 	call("PATCH", "/user/feedback/thread", statusBody("solved"), staffToken, 404)
 	if got := call("GET", "/user/notifications", "", staffToken, 200); got["unread"] != float64(0) {
@@ -118,15 +116,12 @@ func TestFeedbackConversationAccessRepliesAndNotifications(t *testing.T) {
 func TestArcadeInquiryOfficialAccountIsolationAndAlerts(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	otherToken, other := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"developer"})
+	authorToken, author := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	otherToken, other := createOtherOwner(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "admin")
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Inquiry arcade", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	// This conversation fixture explicitly enables reception for its official owner.
 	configuredArcade, _ := app.FindRecordById("arcade", arcadeID)
 	configuredArcade.Set("inquiry_settings", map[string]any{"mode": "internal"})
@@ -210,10 +205,7 @@ func TestArcadeInquiryOfficialAccountIsolationAndAlerts(t *testing.T) {
 	// Owning another arcade never grants access to general MUSECAT inquiries.
 	general := call("POST", "/support_feedback", `{"message":"Private MUSECAT inquiry"}`, authorToken, 200)
 	call("GET", "/user/feedback/thread?id="+general["id"].(string), "", ownerToken, 404)
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	call("GET", "/user/feedback/thread?id="+id, "", ownerToken, 404)
 	call("PATCH", "/user/feedback/thread", statusBody, ownerToken, 404)
 	if got := call("GET", "/user/notifications", "", ownerToken, 200); got["unread"] != float64(0) {

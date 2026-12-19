@@ -10,13 +10,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 )
 
 func record(app core.App, col string, values map[string]any) (*core.Record, error) {
@@ -229,18 +230,23 @@ func CreateFor(app core.App, viewer Principal, in CreateInput) (Summary, bool, e
 		}
 		if in.Inbox.Type == "arcade" {
 			arcade, e := tx.FindRecordById("arcade", in.Inbox.ID)
-			if e != nil || (!arcade.GetBool("public") && (u.User == nil || arcade.GetString("createdBy") != u.ID) && !arcadereport.CanManage(u.User, arcade)) {
+			if e != nil || (!arcade.GetBool("public") && (u.User == nil || arcade.GetString("createdBy") != u.ID) && !u.grants.CanManage(arcade.Id)) {
 				return apis.NewNotFoundError("Arcade not found.", nil)
 			}
 
-			if supportfeedback.HasOfficialAccount(tx, arcade.Id) && supportfeedback.InquirySettings(arcade).Mode != "internal" {
+			managed, err := supportfeedback.HasOfficialAccount(tx, arcade.Id)
+			if err != nil {
+				return err
+			}
+			settings := supportfeedback.InquirySettings(arcade)
+			if managed && settings.Mode != "internal" {
 				code := "INQUIRY_DISABLED"
-				if supportfeedback.InquirySettings(arcade).Mode == "external" {
+				if settings.Mode == "external" {
 					code = "INQUIRY_EXTERNAL"
 				}
 				return router.NewApiError(409, code, nil)
 			}
-			if u.Kind == "guest" && supportfeedback.HasOfficialAccount(tx, arcade.Id) && supportfeedback.InquirySettings(arcade).LoginRequired {
+			if u.Kind == "guest" && managed && settings.LoginRequired {
 				return router.NewApiError(401, "LOGIN_REQUIRED", nil)
 			}
 		}
@@ -321,7 +327,7 @@ func SendFor(app core.App, viewer Principal, cid string, in SendInput) (Message,
 	replayed := false
 	internal := false
 	err = app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, cid)
+		c, u, err := openConversation(tx, viewer, cid)
 		if err != nil {
 			return err
 		}
@@ -333,7 +339,7 @@ func SendFor(app core.App, viewer Principal, cid string, in SendInput) (Message,
 				return e
 			}
 			inboxType = q.GetString("inbox_type")
-			internal = Responder(tx, u.User, q)
+			internal = u.responds(q)
 		}
 		if err := validateMentions(c.GetString("kind"), inboxType, in.Mentions); err != nil {
 			return err
@@ -459,7 +465,7 @@ func SetRead(app core.App, user, id string, through int) (map[string]any, error)
 func SetReadFor(app core.App, viewer Principal, id string, through int) (map[string]any, error) {
 	last := 0
 	err := app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, id)
+		c, u, err := openConversation(tx, viewer, id)
 		if err != nil {
 			return err
 		}
@@ -518,7 +524,7 @@ func SetStatus(app core.App, user, id, status string) (Summary, error) {
 }
 func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, error) {
 	err := app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, id)
+		c, u, err := openConversation(tx, viewer, id)
 		if err != nil {
 			return err
 		}
@@ -529,7 +535,7 @@ func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, e
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(inquiryPolicy(u, q, Responder(tx, u.User, q)).statuses, status) {
+		if !slices.Contains(inquiryPolicy(u, q, u.responds(q)).statuses, status) {
 			return apis.NewBadRequestError("Invalid inquiry status.", nil)
 		}
 		if q.GetString("status") == status {
@@ -542,10 +548,17 @@ func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, e
 		if err != nil {
 			return err
 		}
+		active, err := activeRecipients(tx, audience)
+		if err != nil {
+			return err
+		}
+		grants, err := roles.LoadMany(tx, audience)
+		if err != nil {
+			return err
+		}
 		internalAudience := []string{}
 		for _, userID := range audience {
-			user, e := ActiveUser(tx, userID)
-			if e == nil && Responder(tx, user, q) {
+			if active[userID] != nil && responds(grants[userID], q) {
 				internalAudience = append(internalAudience, userID)
 			}
 		}

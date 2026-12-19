@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	"github.com/ericbaek/musecat-backend-core/testutil"
 )
 
@@ -332,7 +333,7 @@ func seedArcadeCandidateGameState(tb testing.TB, app *tests.TestApp, arcadeID, v
 	return revision.Id
 }
 
-func TestFindCandidateRecords_ExceedsFilterExprLimit(t *testing.T) {
+func TestFindRecordsByValues_ExceedsFilterExprLimit(t *testing.T) {
 	t.Parallel()
 
 	app := testutil.NewTestApp(t)
@@ -345,9 +346,9 @@ func TestFindCandidateRecords_ExceedsFilterExprLimit(t *testing.T) {
 		ids[i] = fmt.Sprintf("nonexistent_id_%04d", i)
 	}
 
-	records, err := findCandidateRecords(app, "arcade_basic", "id", ids)
+	records, err := arcadeinternal.FindRecordsByValues(app, "arcade_basic", "id", ids)
 	if err != nil {
-		t.Fatalf("expected findCandidateRecords to succeed with >200 IDs: %v", err)
+		t.Fatalf("expected FindRecordsByValues to succeed with >200 IDs: %v", err)
 	}
 	if len(records) != 1 {
 		t.Fatalf("expected 1 record found, got %d", len(records))

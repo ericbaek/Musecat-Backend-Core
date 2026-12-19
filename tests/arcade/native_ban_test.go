@@ -16,6 +16,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativeBanRequest(t *testing.T, app *tests.TestApp, method, path, token, cookie string, body any, want int) map[string]any {
@@ -92,7 +94,7 @@ func exportNativeBan(t *testing.T, name string, v any) {
 }
 func TestCanonicalNativeBanActualUpsertReadbackAndRequestDenial(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, actor := nativeNearbySession(t, app, staff)
 	targetWeb, target := createAuthUser(t, app)
 	_, subject := nativeNearbySession(t, app, target)
@@ -148,7 +150,7 @@ func TestCanonicalNativeBanActualUpsertReadbackAndRequestDenial(t *testing.T) {
 }
 func TestCanonicalNativeBanNormalizedEmailAndExistingSelfStaffPolicy(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, actor := nativeNearbySession(t, app, staff)
 	_, target := createAuthUser(t, app)
 	originalEmail := target.Email()
@@ -175,7 +177,7 @@ func TestCanonicalNativeBanNormalizedEmailAndExistingSelfStaffPolicy(t *testing.
 	nativeBanRequest(t, app, "DELETE", "/moderation/user/ban?user="+target.Id, actor.AccessToken, "", nil, 200)
 	nativeBanProtected(t, app, shadowWeb, 200)
 	nativeBanProtected(t, app, shadowSession.AccessToken, 200)
-	otherWeb, other := createAuthUserWithTags(t, app, []string{"developer"})
+	otherWeb, other := createAuthUserWithGrants(t, app, "admin")
 	_, otherSession := nativeNearbySession(t, app, other)
 	nativeBanRequest(t, app, "POST", "/moderation/user/ban", actor.AccessToken, "", map[string]any{"user": other.Id, "reason": "Existing staff target policy"}, 200)
 	nativeBanProtected(t, app, otherSession.AccessToken, 403)
@@ -187,7 +189,7 @@ func TestCanonicalNativeBanNormalizedEmailAndExistingSelfStaffPolicy(t *testing.
 }
 func TestCanonicalNativeBanInvalidInputAndFailedPersistenceUnchanged(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, staff := createAuthUserWithTags(t, app, []string{"developer"})
+	_, staff := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, staff)
 	_, target := createAuthUser(t, app)
 	before := nativeGrantStatusState(t, app)
@@ -206,7 +208,7 @@ func TestCanonicalNativeBanInvalidInputAndFailedPersistenceUnchanged(t *testing.
 	for _, mode := range []string{"create", "update", "delete"} {
 		t.Run(mode, func(t *testing.T) {
 			isolated := nativeNearbyApp(t, true)
-			web, u := createAuthUserWithTags(t, isolated, []string{"moderator"})
+			web, u := createAuthUserWithGrants(t, isolated, "moderator")
 			_, session := nativeNearbySession(t, isolated, u)
 			_, subject := createAuthUser(t, isolated)
 			if mode != "create" {
@@ -234,10 +236,11 @@ func TestCanonicalNativeBanInvalidInputAndFailedPersistenceUnchanged(t *testing.
 	}
 }
 func TestCanonicalNativeBanRolesLifetimesDisabledAndScope(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	_, target := createAuthUser(t, app)
-	for _, tags := range [][]string{nil, {"supporter"}, {"founding_supporter"}, {"designer"}, {"arcade_owner"}} {
-		web, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"founding_supporter"}, {"designer"}, {"owner"}} {
+		web, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		before := nativeGrantStatusState(t, app)
 		for _, token := range []string{web, s.AccessToken} {
@@ -248,7 +251,7 @@ func TestCanonicalNativeBanRolesLifetimesDisabledAndScope(t *testing.T) {
 			t.Fatal("denied role changed bans")
 		}
 	}
-	web, u := createAuthUserWithTags(t, app, []string{"developer"})
+	web, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	for _, method := range []string{"POST", "DELETE"} {
 		for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -269,7 +272,7 @@ func TestCanonicalNativeBanRolesLifetimesDisabledAndScope(t *testing.T) {
 	for _, mode := range []string{"disabled", "revoked", "expired", "family-expired", "removed-client", "account-key", "withdrawn", "ban"} {
 		t.Run(mode, func(t *testing.T) {
 			isolated := nativeNearbyApp(t, mode != "disabled")
-			web, operator := createAuthUserWithTags(t, isolated, []string{"moderator"})
+			web, operator := createAuthUserWithGrants(t, isolated, "moderator")
 			service, session := nativeNearbySession(t, isolated, operator)
 			_, subject := createAuthUser(t, isolated)
 			if owner, err := service.Authenticate(isolated, session.AccessToken); err != nil || owner.Id != operator.Id {
@@ -317,7 +320,7 @@ func TestCanonicalNativeBanRolesLifetimesDisabledAndScope(t *testing.T) {
 }
 func TestCanonicalNativeBanRateAndExpiredRowPolicy(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, staff)
 	web, subject := createAuthUser(t, app)
 	_, family := nativeNearbySession(t, app, subject)

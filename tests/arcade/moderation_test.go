@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestModerationRequestsAndArcadeStatus(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	token, user := createAuthUser(t, app)
-	modToken, moderator := createAuthUserWithTags(t, app, []string{"moderator"})
-	supporterToken, _ := createAuthUserWithTags(t, app, []string{"supporter"})
+	modToken, moderator := createAuthUserWithGrants(t, app, "moderator")
+	supporterToken, _ := createAuthUserWithGrants(t, app, "founding_supporter")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	modHeaders := map[string]string{"Authorization": "Bearer " + modToken}
 	supporterHeaders := map[string]string{"Authorization": "Bearer " + supporterToken}
@@ -51,7 +54,7 @@ func TestModerationRequestsAndArcadeStatus(t *testing.T) {
 
 func TestModerationArcadeStatusRejectsInvalidGeography(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{"developer"})
+	token, user := createAuthUserWithGrants(t, app, "admin")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Admin Geo", Address: "Test", Location: location{Lat: 37.5, Lon: 127}})
 	before := mustFindRecord(t, app, "arcade", arcadeID)
@@ -71,9 +74,10 @@ func TestModerationArcadeStatusRejectsInvalidGeography(t *testing.T) {
 }
 
 func TestArcadeStatusSupporterAccessMirrorsNotices(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 	_, creator := createAuthUser(t, app)
-	supporterToken, supporter := createAuthUserWithTags(t, app, []string{"supporter"})
+	supporterToken, supporter := createAuthUserWithGrants(t, app, "founding_supporter")
 	supporterHeaders := map[string]string{"Authorization": "Bearer " + supporterToken}
 	arcadeID, _ := seedPublicArcade(t, app, creator.Id, arcadeSeed{Name: "Supporter Status", Address: "Test", Location: location{Lat: 37.5, Lon: 127}})
 	saved := mustFindRecord(t, app, "arcade", arcadeID)
@@ -97,6 +101,16 @@ func TestArcadeStatusSupporterAccessMirrorsNotices(t *testing.T) {
 
 	setUserLevel(t, app, supporter.Id, 30)
 	assertContractStatus(t, executeJSONRequest(t, app, http.MethodGet, path, "", supporterHeaders), http.StatusOK)
+	saved.Set("public", false)
+	if err := app.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodGet, path, "", supporterHeaders), http.StatusForbidden)
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodPut, "/moderation/arcade/status", body(true, false, country, timezone), supporterHeaders), http.StatusForbidden)
+	saved.Set("public", true)
+	if err := app.Save(saved); err != nil {
+		t.Fatal(err)
+	}
 	// Country and timezone remain staff-only.
 	assertContractStatus(t, executeJSONRequest(t, app, http.MethodPut, "/moderation/arcade/status", body(true, false, "JP", "Asia/Tokyo"), supporterHeaders), http.StatusForbidden)
 	assertContractStatus(t, executeJSONRequest(t, app, http.MethodPut, "/moderation/arcade/status", body(true, true, country, timezone), supporterHeaders), http.StatusOK)

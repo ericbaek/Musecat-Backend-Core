@@ -4,11 +4,53 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
+
+func TestListArcadeGamesSharesDetailOrderWithinEachCountry(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, user := createAuthUserWithGrants(t, app, "admin")
+	series := seedGameSeries(t, app, 1, "First")
+	later := seedGameSeries(t, app, 2, "Second")
+	older := seedGameSeriesVersionWithSeries(t, app, series, "2024-01-01", "Older")
+	latest := seedGameSeriesVersionWithSeries(t, app, series, "2025-01-01", "Latest")
+	tied := seedGameSeriesVersionWithSeries(t, app, series, "2025-01-01", "Same release day")
+	undated := seedGameSeriesVersionWithSeries(t, app, series, "", "Undated")
+	other := seedGameSeriesVersionWithSeries(t, app, later, "2026-01-01", "Other")
+	venue := func(country string) (string, string) {
+		id, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: country, Address: "Road", Country: country, Location: location{Lat: 37.5, Lon: 127}})
+		return id, seedArcadeGameMolecule(t, app, id)
+	}
+	id, kr := venue("KR")
+	_, jp := venue("JP")
+	firstCountry := seedArcadeGameAtom(t, app, jp, other, "1F")
+	last := seedArcadeGameAtom(t, app, kr, other, "2F")
+	unknown := seedArcadeGameAtom(t, app, kr, undated, "3F")
+	old := seedArcadeGameAtom(t, app, kr, older, "4F")
+	a := seedArcadeGameAtom(t, app, kr, latest, "5F")
+	b := seedArcadeGameAtom(t, app, kr, tied, "6F")
+	want := []string{min(a, b), max(a, b), old, unknown, last}
+	ids := func(rows []map[string]any) []string {
+		var out []string
+		for _, item := range rows {
+			out = append(out, item["id"].(string))
+		}
+		return out
+	}
+	detail := nativeBulkRequest(t, app, "GET", "/arcade?id="+id+"&expand=game", token, nil, 200).(map[string]any)
+	if got := ids(gameItems(t, detail)); !slices.Equal(got, want) {
+		t.Errorf("detail order %v, want %v", got, want)
+	}
+	list := nativeBulkRequest(t, app, "GET", "/arcade/games?country=KR,JP&game_series="+series+","+later, token, nil, 200)
+	want = append([]string{firstCountry}, want...)
+	if got := ids(mapSliceFromAny(t, list)); !slices.Equal(got, want) {
+		t.Errorf("list order %v, want %v", got, want)
+	}
+}
 
 func TestListArcadeGames_FiltersByCountrySeriesAndVersion(t *testing.T) {
 	headers := map[string]string{}
@@ -33,7 +75,7 @@ func TestListArcadeGames_FiltersByCountrySeriesAndVersion(t *testing.T) {
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
 
-		token, user := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, user := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 
 		arcadeID, _ = seedArcade(tb, app, user.Id, arcadeSeed{
@@ -154,7 +196,7 @@ func TestListArcadeGames_SortsBySeriesAndRelease(t *testing.T) {
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
 
-		token, user := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, user := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 
 		arcadeAID, _ := seedArcade(tb, app, user.Id, arcadeSeed{

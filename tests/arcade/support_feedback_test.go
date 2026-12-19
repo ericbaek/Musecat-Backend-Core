@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 func TestCreateSupportFeedback_Success(t *testing.T) {
@@ -178,7 +178,7 @@ func TestListSupportFeedback_All(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -233,7 +233,7 @@ func TestListSupportFeedback_FilterByCreatedByAndStatus(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, _ := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -285,9 +285,9 @@ func TestListSupportFeedback_RequiresStrictReviewer(t *testing.T) {
 			expectedContent: []string{`"status":401`},
 		},
 		"contributor": {
-			tags:            []string{"supporter"},
+			tags:            []string{"season_supporter"},
 			expectedStatus:  http.StatusForbidden,
-			expectedContent: []string{`"error":"developer or moderator access required"`},
+			expectedContent: []string{`"error":"admin or moderator access required"`},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestListSupportFeedback_RequiresStrictReviewer(t *testing.T) {
 
 			if tc.tags != nil {
 				scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-					token, _ := createAuthUserWithTags(tb, app, tc.tags)
+					token, _ := createAuthUserWithGrants(tb, app, tc.tags...)
 					headers["Authorization"] = "Bearer " + token
 				}
 			}
@@ -404,7 +404,7 @@ func TestReviewSupportFeedback(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		headers["Content-Type"] = "application/json"
 		_, userA := createAuthUser(tb, app)

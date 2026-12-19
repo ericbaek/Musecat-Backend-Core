@@ -10,6 +10,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 type nativeRouteResult struct {
@@ -45,12 +47,12 @@ func nativeRouteCall(t *testing.T, app *tests.TestApp, method, path, token strin
 
 func TestNativeSharedAccountRoutesMatchWebIdentity(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	staffWeb, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	web, member := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	staffWeb, _ := createAuthUserWithGrants(t, app, "moderator")
+	web, member := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, member)
 	native := session.AccessToken
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Native route auth", Address: "1 Native St", Location: location{Lat: 37.5, Lon: 127}})
-	addOwnedArcade(t, app, member, arcadeID)
+	accessfixture.Own(t, app, member, arcadeID)
 	call := func(method, path, token string, input any) nativeRouteResult {
 		return nativeRouteCall(t, app, method, path, token, input)
 	}
@@ -117,10 +119,10 @@ func TestNativeSharedAccountRoutesFailClosedAndKeepUnselectedScope(t *testing.T)
 	for _, mode := range []string{"invalid", "expired", "revoked", "banned", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, member := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+			web, member := createAuthUser(t, app)
 			service, session := nativeNearbySession(t, app, member)
 			arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Native denied", Address: "2 Native St", Location: location{Lat: 37.5, Lon: 127}})
-			addOwnedArcade(t, app, member, arcadeID)
+			accessfixture.Own(t, app, member, arcadeID)
 			token := session.AccessToken
 			status := 401
 			switch mode {

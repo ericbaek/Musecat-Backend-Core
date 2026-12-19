@@ -13,13 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/coreapp"
-	"github.com/ericbaek/musecat-backend-core/testutil"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/coreapp"
+	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -122,9 +124,9 @@ func TestSubwayMapCreateAuthorization(t *testing.T) {
 	}{
 		{name: "anonymous", auth: false, wantStatus: http.StatusUnauthorized},
 		{name: "contributor", auth: true, wantStatus: http.StatusForbidden},
-		{name: "supporter", tags: []string{"supporter"}, auth: true, wantStatus: http.StatusForbidden},
+		{name: "season_supporter", tags: []string{"season_supporter"}, auth: true, wantStatus: http.StatusForbidden},
 		{name: "moderator", tags: []string{"moderator"}, auth: true, wantStatus: http.StatusCreated},
-		{name: "developer", tags: []string{"developer"}, auth: true, wantStatus: http.StatusCreated},
+		{name: "admin", tags: []string{"admin"}, auth: true, wantStatus: http.StatusCreated},
 	}
 
 	for _, test := range tests {
@@ -271,7 +273,7 @@ func TestSubwayMapMutationValidation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			app := newSubwayTestApp(t)
-			token, _ := createSubwayAuthUser(t, app, []string{"developer"})
+			token, _ := createSubwayAuthUser(t, app, []string{"admin"})
 			body, contentType := buildSubwayMultipart(t, test.fields, test.files)
 			response := subwayRequest(t, app, http.MethodPost, "/subway/map", bytes.NewReader(body), contentType, token)
 			if response.StatusCode != http.StatusBadRequest {
@@ -286,7 +288,7 @@ func TestSubwayMapUpdateAndDeleteAuthorization(t *testing.T) {
 	app := newSubwayTestApp(t)
 
 	record := seedSubwayMap(t, app, "center", "2026-08-24", "lightSVG", "map.svg", svgFixture("map"), nil)
-	token, _ := createSubwayAuthUser(t, app, []string{"supporter"})
+	token, _ := createSubwayAuthUser(t, app, []string{"season_supporter"})
 
 	updateBody, updateType := buildSubwayMultipart(t, []multipartField{{Name: "id", Value: record.Id}}, nil)
 	updateResponse := subwayRequest(t, app, http.MethodPut, "/subway/map", bytes.NewReader(updateBody), updateType, token)
@@ -349,11 +351,11 @@ func createSubwayAuthUser(tb testing.TB, app *tests.TestApp, tags []string) (str
 	unique := time.Now().UnixNano()
 	record.SetEmail(fmt.Sprintf("subway_%d@example.com", unique))
 	record.Set("username", fmt.Sprintf("subway_%d", unique))
-	record.Set("tags", tags)
 	record.SetPassword("secret123")
 	if err := app.Save(record); err != nil {
 		tb.Fatalf("create auth user: %v", err)
 	}
+	accessfixture.Grant(tb, app, record, tags...)
 	token, err := record.NewAuthToken()
 	if err != nil {
 		tb.Fatalf("create auth token: %v", err)
@@ -460,7 +462,7 @@ func pdfFixture() []byte {
 func TestSubwayMapHistory(t *testing.T) {
 	app := newSubwayTestApp(t)
 
-	token, _ := createSubwayAuthUser(t, app, []string{"developer"})
+	token, _ := createSubwayAuthUser(t, app, []string{"admin"})
 
 	seedSubwayMap(t, app, "center", "2026-01-01", "lightSVG", "map.svg", svgFixture("c1"), []string{"v1"})
 	seedSubwayMap(t, app, "center", "2026-06-01", "lightSVG", "map.svg", svgFixture("c2"), []string{"v2"})

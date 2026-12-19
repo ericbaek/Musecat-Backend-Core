@@ -5,22 +5,21 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"net/http"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestUnifiedNotificationsLifecycleAndIsolation(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	actorToken, _ := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	authorToken, author := createAuthUser(t, app)
+	actorToken, _ := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Notification arcade", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	game := seedGameAtomForFlag(t, app, arcadeID)
 	headers := func(token string) map[string]string { return map[string]string{"Authorization": "Bearer " + token} }
 	call := func(method, path, body, token string, want int) map[string]any {

@@ -4,15 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/filesystem"
+
+	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 const maxSupportFeedbackPhotosPerRequest = 3
@@ -104,7 +106,7 @@ func ListSupportFeedback(re *core.RequestEvent) error {
 
 // ListMySupportFeedback ignores client-supplied owner filters.
 func ListMySupportFeedback(re *core.RequestEvent) error {
-	if supportfeedback.IsStaff(re.Auth) && re.Request.URL.Query().Get("arcade") != "" {
+	if access.IsStaff(re.App, re.Auth) && re.Request.URL.Query().Get("arcade") != "" {
 		return listSupportFeedback(re, "")
 	}
 	return listSupportFeedback(re, re.Auth.Id)

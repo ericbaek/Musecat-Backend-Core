@@ -6,27 +6,25 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"io"
 	"mime/multipart"
 	"net/url"
 	"testing"
 
 	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestFeedbackReplyPhotoAttachments(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	otherToken, _ := createAuthUserWithTags(t, app, []string{})
+	authorToken, author := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
+	otherToken, _ := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Photo inquiry", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	// This conversation fixture explicitly enables reception for its official owner.
 	configuredArcade, _ := app.FindRecordById("arcade", arcadeID)
 	configuredArcade.Set("inquiry_settings", map[string]any{"mode": "internal"})
@@ -136,9 +134,6 @@ func TestFeedbackReplyPhotoAttachments(t *testing.T) {
 	if err != nil || len(deliveries) != 1 {
 		t.Fatal("image-only reply push not queued", err)
 	}
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	call("GET", path, "", ownerToken, 404)
 }

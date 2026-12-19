@@ -1,21 +1,21 @@
 package messaging
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/awards"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 func loadParties(app core.App, ids []Identity) (map[string]Party, error) {
@@ -34,10 +34,14 @@ func loadParties(app core.App, ids []Identity) (map[string]Party, error) {
 		} else if p.Type == "arcade" {
 			arcades = append(arcades, p.ID)
 		} else if p.Type == "team" {
-			out[p.Type+":"+p.ID] = Party{Type: p.Type, ID: p.ID, Name: "뮤즈캣 팀", RoleTags: []string{"staff"}}
+			out[p.Type+":"+p.ID] = Party{Type: p.Type, ID: p.ID, Name: "뮤즈캣 팀", staff: true, RoleTags: []string{"staff"}}
 		}
 	}
 	if len(users) > 0 {
+		labels, err := access.DisplayRolesForUsers(app, users)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := app.FindRecordsByIds("user", users)
 		if err != nil {
 			return nil, err
@@ -48,12 +52,8 @@ func loadParties(app core.App, ids []Identity) (map[string]Party, error) {
 			if r.GetBool("withdrawn") {
 				p.Name = "탈퇴한 사용자"
 			} else {
-				p.RoleTags = append([]string{}, r.GetStringSlice("tags")...)
-				for _, tag := range r.GetStringSlice("tag") {
-					if !slices.Contains(p.RoleTags, tag) {
-						p.RoleTags = append(p.RoleTags, tag)
-					}
-				}
+				p.RoleTags = labels[r.Id].Tags
+				p.staff = labels[r.Id].Staff
 				p.NameBadges = awards.StoredNameBadges(r)
 			}
 			out["user:"+r.Id] = p
@@ -146,7 +146,7 @@ func Get(app core.App, user, id string) (Summary, error) {
 	return GetFor(app, Principal{UserID: user}, id)
 }
 func GetFor(app core.App, viewer Principal, id string) (Summary, error) {
-	c, u, err := access(app, viewer, id)
+	c, u, err := openConversation(app, viewer, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -161,12 +161,8 @@ func allowedSQL(p *participant) (string, dbx.Params) {
 		return "c.kind='inquiry' AND EXISTS(SELECT 1 FROM messaging_inquiry i WHERE i.conversation=c.id AND i.requester_type='guest' AND i.requester={:user} AND i.guest_key_hash={:guest})", dbx.Params{"user": p.ID, "guest": p.guestHash}
 	}
 	u := p.User
-	owns := []string{}
-	if slices.Contains(u.GetStringSlice("tags"), "arcade_owner") || slices.Contains(u.GetStringSlice("tag"), "arcade_owner") {
-		owns = u.GetStringSlice("owns")
-	}
-	raw, _ := json.Marshal(owns)
-	return `(c.kind='dm' AND EXISTS(SELECT 1 FROM messaging_party p WHERE p.conversation=c.id AND p.party_type='user' AND p.party_id={:user})) OR (c.kind='inquiry' AND EXISTS(SELECT 1 FROM messaging_inquiry i WHERE i.conversation=c.id AND (i.requester={:user} OR {:staff}=1 OR (i.inbox_type='arcade' AND i.inbox_id IN (SELECT value FROM json_each({:owns})) AND EXISTS(SELECT 1 FROM arcade a WHERE a.id=i.inbox_id)))))`, dbx.Params{"user": u.Id, "staff": supportfeedback.IsStaff(u), "owns": string(raw)}
+	raw, _ := json.Marshal(p.grants.OwnedArcades)
+	return `(c.kind='dm' AND EXISTS(SELECT 1 FROM messaging_party p WHERE p.conversation=c.id AND p.party_type='user' AND p.party_id={:user})) OR (c.kind='inquiry' AND EXISTS(SELECT 1 FROM messaging_inquiry i WHERE i.conversation=c.id AND (i.requester={:user} OR {:staff}=1 OR (i.inbox_type='arcade' AND i.inbox_id IN (SELECT value FROM json_each({:owns})) AND EXISTS(SELECT 1 FROM arcade a WHERE a.id=i.inbox_id)))))`, dbx.Params{"user": u.Id, "staff": p.grants.Staff(), "owns": string(raw)}
 }
 func ListConversations(app core.App, user string, q url.Values) (List, error) {
 	return ListFor(app, Principal{UserID: user}, q)
@@ -366,52 +362,23 @@ func summaries(app core.App, u *participant, rows []*core.Record) ([]Summary, er
 		ID    string `db:"id"`
 		Email string `db:"email"`
 	}
-	err = app.DB().NewQuery(`SELECT u.id,u.email FROM user u LEFT JOIN messaging_preference p ON p.user=u.id WHERE (p.id IS NULL OR p.receive='everyone') AND u.id IN (SELECT value FROM json_each({:peers})) AND u.withdrawn=false AND NOT EXISTS(SELECT 1 FROM messaging_block b WHERE (b.user={:u} AND b.blocked_user=u.id) OR (b.user=u.id AND b.blocked_user={:u})) AND NOT EXISTS(SELECT 1 FROM user_ban b WHERE b.id=u.id AND (b.until='' OR b.until>strftime('%Y-%m-%d %H:%M:%fZ','now')))`).Bind(dbx.Params{"peers": string(peerRaw), "u": u.ID}).All(&eligible)
+	err = app.DB().NewQuery(`SELECT u.id,u.email FROM user u LEFT JOIN messaging_preference p ON p.user=u.id WHERE (p.id IS NULL OR p.receive='everyone') AND u.id IN (SELECT value FROM json_each({:peers})) AND u.withdrawn=false AND NOT EXISTS(SELECT 1 FROM messaging_block b WHERE (b.user={:u} AND b.blocked_user=u.id) OR (b.user=u.id AND b.blocked_user={:u}))`).Bind(dbx.Params{"peers": string(peerRaw), "u": u.ID}).All(&eligible)
 	if err != nil {
 		return nil, err
 	}
-	can := map[string]bool{}
-	hashes := []string{}
-	userHash := map[string]string{}
-	for _, p := range eligible {
-		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(p.Email))))
-		hash := hex.EncodeToString(sum[:])
-		hashes = append(hashes, hash)
-		userHash[p.ID] = hash
+	emails := make(map[string]string, len(eligible))
+	for _, peer := range eligible {
+		emails[peer.ID] = peer.Email
 	}
-	hashJSON, _ := json.Marshal(hashes)
-	var banned []struct {
-		Hash string `db:"hashed_email"`
-	}
-	err = app.DB().NewQuery("SELECT hashed_email FROM user_ban WHERE hashed_email IN (SELECT value FROM json_each({:hashes})) AND (until='' OR until>strftime('%Y-%m-%d %H:%M:%fZ','now'))").Bind(dbx.Params{"hashes": string(hashJSON)}).All(&banned)
+	banned, err := access.BannedAccounts(app, emails, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	blockedHashes := map[string]bool{}
-	for _, b := range banned {
-		blockedHashes[b.Hash] = true
-	}
-	for _, p := range eligible {
-		can[p.ID] = !blockedHashes[userHash[p.ID]]
+	can := make(map[string]bool, len(eligible))
+	for _, peer := range eligible {
+		can[peer.ID] = !banned[peer.ID]
 	}
 
-	// Resolve arcade existence once for official-owner policy, including dual-role requesters.
-	arcadeIDs := []string{}
-	for _, q := range qs {
-		if q.GetString("inbox_type") == "arcade" {
-			arcadeIDs = append(arcadeIDs, q.GetString("inbox_id"))
-		}
-	}
-	arcades := map[string]*core.Record{}
-	if len(arcadeIDs) > 0 {
-		current, e := app.FindRecordsByIds("arcade", arcadeIDs)
-		if e != nil {
-			return nil, e
-		}
-		for _, a := range current {
-			arcades[a.Id] = a
-		}
-	}
 	out := []Summary{}
 	for _, c := range rows {
 		s := Summary{ID: c.Id, Kind: c.GetString("kind"), LatestSequence: c.GetInt("last_sequence"), CreatedAt: c.GetString("created"), UnreadCount: unread[c.Id], LastReadSequence: reads[c.Id], AllowedSenderIdentities: []Identity{}, AllowedStatusTransitions: []string{}}
@@ -448,7 +415,7 @@ func summaries(app core.App, u *participant, rows []*core.Record) ([]Summary, er
 			if id := q.GetString("legacy_feedback_id"); id != "" {
 				s.LegacyFeedbackID = ptr(id)
 			}
-			permissions := inquiryPolicy(u, q, supportfeedback.IsStaff(u.User) || (q.GetString("inbox_type") == "arcade" && arcadereport.CanManage(u.User, arcades[q.GetString("inbox_id")])))
+			permissions := inquiryPolicy(u, q, u.responds(q))
 			s.AllowedSenderIdentities = permissions.identities
 			s.AllowedStatusTransitions = permissions.statuses
 			s.CanSend = len(permissions.identities) > 0
@@ -469,7 +436,7 @@ func History(app core.App, user, id string, before, after, limit int) (MessagePa
 }
 func HistoryFor(app core.App, viewer Principal, id string, before, after, limit int) (MessagePage, error) {
 	out := MessagePage{Items: []Message{}}
-	c, viewerParticipant, err := access(app, viewer, id)
+	c, viewerParticipant, err := openConversation(app, viewer, id)
 	if err != nil {
 		return out, err
 	}
@@ -483,7 +450,7 @@ func HistoryFor(app core.App, viewer Principal, id string, before, after, limit 
 		if e != nil {
 			return out, e
 		}
-		internal = Responder(app, viewerParticipant.User, q)
+		internal = viewerParticipant.responds(q)
 		if canRestartBot(c, q) {
 			restartMessage = c.GetString("last_message")
 		}

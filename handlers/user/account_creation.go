@@ -8,9 +8,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
 // CreateTestAccount creates an ordinary account and its profile atomically.
@@ -23,25 +26,28 @@ func CreateArcadeAccount(re *core.RequestEvent) error {
 	return createManagedAccount(re, true)
 }
 
-func createManagedAccount(re *core.RequestEvent, official bool) error {
-	allowed, err := HasActiveStaffAccess(re.App, re.Auth)
-	if official && !allowed && err == nil && re.Auth != nil && re.Auth.Collection().Name == CollectionUser {
-		for _, tag := range re.Auth.GetStringSlice("tags") {
-			if strings.EqualFold(strings.TrimSpace(tag), "designer") {
-				_, code, restrictionErr := checkAccountRestrictionWithBan(re.App, re.Auth, userBanNow())
-				allowed, err = code == "", restrictionErr
-				break
-			}
-		}
+func canCreateAccount(app core.App, user *core.Record, official bool) (bool, error) {
+	viewer, err := access.ActiveViewer(app, user)
+	if err != nil || viewer == nil {
+		return false, err
 	}
+	a, err := roles.Load(app, viewer)
+	if official {
+		return a.CanCreateArcadeAccount(), err
+	}
+	return a.Staff(), err
+}
+
+func createManagedAccount(re *core.RequestEvent, official bool) error {
+	allowed, err := canCreateAccount(re.App, re.Auth, official)
 	if err != nil {
 		return re.JSON(502, map[string]any{"error": "failed to verify staff access"})
 	}
 	if !allowed {
 		if official {
-			return re.JSON(403, map[string]any{"error": "developer, moderator or designer access required"})
+			return re.JSON(403, map[string]any{"error": "admin, moderator or designer access required"})
 		}
-		return re.JSON(403, map[string]any{"error": "developer or moderator access required"})
+		return re.JSON(403, map[string]any{"error": "admin or moderator access required"})
 	}
 	var input struct {
 		Email    string `json:"email"`
@@ -72,10 +78,18 @@ func createManagedAccount(re *core.RequestEvent, official bool) error {
 	if official && input.ArcadeID == "" {
 		return re.JSON(400, map[string]any{"error": "arcadeId is required", "code": "invalid_input"})
 	}
+	denied := errors.New("account creation denied")
 	duplicate := errors.New("duplicate identity")
 	arcadeNotFound := errors.New("arcade not found")
 	var result map[string]string
 	err = re.App.RunInTransaction(func(app core.App) error {
+		allowed, err := canCreateAccount(app, re.Auth, official)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return denied
+		}
 		if official {
 			arcade, err := app.FindRecordById("arcade", input.ArcadeID)
 			if isNotFoundError(err) || (err == nil && !arcade.GetBool("public")) {
@@ -100,10 +114,6 @@ func createManagedAccount(re *core.RequestEvent, official bool) error {
 		account.SetEmail(input.Email)
 		account.SetPassword(input.Password)
 		account.Set("username", input.Username)
-		if official {
-			account.Set("tags", []string{"arcade_owner"})
-			account.Set("owns", []string{input.ArcadeID})
-		}
 		if err := app.Save(account); err != nil {
 			if isTestAccountIdentityUniqueConstraintError(err) {
 				return duplicate
@@ -111,6 +121,9 @@ func createManagedAccount(re *core.RequestEvent, official bool) error {
 			return err
 		}
 		if official {
+			if err := roles.AddOwnerTx(app, account.Id, input.ArcadeID, re.Auth.Id); err != nil {
+				return err
+			}
 			if err := usernotification.EnsureArcadeSetupNoticeTx(app, account); err != nil {
 				return err
 			}
@@ -138,6 +151,9 @@ func createManagedAccount(re *core.RequestEvent, official bool) error {
 		}
 		return nil
 	})
+	if errors.Is(err, denied) {
+		return re.ForbiddenError("Account creation denied.", nil)
+	}
 	if errors.Is(err, arcadeNotFound) {
 		return re.JSON(404, map[string]any{"error": "public arcade not found", "code": "arcade_not_found"})
 	}

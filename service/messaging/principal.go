@@ -5,9 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 )
 
 // Principal is supplied by the authenticated transport, never by a message body.
@@ -22,6 +24,7 @@ type participant struct {
 	Kind      string
 	User      *core.Record
 	guestHash string
+	grants    roles.Assignments
 }
 
 func (p Principal) resolve(app core.App) (*participant, error) {
@@ -30,7 +33,11 @@ func (p Principal) resolve(app core.App) (*participant, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &participant{ID: u.Id, Kind: "user", User: u}, nil
+		grants, err := roles.Load(app, u)
+		if err != nil {
+			return nil, err
+		}
+		return &participant{ID: u.Id, Kind: "user", User: u, grants: grants}, nil
 	}
 	hash := supportfeedback.GuestKeyHash(p.GuestKey)
 	if p.UserID != "" || hash == "" {
