@@ -530,6 +530,10 @@ no dated compatible version follow dated cabinets, then localized name and ID
 break ties. The protected catalog management response orders its cabinets by
 the same active compatibility rule.
 
+Fresh Core bootstrap persists `game_series.alias_of` as an optional single
+self-reference, matching the catalog metadata stored by Full. Reapplying the
+bootstrap preserves the relation and existing series IDs.
+
 Both the public catalog and protected management catalog omit version records
 with a non-empty `alias_of`. These source IDs remain stored for immutable
 historical game revisions but are not selectable versions for editing, bulk

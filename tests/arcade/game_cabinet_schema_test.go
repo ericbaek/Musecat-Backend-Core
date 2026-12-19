@@ -71,6 +71,32 @@ func TestGameCabinetSchema(t *testing.T) {
 	}
 }
 
+func TestCatalogSeriesEditPreservesAliasMetadata(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
+	canonical := seedGameSeries(t, app, 10, "Canonical")
+	historical := seedGameSeries(t, app, 11, "Historical")
+	alias, err := app.FindRecordById("game_series", historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias.Set("alias_of", canonical)
+	if err := app.Save(alias); err != nil {
+		t.Fatal(err)
+	}
+	receipt := nativeBulkRequest(t, app, "PUT", "/moderation/game/catalog", token, map[string]any{
+		"id": historical, "entity": "series", "operation_id": catalogOperation(), "expected_revision": 1,
+		"reason": "Correct the catalog display name",
+		"values": map[string]any{"series_number": 11, "en": "Revised", "kr": "수정", "jp": "変更"},
+	}, 200).(map[string]any)
+	change := receipt["change"].(map[string]any)
+	for _, snapshot := range []any{receipt["item"], change["before"], change["after"]} {
+		if snapshot.(map[string]any)["alias_of"] != canonical {
+			t.Fatal("catalog mutation lost its series alias in the receipt or audit")
+		}
+	}
+}
+
 func TestGameCabinetSchemaRevisionUniqueness(t *testing.T) {
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedArcade(t, app, "", arcadeSeed{Name: "Cabinet schema", Address: "Schema street", Location: location{Lat: 37.5, Lon: 127.0}})
