@@ -80,6 +80,10 @@ same byte ceiling before parsing the body. Creation includes `created` and
 `updated` timestamps, matching the feedback mapper. Raw collection capacity is
 not the public upload contract. The strict reviewer-only GET queue is unchanged.
 
+## Nickname badge eligibility
+
+Only roles, profile countries and at most one supporter badge can be displayed. Season medals, milestones and feats are collection-only. Season supporter trophies are selectable and visible only while their perks are active, ending at the start of the second subsequent half-year in KST. Expiry affects automatic and manual display, including cached lists, but preserves collection history. Founding supporter badges remain wearable after benefits expire.
+
 ## Supporter application review
 
 `GET /moderation/supporter/requests`, `GET /moderation/supporter/request?id=...`,

@@ -368,25 +368,34 @@ func TestNameBadges(t *testing.T) {
 		t.Fatalf("BadgeCount = %d, want 4", n)
 	}
 
-	// Picks: any owned badge, up to three, in the chosen order.
+	// Collection items stay earned but cannot be picked.
 	user, _ := app.FindRecordById("user", fan.Id)
 	state, err := awards.LoadNameBadgeState(app, user, now)
 	if err != nil || !state.Auto {
 		t.Fatalf("state = %+v, %v", state, err)
 	}
-	var medal, founding string
+	medal := award(t, app, fan.Id, "season_archive", awards.SeasonAt(now).ID).Id
+	var trophy, founding string
 	for _, b := range state.Candidates {
 		switch b.Kind {
-		case awards.BadgeSeason:
-			medal = b.ID
+		case awards.BadgeSeasonSup:
+			trophy = b.ID
+		case awards.BadgeSeason, awards.BadgeFeat, awards.BadgeMilestone:
+			t.Fatalf("collection candidate %+v", b)
 		case awards.BadgeFounding:
 			founding = b.ID
 		}
 	}
-	if err := awards.SaveNamePicks(app, user, []string{medal, founding}, now); err != nil {
+	if err := awards.SaveNamePicks(app, user, []string{medal}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
+		t.Fatalf("medal: %v", err)
+	}
+	if err := awards.SaveNamePicks(app, user, []string{trophy, founding}, now); !errors.Is(err, awards.ErrTooManyNameBadges) {
+		t.Fatalf("two supporters: %v", err)
+	}
+	if err := awards.SaveNamePicks(app, user, []string{founding}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[season:archive:gold founding_supporter]" {
+	if got := badgeKinds(nameBadges(t, app, fan.Id)); fmt.Sprint(got) != "[founding_supporter]" {
 		t.Fatalf("picked = %v", got)
 	}
 	if err := awards.SaveNamePicks(app, user, []string{"someone-elses"}, now); !errors.Is(err, awards.ErrUnknownNameBadge) {
@@ -640,18 +649,22 @@ func TestFeats(t *testing.T) {
 		t.Fatal("second visitor is not a first step")
 	}
 	// first_step is hidden and tiered: its earned badge must not tell the steps.
-	rec, err := app.FindRecordById("user", user.Id)
+	earned, err := awards.EarnedBetween(app, user.Id, time.Time{}, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := awards.LoadNameBadgeState(app, rec, awards.LaunchAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, b := range state.Candidates {
-		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" && (b.Step != 1 || b.Metal != "bronze") {
-			t.Fatalf("earned hidden feat badge must name its step: %+v", b)
+	found := false
+	for _, v := range earned {
+		b := v.Badge
+		if b.Kind == awards.BadgeFeat && b.Domain == "first_step" {
+			found = true
+			if b.Step != 1 || b.Metal != "bronze" {
+				t.Fatalf("earned hidden feat badge must name its step: %+v", b)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("missing first step")
 	}
 	// Only hidden feats someone holds are discovered.
 	got := strings.Join(awards.DiscoveredFeats(app), ",")
@@ -750,22 +763,19 @@ func TestTieredAndCalendarFeats(t *testing.T) {
 	if tier("border") != 2 || tier("xmas") != 1 {
 		t.Fatalf("border %d xmas %d", tier("border"), tier("xmas"))
 	}
-	rec, err := app.FindRecordById("user", user.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := awards.LoadNameBadgeState(app, rec, awards.LaunchAt)
+	earned, err := awards.EarnedBetween(app, user.Id, time.Time{}, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
-	for _, b := range state.Candidates {
+	for _, v := range earned {
+		b := v.Badge
 		if b.Kind == awards.BadgeFeat && b.Domain == "border" {
 			found = b.Metal == "silver" && b.Step == 3
 		}
 	}
 	if !found {
-		t.Fatalf("border badge should be silver at 3 countries: %+v", state.Candidates)
+		t.Fatalf("border badge should be silver at 3 countries: %+v", earned)
 	}
 
 	raw, err := json.Marshal(awards.Feats)
