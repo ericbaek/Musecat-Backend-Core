@@ -1012,3 +1012,24 @@ func TestBreakdownSeriesFeats(t *testing.T) {
 		}
 	}
 }
+
+func TestYeppiSpiritCheckIn(t *testing.T) {
+	app := testutil.NewTestApp(t)
+	user := newUser(t, app, nil, 30)
+	check := func(want bool) {
+		t.Helper()
+		if _, err := awards.Evaluate(app, user.Id, awards.LaunchAt, false); err != nil {
+			t.Fatal(err)
+		}
+		if got := award(t, app, user.Id, "feat_yeppi_spirit", "") != nil; got != want {
+			t.Fatalf("yeppi spirit earned = %v, want %v", got, want)
+		}
+	}
+	grant(t, app, user.Id, xp.CheckInKind("2026-12-17"), 1)
+	grant(t, app, user.Id, xp.CheckInKind("2026-12-19"), 1)
+	check(false)
+	grant(t, app, user.Id, xp.CheckInKind("2026-12-18"), 1)
+	check(true)
+	grant(t, app, user.Id, xp.CheckInKind("2027-12-18"), 1)
+	check(true)
+}

@@ -88,6 +88,7 @@ var Feats = []Feat{
 	{Key: featPrefix + "leap", Hidden: true, Steps: once, value: single((*featContext).leapDay)},
 	{Key: featPrefix + "april_fools", Hidden: true, Steps: once, value: single((*featContext).aprilFoolsEdit)},
 	{Key: featPrefix + "jackpot", Hidden: true, Steps: once, value: single((*featContext).jackpot)},
+	{Key: featPrefix + "yeppi_spirit", Hidden: true, Steps: once, value: single((*featContext).yeppiSpirit)},
 	{Key: featPrefix + "sdvx_knob", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("sound voltex") })},
 	{Key: featPrefix + "maimai_washer", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("maimai") })},
 	{Key: featPrefix + "taiko_drum", Hidden: true, Steps: once, value: single(func(c *featContext) bool { return c.breakdownOn("taiko") })},
@@ -597,6 +598,10 @@ func (c *featContext) reportedSeries() []string {
 
 func (c *featContext) yearStreak() bool {
 	return c.sum != nil && c.sum.Lifetime["attendance_streak"] >= featStreakDays
+}
+
+func (c *featContext) yeppiSpirit() bool {
+	return c.sum != nil && c.sum.yeppiVisit
 }
 
 func (c *featContext) jackpot() bool {
