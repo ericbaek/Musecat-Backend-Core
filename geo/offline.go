@@ -278,21 +278,32 @@ func (r *OfflineResolver) resolve(lat, lon float64, allowCountryMiss bool) (Offl
 			country = append(country, feature)
 		}
 	}
-	if len(country) == 0 {
+	coastal := len(country) == 0
+	if coastal {
 		for _, feature := range r.countries {
 			if feature.exteriorDistanceMeters(lat, lon) <= 1000 {
 				country = append(country, feature)
 			}
 		}
 	}
-	if len(country) != 1 && !(allowCountryMiss && len(country) == 0) {
-		return OfflineResult{}, fmt.Errorf("offline country boundary matched %d features", len(country))
-	}
 	timezone := []boundaryFeature{}
 	for _, feature := range r.timezones {
 		if feature.contains(lat, lon) {
 			timezone = append(timezone, feature)
 		}
+	}
+	// On reclaimed land near Zhuhai the simplified coastline may miss both
+	// countries. Only break this specific proximity tie with an exact zone.
+	if coastal && len(country) == 2 && len(timezone) == 1 && timezone[0].Timezone == "Asia/Shanghai" {
+		switch {
+		case country[0].Country == "CN" && country[1].Country == "MO":
+			country = country[:1]
+		case country[1].Country == "CN" && country[0].Country == "MO":
+			country = country[1:]
+		}
+	}
+	if len(country) != 1 && !(allowCountryMiss && len(country) == 0) {
+		return OfflineResult{}, fmt.Errorf("offline country boundary matched %d features", len(country))
 	}
 	// Xinjiang has overlapping civil and local clocks. Use China's national
 	// clock for venue schedules only for this exact, confirmed CN overlap.

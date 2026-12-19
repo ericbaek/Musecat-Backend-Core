@@ -14,3 +14,22 @@ func TestXinjiangNationalTime(t *testing.T) {
 		}
 	}
 }
+
+func TestZhuhaiCoastAndMacau(t *testing.T) {
+	r, err := LoadEmbeddedResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		lat, lon      float64
+		country, zone string
+	}{
+		{22.177904, 113.518236, "CN", "Asia/Shanghai"},
+		{22.193, 113.541, "MO", "Asia/Macau"},
+	} {
+		got, err := r.Resolve(tc.lat, tc.lon)
+		if err != nil || got.Country != tc.country || got.Timezone != tc.zone {
+			t.Errorf("%v: %+v %v", tc, got, err)
+		}
+	}
+}
