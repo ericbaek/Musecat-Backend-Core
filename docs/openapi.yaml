@@ -8282,6 +8282,9 @@ paths:
         management rights. Community comments, replies and verified post-body
         user mentions apply to all seven flairs. Only achievements notify for
         likes, which never push. Grouping precedes pagination and unread counting.
+        Community titles use the localized current flair, including distinct
+        tip and news labels. Unknown or missing flairs use the localized Feed
+        title. Community notices omit post titles, post bodies and comment text.
         Replies point to the exact reply, and comments and replies use a
         ten-minute per-post/device push cooldown. The durable arcade_setup
         notice remains visible to current active exact arcade_owner accounts

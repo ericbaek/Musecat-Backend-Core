@@ -169,15 +169,34 @@ func communityItem(app core.App, row *core.Record, locale string) map[string]any
 	return map[string]any{"groupKey": kind + ":" + row.GetString("community_post") + ":" + row.GetString("community_thread"), "id": row.Id, "kind": kind, "read": row.GetBool("read"), "created": row.GetString("created"), "title": title, "message": strings.TrimSpace(message), "arcadeName": "", "gameName": "", "reaction": "", "url": link}
 }
 
+// Use the stored flair label even when the feed groups tips and news together.
+func feedNotificationTitles(flair string) (ko, en, ja string) {
+	switch flair {
+	case "chitchat":
+		return "잡담", "Chat", "雑談"
+	case "news":
+		return "소식", "News", "ニュース"
+	case "tip":
+		return "팁", "Tip", "攻略"
+	case "event":
+		return "모집·이벤트", "Meetups & events", "募集・イベント"
+	case "art":
+		return "창작", "Creation", "創作"
+	default:
+		return "피드", "Feed", "フィード"
+	}
+}
+
 func communityText(flair, kind, name, locale string, total int) (string, string) {
 	if flair == "achievement" {
 		return achievementText(kind, name, locale, total)
 	}
 	question := flair == "question"
+	ko, en, ja := feedNotificationTitles(flair)
 	var title, message, unit string
 	switch locale {
 	case "en":
-		title, message, unit = "Feed", name+" commented on your post.", "comments"
+		title, message, unit = en, name+" commented on your post.", "comments"
 		if question {
 			title, message, unit = "Question", name+" answered your question.", "answers"
 		}
@@ -194,7 +213,7 @@ func communityText(flair, kind, name, locale string, total int) (string, string)
 			message += fmt.Sprintf(" (%d %s)", total, unit)
 		}
 	case "ja":
-		title, message, unit = "フィード", name+"さんが投稿にコメントしました。", "コメント"
+		title, message, unit = ja, name+"さんが投稿にコメントしました。", "コメント"
 		if question {
 			title, message, unit = "質問", name+"さんが質問に回答しました。", "回答"
 		}
@@ -211,7 +230,7 @@ func communityText(flair, kind, name, locale string, total int) (string, string)
 			message += fmt.Sprintf("（%s%d件）", unit, total)
 		}
 	default:
-		title, message, unit = "피드", name+"님이 내 글에 댓글을 남겼습니다.", "댓글"
+		title, message, unit = ko, name+"님이 내 글에 댓글을 남겼습니다.", "댓글"
 		if question {
 			title, message, unit = "질문", name+"님이 내 질문에 답변을 남겼습니다.", "답변"
 		}

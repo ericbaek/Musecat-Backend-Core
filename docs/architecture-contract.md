@@ -1504,10 +1504,13 @@ Queued delivery checks the current stored read state even if a worker loaded
 the event before another session acknowledged it.
 
 The server localizes `title`, `message` and group counts in Korean, English and
-Japanese using the current post flair. Questions describe answers, achievements
-retain their existing copy, and the other flairs share feed copy. Notification
-payloads contain no post or comment body. This scope leaves achievement XP,
-activity totals, arcade history and report/DM preferences unchanged.
+Japanese using the current post flair. Questions describe answers and achievements
+retain their existing copy. Other flairs share the same message and use the
+localized flair label as the title. Tips and news have distinct titles even
+under the combined `info` filter. Missing or unknown flairs fall back to the
+localized Feed title. Community notifications omit the original post title,
+post body and comment text. Achievement XP, activity totals, arcade history
+and report/DM preferences remain unchanged.
 
 Full reuses its existing retry/expiry/device pipeline: the first unseen comment
 push is immediate, then each recipient/post/device has a ten-minute cooldown

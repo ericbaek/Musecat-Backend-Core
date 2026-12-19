@@ -103,6 +103,34 @@ func TestFeedNotificationRecipientsAndLinks(t *testing.T) {
 	}
 }
 
+func TestFeedNotificationSameActorDifferentTopics(t *testing.T) {
+	app := newCommunityNotificationApp(t)
+	defer app.Cleanup()
+	ownerToken, _ := createCommunityUser(t, app)
+	writerToken, writer := createCommunityUser(t, app)
+	wantByGroup := map[string]string{}
+	for flair, title := range map[string]string{"tip": "팁", "news": "소식"} {
+		body := fmt.Sprintf(`{"flair":%q,"title":"source-title","body":"source-body"}`, flair)
+		post := decodeBody(t, communityRequest(t, app, "POST", "/community/post", body, ownerToken))
+		id := post["id"].(string)
+		socialCreate(t, app, writerToken, id, "", "", "source-comment")
+		wantByGroup["community_comment:"+id+":"] = title
+	}
+	for _, raw := range feedInbox(t, app, ownerToken, "ko", 2, 2) {
+		item := raw.(map[string]any)
+		group := item["groupKey"].(string)
+		title, ok := wantByGroup[group]
+		if !ok || item["title"] != title || item["message"] != writer.GetString("username")+"님이 내 글에 댓글을 남겼습니다." {
+			t.Fatalf("wrong post group or copy: %#v", item)
+		}
+		delete(wantByGroup, group)
+		encoded, err := json.Marshal(item)
+		if err != nil || strings.Contains(string(encoded), "source-") {
+			t.Fatalf("notification exposed source text: %s (%v)", encoded, err)
+		}
+	}
+}
+
 func TestFeedNotificationLocalizedGroupsAndRetraction(t *testing.T) {
 	app := newCommunityNotificationApp(t)
 	defer app.Cleanup()
@@ -150,10 +178,21 @@ func TestFeedNotificationLocalizedGroupsAndRetraction(t *testing.T) {
 	check("ko", "질문", "님이 내 질문에 답변을 남겼습니다. (답변 2개)", "님이 내 댓글에 답글을 남겼습니다. (답글 2개)", "님이 질문에서 나를 언급했습니다.")
 	check("en", "Question", " answered your question. (2 answers)", " replied to your comment. (2 replies)", " mentioned you in a question.")
 	check("ja", "質問", "さんが質問に回答しました。（回答2件）", "さんがコメントに返信しました。（返信2件）", "さんが質問であなたをメンションしました。")
-	expectSocialStatus(t, app, "PUT", "/community/post?id="+id, feedPostBody(t, "news", other), ownerToken, 200)
-	check("ko", "피드", "님이 내 글에 댓글을 남겼습니다. (댓글 2개)", "님이 내 댓글에 답글을 남겼습니다. (답글 2개)", "님이 글에서 나를 언급했습니다.")
-	check("en", "Feed", " commented on your post. (2 comments)", " replied to your comment. (2 replies)", " mentioned you in a post.")
-	check("ja", "フィード", "さんが投稿にコメントしました。（コメント2件）", "さんがコメントに返信しました。（返信2件）", "さんが投稿であなたをメンションしました。")
+	for _, topic := range []struct{ flair, ko, en, ja string }{
+		{"chitchat", "잡담", "Chat", "雑談"},
+		{"news", "소식", "News", "ニュース"},
+		{"tip", "팁", "Tip", "攻略"},
+		{"event", "모집·이벤트", "Meetups & events", "募集・イベント"},
+		{"art", "창작", "Creation", "創作"},
+	} {
+		expectSocialStatus(t, app, "PUT", "/community/post?id="+id, feedPostBody(t, topic.flair, other), ownerToken, 200)
+		check("ko", topic.ko, "님이 내 글에 댓글을 남겼습니다. (댓글 2개)", "님이 내 댓글에 답글을 남겼습니다. (답글 2개)", "님이 글에서 나를 언급했습니다.")
+		check("en", topic.en, " commented on your post. (2 comments)", " replied to your comment. (2 replies)", " mentioned you in a post.")
+		check("ja", topic.ja, "さんが投稿にコメントしました。（コメント2件）", "さんがコメントに返信しました。（返信2件）", "さんが投稿であなたをメンションしました。")
+	}
+	if n, err := app.CountRecords(usernotification.Deliveries); err != nil || n != 5 {
+		t.Fatalf("flair edits changed queued deliveries: %d (%v)", n, err)
+	}
 	deliverable := func(user *core.Record, want bool) {
 		t.Helper()
 		for _, n := range mustCommunityNotices(t, app, user.Id) {
