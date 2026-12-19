@@ -121,6 +121,10 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
 
 - List reads accept repeated `game_series` IDs and apply their union before
   counting and pagination. Omitted filters include all active posts.
+  Only `GET /community/posts` accepts `flair=info`. It selects active `tip` and
+  `news` posts together before sorting, counting, pagination and game facets.
+  The two individual filters still work. Each post keeps its original ID and
+  stored flair. POST and PUT reject `info` with 400.
 - Phase one labels originals as Korean (`ko-KR`) and assumes Korean authors;
   it does not reject Latin-only game or venue names. Active authenticated users
   may publish, and active posts are publicly readable immediately after persistence.
@@ -157,8 +161,11 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   may include an operator-maintained Musecat glossary.
 
 Community achievement posts require a valid game series and at least one attached
-photo; their body is optional. Other flairs still require a nonblank body. Updates
-validate the final retained/uploaded photo set inside the author transaction.
+photo. The body is optional. Other flairs require a nonblank body and allow
+an omitted or empty `game_series` on creation and edit. Either clears the game
+on edit. Untagged posts return `game_series: ""`, contribute no game facet
+and match only lists with no game filter. An empty game query value returns 400.
+Updates validate the final retained/uploaded photo set inside the author transaction.
 Optional `photo_order` selects retained filenames or upload indices in final order;
 omission retains the legacy append behavior. Invalid, duplicate, foreign, omitted
 upload references or a photo-less achievement return 400 without changing the post.
@@ -1477,18 +1484,33 @@ duplicates omit the field. Reads, edits and deletes never include feedback. Cont
 XP, notification records and required state commit or roll back together; no external
 notification delivery occurs in that transaction.
 
-## Achievement notifications
+## Community notifications
 
 Community mutations reuse `user_notification` and its device outbox atomically.
-`community_like` events are unique per recipient/post/actor, never enqueue device
-push, and survive unlike/re-like without resetting read state. Only active likes
-appear. Top-level comments notify the achievement author; replies notify the
-specific `reply_to` comment author. Self events and withdrawn recipients are excluded.
-`community_comment` groups by recipient/post; `community_reply` additionally groups
+All seven post flairs support comments, replies and verified user mentions in
+the post body. Top-level comments notify the post author. Replies notify
+the author of the exact `reply_to` comment, including replies to another reply.
+Self events and withdrawn recipients are excluded. Only achievement posts
+generate `community_like` events. They are unique per recipient/post/actor,
+never enqueue device push, and survive unlike/re-like without resetting read
+state. Likes appear only while active on a current achievement.
+
+`community_comment` groups by recipient and post. `community_reply` also groups
 by the replied-to comment. Latest live event selection happens before pagination
 and unread counting. Read acknowledges only that group's events through the
 selected event, preserving newer arrivals. `groupKey` is stable across new events.
 Retracted posts/comments disappear from inbox and queued delivery eligibility.
+Queued delivery checks the current stored read state even if a worker loaded
+the event before another session acknowledged it.
+
+The server localizes `title`, `message` and group counts in Korean, English and
+Japanese using the current post flair. Questions describe answers and achievements
+retain their existing copy. Other flairs share the same message and use the
+localized flair label as the title. Tips and news have distinct titles even
+under the combined `info` filter. Missing or unknown flairs fall back to the
+localized Feed title. Community notifications omit the original post title,
+post body and comment text. Achievement XP, activity totals, arcade history
+and report/DM preferences remain unchanged.
 
 Full reuses its existing retry/expiry/device pipeline: the first unseen comment
 push is immediate, then each recipient/post/device has a ten-minute cooldown
@@ -1507,7 +1529,7 @@ Notification links use `/community/{post}` or
 reads allow the Web detail to fetch a linked older comment/thread outside the
 first list page, reject cross-post targets, and focus the exact comment.
 
-### Achievement caption mentions
+### Community post mentions
 
 Achievement captions also maintain `community_post.arcades`, a server-derived, deduplicated multi-relation (maximum ten targets) from validated arcade mention nodes. Create and edit save the relation atomically with the post. Dashboard summary/history reads include active achievement posts with photos as `achievement` events at their original creation time, joined only to public open arcades. This is activity, not an arcade mutation or XP award; no arcade changelog is written. Arcade-page presentation is not enabled.
 

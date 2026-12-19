@@ -134,7 +134,7 @@ func ReactionCreatedTx(app core.App, flag *core.Record, actor, reactionID string
 }
 func Visible(app core.App, user, row *core.Record) bool {
 	if IsCommunity(row.GetString("kind")) {
-		return communityVisible(app, user, row)
+		return communityVisible(app, user, row, false)
 	}
 	if row.GetString("kind") == AimeKind || row.GetString("kind") == AppBetaLevelKind {
 		return user != nil && !user.GetBool("withdrawn") && row.GetString("user") == user.Id

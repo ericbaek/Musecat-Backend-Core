@@ -26,7 +26,7 @@ tags:
   - name: Users
     description: Public and authenticated user profile endpoints.
   - name: Community
-    description: Community achievement posts. Automatic translation and translated output are disabled for launch; prototype use requires MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED and publication also requires MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC.
+    description: Community posts and conversations. Automatic translation and translated output are disabled for launch. Prototype use requires MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED and publication also requires MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC.
   - name: Arcade Mutations
     description: Authenticated arcade editing endpoints.
 components:
@@ -284,6 +284,7 @@ components:
         flair:
           type: string
           enum: [achievement, question, tip, news, event, art, chitchat]
+          description: The list filter `info` is invalid on writes. Use `tip` or `news` for those posts.
           default: chitchat
         photos:
           type: array
@@ -316,7 +317,7 @@ components:
                   upload: {type: integer, minimum: 0}
         game_series:
           type: string
-          description: Canonical game_series id; required for achievements.
+          description: Canonical game_series ID required for achievements. Other flairs allow an omitted or empty value. Both clear the selected game on edit.
     CommunityPost:
       type: object
       required: [id, photos, author, game_series, title, body, flair, locale, requested_locale, source_locale, translated, translation_status, editable_until, created, updated]
@@ -328,7 +329,7 @@ components:
         like_count: {type: integer, minimum: 0}
         liked: {type: boolean}
         comment_count: {type: integer, minimum: 0, description: Active comments and replies.}
-        game_series: {type: string}
+        game_series: {type: string, description: Canonical game series ID or an empty string for untagged posts.}
         photos: {type: array, items: {type: string}, maxItems: 8, description: Ordered stored filenames.}
         title: {type: string}
         body: {type: string, description: Server-derived plain text for preview/search compatibility.}
@@ -428,7 +429,7 @@ components:
         game_series_ids:
           type: array
           items: {type: string}
-          description: Distinct games across all active posts matching author, flair and has_images, before game filtering and pagination. Used for profile game pills.
+          description: Distinct nonempty games across all active posts matching author, flair and has_images, before game filtering and pagination. The info filter includes games from both tip and news posts.
         author_received_like_count:
           type: integer
           description: Present only when both `author` and `flair=achievement` are given. All-time likes from other users on the author's active achievement posts, independent of game filter and pagination.
@@ -4844,14 +4845,15 @@ paths:
             type: array
             maxItems: 50
             items: {type: string, minLength: 1}
-          description: Include posts matching any selected game series; omit to list all posts. Applied before pagination.
+          description: Include posts matching any selected game series before pagination. Omit this parameter to include untagged posts. Empty values are invalid.
         - name: author
           in: query
           schema: {type: string}
           description: Restrict to this author before pagination.
         - name: flair
           in: query
-          schema: {type: string, enum: [achievement, question, tip, news, event, art, chitchat]}
+          schema: {type: string, enum: [achievement, question, tip, news, event, art, chitchat, info]}
+          description: The list-only value `info` selects both `tip` and `news` before sorting, counting, pagination and game facets. Items retain their stored flair and ID.
         - name: has_images
           in: query
           schema: {type: string, enum: ["true"]}
@@ -4873,7 +4875,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CommunityPostList'}
         '400':
-          description: Invalid locale or pagination.
+          description: Invalid filter, sort, locale or pagination.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -8274,10 +8276,23 @@ paths:
   /user/notifications:
     get:
       summary: List the authenticated user's notifications
-      description: Active account required. Private, no-store inbox with up to 20 visible entries, newest first. Rechecks source visibility and current arcade management rights. Community events group before pagination and unread counting; likes never push, and comments/replies use a ten-minute per-post/device push cooldown. The durable arcade_setup notice remains visible to current active exact arcade_owner accounts regardless of saved inquiry/report modes; reading it never changes settings. Does not expose endpoints or subscription credentials.
-      security: [{bearerAuth: []}]
+      description: |
+        Active account required. Private, no-store inbox with up to 20 visible
+        entries, newest first. Rechecks source visibility and current arcade
+        management rights. Community comments, replies and verified post-body
+        user mentions apply to all seven flairs. Only achievements notify for
+        likes, which never push. Grouping precedes pagination and unread counting.
+        Community titles use the localized current flair, including distinct
+        tip and news labels. Unknown or missing flairs use the localized Feed
+        title. Community notices omit post titles, post bodies and comment text.
+        Replies point to the exact reply, and comments and replies use a
+        ten-minute per-post/device push cooldown. The durable arcade_setup
+        notice remains visible to current active exact arcade_owner accounts
+        regardless of saved inquiry/report modes. Reading it never changes
+        settings. Does not expose endpoints or subscription credentials.
+      security: [{bearerAuth: []}, {nativeSession: []}]
       parameters:
-        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: Announcement title/summary language and audience filter; message team names and photo-only previews also use this locale.}
+        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: "Language for community titles and messages including group counts, announcement copy and audience filter, message team names and photo-only previews."}
         - {name: before, in: query, schema: {type: string}, description: Last notification id from the previous page.}
       responses:
         '200':
@@ -8295,13 +8310,13 @@ paths:
                       required: [id, kind, read, created, arcadeName, gameName, message, reaction, url]
                       properties:
                         id: {type: string}
-                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, aime_recovery, app_beta_level], description: app_beta_level tells a user who requested it that they reached the app beta level. aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
+                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, community_mention, aime_recovery, app_beta_level], description: app_beta_level tells a user who requested it that they reached the app beta level. aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
                         groupKey: {type: string, description: Stable community grouping identity across new event IDs.}
                         read: {type: boolean}
                         created: {type: string}
                         arcadeName: {type: string}
                         gameName: {type: string}
-                        title: {type: string, description: Localized announcement title or message sender identity.}
+                        title: {type: string, description: Localized community category or announcement title or message sender identity.}
                         message: {type: string}
                         reaction: {type: string}
                         url: {type: string, description: "Server-generated relative deep link. Announcements open /community/updates?announcement=id, feedback opens /updates/feedback?thread=id, and arcade_setup resolves current ownership to /arcade/id?setup=dashboard (legacy redirect fallback). Community events open /community/postId or /community/postId?comment=commentId#comment-commentId."}
@@ -8312,7 +8327,7 @@ paths:
   /user/notifications/read:
     post:
       summary: Persist read state for one or all own notifications
-      security: [{bearerAuth: []}]
+      security: [{bearerAuth: []}, {nativeSession: []}]
       requestBody:
         required: true
         content:

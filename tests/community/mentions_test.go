@@ -186,6 +186,9 @@ func TestArcadeMentionRequiresPublicCanonicalTarget(t *testing.T) {
 	assertActivity(false)
 	update(fields["body"], string(mentions), "tip")
 	assertActivity(false)
+	if n, err := app.CountRecords(usernotification.Inbox); err != nil || n != 0 {
+		t.Fatal("arcade mention in a feed post generated a personal notification", n, err)
+	}
 	update(fields["body"], string(mentions), "achievement")
 	assertActivity(true)
 	response := communityRequest(t, app, "DELETE", "/community/post?id="+id, "", token)
