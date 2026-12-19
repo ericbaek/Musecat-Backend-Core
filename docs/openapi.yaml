@@ -7751,7 +7751,7 @@ paths:
                     type: string
                     description: Always `game`.
         '400':
-          description: Invalid JSON or validation failure.
+          description: Invalid request, inactive selection, or source version mismatch. The entire selection is rejected across all arcades.
           content:
             application/json:
               schema:

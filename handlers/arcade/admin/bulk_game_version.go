@@ -76,7 +76,12 @@ func BulkUpdateArcadeGameVersion(re *core.RequestEvent) error {
 					return fmt.Errorf("game_id %s does not match current_game_version_series", update.Games[i].ID)
 				}
 				update.Games[i].Game = body.NewGameVersionSeries
+				delete(selected, update.Games[i].ID)
 				updated++
+			}
+			// Durable entry ids outlive their installation in the selected batch.
+			if len(selected) != 0 {
+				return fmt.Errorf("one or more selected game_ids are no longer active")
 			}
 			if _, err := arcadegame.BulkUpdateArcadeGameTx(tx, update, re.Auth.Id, bulkID); err != nil {
 				return err

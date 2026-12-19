@@ -558,7 +558,9 @@ The `POST /arcade/game/bulk_version` operation is an administrative version
 swap for admin/moderator accounts. It applies the
 same immutable batch and `changed="game"` changelog semantics per affected
 arcade as a regular game mutation, does not award XP, and does not maintain any
-separate review-state metadata.
+separate review-state metadata. All selected entries must still be active
+at the requested source version. Any stale selection returns `400` and rolls
+back the entire request across all arcades.
 
 Every user-initiated game-state mutation writes one immutable `arcade_changelog` row with `changed="game"`. Its `from` and `to` values are revision-batch IDs; log version 2 contains `state_from`, `state_to`, and an entry-level `before`/`after` snapshot including cabinet. The row's authenticated `by` and `created` are the canonical editor and timestamp for timeline UI. Legacy backfill does not create user-edit changelog rows. Full's legacy game-history import MUST preserve each source `arcade_game.id` as the corresponding history-batch ID so existing game changelog `from`/`to` values remain rollback targets; it must import every molecule and atom before cleanup. The one-time guarded Full game-catalog migration also has no authenticated editor and therefore MUST NOT invent a user changelog row: it preserves the selected batch and revisions, creates a complete immutable shadow batch, records source rows and pointer changes in the locked migration-origin catalog, and switches `arcade.game_v2` atomically.
 

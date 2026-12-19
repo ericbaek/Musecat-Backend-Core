@@ -270,7 +270,8 @@ This endpoint uses the normal `game_diff` shape described for `PUT /arcade/game`
 There is one changelog row per affected arcade. Its `state_from` and `state_to`
 identify the immutable revision batches, and `items[]` contains entry-level
 before/after snapshots. The operation is restricted to `admin`/`moderator`
-accounts; it does not award XP.
+accounts; it does not award XP. A removed entry or source version mismatch
+rejects the entire selection with `400` and leaves no new batches or log rows.
 
 ### `PUT /arcade/photo`
 
