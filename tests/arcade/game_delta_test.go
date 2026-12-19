@@ -128,8 +128,9 @@ func TestUpdateArcadeGameDelta_DoesNotValidateUntouchedFieldsOrCatalogLinks(t *t
 	token, user := createAuthUser(t, app)
 	arcadeID, _ := seedArcade(t, app, user.Id, arcadeSeed{Name: "Preserved Arcade", Address: "Preserved Street", Location: location{Lat: 37.5, Lon: 127}})
 	versionA := seedGameSeriesVersion(t, app)
-	versionB := seedGameSeriesVersion(t, app)
-	cabinet := seedGameCabinet(t, app, "Preserved Cabinet")
+	seriesB := seedGameSeries(t, app, 987, "Preserved Series")
+	versionB := seedGameSeriesVersionWithSeries(t, app, seriesB, "", "Preserved Version")
+	cabinet := seedCatalogCabinet(t, app, seriesB, "Preserved Cabinet")
 	linkVersionCabinet(t, app, versionB, cabinet)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	initial := postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, "", []map[string]any{

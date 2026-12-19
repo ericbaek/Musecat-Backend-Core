@@ -2061,6 +2061,7 @@ components:
         id: {type: string}
     CampaignMutationRequest:
       type: object
+      description: New or changed selections and status transitions require active non-alias versions from the same active series. Each listed cabinet must be active and compatible with both versions.
       required: [from_version, to_version, cabinet_scope, cabinets, country_scope, countries, reward_exp, status, start_at, end_at]
       properties:
         id: {type: string, description: Required for PUT; omitted for POST.}
@@ -6417,7 +6418,7 @@ paths:
     get:
       tags: [Arcades]
       summary: Localized game/version/cabinet catalog
-      description: Omits historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only explicitly supported cabinets for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
+      description: Omits archived rows and historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only active, explicitly supported cabinets of the same series for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
       parameters:
         - name: locale
           in: query
@@ -6498,6 +6499,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Create a catalog item
+      description: A new compatibility requires an active non-alias version and active cabinet in the same active series.
       security:
         - bearerAuth: []
       requestBody:
@@ -6556,6 +6558,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Restore an archived catalog item
+      description: Restoring a compatibility requires an active non-alias version and active cabinet in the same active series.
       security:
         - bearerAuth: []
       requestBody:
@@ -6575,7 +6578,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Atomically replace a version's compatible cabinet set
-      description: Reconciles creates, restores, and archives in one transaction. The expected active revisions reject stale checklist submissions.
+      description: Reconciles creates, restores, and archives in one transaction for an active, non-alias version in an active series. The expected active revisions reject stale checklist submissions.
       security:
         - bearerAuth: []
       requestBody:
@@ -7723,7 +7726,7 @@ paths:
       tags: [Moderator]
       summary: /arcade/game/bulk_version
       description: |
-        Requires an authenticated user with `admin` or `moderator` access. The selected stable game entries may span multiple arcades. Each affected arcade receives an immutable game-state batch and its own `changed=game` changelog row. This administrative version swap records only the resulting game-state change.
+        Requires an authenticated user with `admin` or `moderator` access. The selected stable game entries may span multiple arcades. Each affected arcade receives an immutable game-state batch and its own `changed=game` changelog row. The destination must be an active non-alias version in the same active series, with active compatibility for every known cabinet. Historical source versions may be replaced.
       security:
         - bearerAuth: []
       requestBody:
@@ -8121,8 +8124,11 @@ paths:
         series, and verified cabinet match historical state. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
-        Fields and catalog references are validated only for submitted add/modify
-        items; untouched revisions are preserved. The resulting list still requires
+        New selections require an active series, active non-alias version and,
+        for a known cabinet, an active matching cabinet and compatibility link.
+        A submitted unchanged pair may retain archived or aliased records if
+        the references still exist. Untouched revisions are preserved.
+        The resulting list still requires
         unique entry ids and version/cabinet pairs. Public game edits use a rolling
         seven-day distinct-entry XP window with target `min(10, 2*n)`;
         private edits do not award normal edit XP, and administrative bulk
@@ -9500,7 +9506,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '409':
-          description: Campaign is inactive, target is outside scope, or game state is no longer eligible.
+          description: Campaign is inactive, target is outside scope, or the game state or target version and cabinet combination is no longer eligible.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -11037,7 +11043,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcades]
       summary: Localized game/version/cabinet catalog
-      description: Omits historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only explicitly supported cabinets for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
+      description: Omits archived rows and historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only active, explicitly supported cabinets of the same series for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
       parameters:
         - name: locale
           in: query
@@ -12010,8 +12016,11 @@ paths:
         series, and verified cabinet match historical state. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
-        Fields and catalog references are validated only for submitted add/modify
-        items; untouched revisions are preserved. The resulting list still requires
+        New selections require an active series, active non-alias version and,
+        for a known cabinet, an active matching cabinet and compatibility link.
+        A submitted unchanged pair may retain archived or aliased records if
+        the references still exist. Untouched revisions are preserved.
+        The resulting list still requires
         unique entry ids and version/cabinet pairs. Bot game edits award no XP, including deferred draft rewards.
         Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       requestBody:

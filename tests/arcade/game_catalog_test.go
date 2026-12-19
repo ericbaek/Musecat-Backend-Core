@@ -128,14 +128,6 @@ func TestGameCatalog_ExcludesHistoricalVersionAliases(t *testing.T) {
 	aliasID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-09-16", "34 ZINRAI")
 	// Equal names alone do not make a version an alias.
 	otherID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-09-16", "34 ZINRAI")
-	alias, err := app.FindRecordById("game_series_version", aliasID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	alias.Set("alias_of", canonicalID)
-	if err := app.Save(alias); err != nil {
-		t.Fatal(err)
-	}
 	cabinetID := seedGameCabinet(t, app, "Lightning")
 	for _, versionID := range []string{canonicalID, aliasID, otherID} {
 		linkVersionCabinet(t, app, versionID, cabinetID)
@@ -146,6 +138,15 @@ func TestGameCatalog_ExcludesHistoricalVersionAliases(t *testing.T) {
 		Location: location{Lat: 37.5, Lon: 127.0},
 	})
 	_, historicalStateID := seedBulkHistoryState(t, app, arcadeID, user.Id, aliasID)
+	// The original installation predates normalization of this source ID.
+	alias, err := app.FindRecordById("game_series_version", aliasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias.Set("alias_of", canonicalID)
+	if err := app.Save(alias); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, endpoint := range []struct {
 		path    string

@@ -540,6 +540,20 @@ historical game revisions but are not selectable versions for editing, bulk
 version changes, or campaign setup. Filtering uses alias identity, not matching
 display names; distinct non-alias versions with equal names remain separate.
 
+New game selections require an active series and an active, non-alias version.
+Known cabinets must be active, belong to the same series and have an active
+compatibility link. This applies to additions, changed version/cabinet pairs,
+bulk destinations and campaign targets. Campaign creation, selection changes
+and status transitions validate both versions and every named cabinet in the
+save transaction. Pending targets are filtered by the same destination rule.
+Creating, replacing or restoring compatibility links also checks these parents.
+
+Edits to other fields on an existing installation may retain archived or
+aliased IDs. A submitted pair must still have its original links. Untouched
+entries, campaign report history and historical rollback targets retain their
+IDs. An unavailable source version can be replaced by an active version in
+the same series.
+
 `/moderation/game/catalog` is the only game-catalog write boundary. An active
 authenticated user with `admin` or `moderator` access, or a
 user with active supporter benefits at level 30 or higher, may create or update

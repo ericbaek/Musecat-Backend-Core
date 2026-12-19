@@ -242,6 +242,13 @@ descending. Empty/unverified cabinets never participate in reuse. Reusing an
 entry also reactivates its durable flags. A different cabinet creates a new
 entry. Version changes are allowed only within the entry's series.
 
+New selections must use an active series and active non-alias version.
+A known cabinet must belong to that series and have an active compatibility
+link. These checks also apply to bulk and campaign destinations. An unchanged
+pair may retain archived or aliased references when editing other fields.
+Rollback and historical reads preserve the original IDs. Rejected selections
+leave the current pointer, immutable rows and XP untouched.
+
 `items[]` contains one object per stable game entry. Each item includes:
 - `entry_id`
 - `change_type`: `added`, `updated`, `unchanged`, or `deleted`

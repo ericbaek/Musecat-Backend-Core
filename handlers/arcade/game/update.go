@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -491,14 +491,6 @@ func gameRevisionSnapshot(revision *core.Record) map[string]any {
 	}
 }
 
-func versionSeries(app core.App, versionID string) (string, error) {
-	rec, err := app.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, versionID)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(rec.GetString("series")), nil
-}
-
 func updateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy string, validate bool, action, bulkID string) (string, error) {
 	if validate {
 		if err := validateUpdateGameBody(&body); err != nil {
@@ -592,24 +584,22 @@ func (s gameSnapshot) saveTx(txApp core.App, body UpdateArcadeGameBody, createdB
 	for i, g := range body.Games {
 		entryID := strings.TrimSpace(g.ID)
 		_, preserved := body.preservedEntries[entryID]
+		previous := previousByEntry[entryID]
+		samePair := previous != nil && previous.GetString("version") == g.Game && previous.GetString("cabinet") == g.Cabinet
+		// A cloned sibling in a bulk or campaign operation is untouched too.
+		preserved = preserved || (action != "edit" && samePair)
 		var versionSeriesID string
-		var seriesErr error
 		if !preserved {
-			versionSeriesID, seriesErr = versionSeries(txApp, g.Game)
-			if seriesErr != nil || versionSeriesID == "" {
-				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].game not found", i)}
+			lookup := selection.Series
+			if samePair || action == "campaign_update_rollback" {
+				lookup = selection.RetainedSeries
 			}
-			if g.Cabinet != "" {
-				if _, cabinetErr := txApp.FindRecordById(arcadeinternal.CollectionGameCabinet, g.Cabinet); cabinetErr != nil {
-					return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].cabinet not found", i)}
-				}
-				if _, compatibilityErr := txApp.FindFirstRecordByFilter(
-					arcadeinternal.CollectionGameSeriesVersionCabinet,
-					"version={:version} && cabinet={:cabinet}",
-					dbx.Params{"version": g.Game, "cabinet": g.Cabinet},
-				); compatibilityErr != nil {
-					return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].cabinet is not supported by game version", i)}
-				}
+			versionSeriesID, err = lookup(txApp, g.Game, g.Cabinet)
+			if errors.Is(err, selection.ErrUnavailable) {
+				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d]: %v", i, err)}
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
 		if entryID == "" {
@@ -640,7 +630,6 @@ func (s gameSnapshot) saveTx(txApp core.App, body UpdateArcadeGameBody, createdB
 			}
 		}
 		reservedEntryIDs[entryID] = struct{}{}
-		previous := previousByEntry[entryID]
 		revision := core.NewRecord(revisionColl)
 		revision.Set("batch", batch.Id)
 		revision.Set("entry", entryID)

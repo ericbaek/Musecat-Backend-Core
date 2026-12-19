@@ -20,6 +20,7 @@ import (
 
 	arcadeversion "github.com/ericbaek/musecat-backend-core/handlers/arcade/version"
 	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/cabinetorder"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
@@ -216,15 +217,9 @@ func ReplaceCompatibilities(re *core.RequestEvent) error {
 	var items []map[string]any
 	changes := []map[string]any{}
 	replayed := false
-	stage := "load version"
+	stage := "validate cabinets"
 	err = re.App.RunInTransaction(func(tx core.App) error {
-		stage = "load version"
-		version, findErr := tx.FindRecordById(collectionGameSeriesVersion, body.VersionID)
-		if findErr != nil || version.GetBool("archived") {
-			return &apiError{status: http.StatusConflict, message: "version must be active"}
-		}
-		stage = "validate cabinets"
-		if err := validateCompatibilityCabinets(tx, version, body.CabinetIDs); err != nil {
+		if err := validateCompatibilityCabinets(tx, body.VersionID, body.CabinetIDs); err != nil {
 			return err
 		}
 
@@ -632,13 +627,20 @@ func normalizeCompatibilityMutation(body *compatibilityMutationBody) error {
 	return nil
 }
 
-func validateCompatibilityCabinets(app core.App, version *core.Record, cabinetIDs []string) error {
+func validateCompatibilityCabinets(app core.App, versionID string, cabinetIDs []string) error {
+	series, err := selection.Series(app, versionID, "")
+	if errors.Is(err, selection.ErrUnavailable) {
+		return &apiError{status: http.StatusConflict, message: "version must be active and canonical"}
+	}
+	if err != nil {
+		return err
+	}
 	for _, cabinetID := range cabinetIDs {
 		cabinet, err := app.FindRecordById(collectionGameCabinet, cabinetID)
 		if err != nil || cabinet.GetBool("archived") {
 			return &apiError{status: http.StatusConflict, message: "cabinet must be active"}
 		}
-		if cabinet.GetString("series") != version.GetString("series") {
+		if cabinet.GetString("series") != series {
 			return &apiError{status: http.StatusConflict, message: "cabinet must belong to the version series"}
 		}
 	}
@@ -811,16 +813,8 @@ func applyValues(app core.App, entity string, record *core.Record, values map[st
 		versionID := optionalText(values["version"])
 		cabinetID := optionalText(values["cabinet"])
 		if creating {
-			version, err := app.FindRecordById(collectionGameSeriesVersion, versionID)
-			if err != nil || version.GetBool("archived") {
-				return &apiError{status: http.StatusConflict, message: "version must be active"}
-			}
-			cabinet, err := app.FindRecordById(collectionGameCabinet, cabinetID)
-			if err != nil || cabinet.GetBool("archived") {
-				return &apiError{status: http.StatusConflict, message: "cabinet must be active"}
-			}
-			if cabinet.GetString("series") != version.GetString("series") {
-				return &apiError{status: http.StatusConflict, message: "cabinet must belong to the version series"}
+			if err := validateCompatibilityCabinets(app, versionID, []string{cabinetID}); err != nil {
+				return err
 			}
 			record.Set("version", versionID)
 			record.Set("cabinet", cabinetID)
@@ -1061,17 +1055,7 @@ func ensureRestorable(app core.App, entity string, record *core.Record) error {
 			return &apiError{status: http.StatusConflict, message: "parent series must be active"}
 		}
 	case "compatibility":
-		version, err := app.FindRecordById(collectionGameSeriesVersion, record.GetString("version"))
-		if err != nil || version.GetBool("archived") {
-			return &apiError{status: http.StatusConflict, message: "parent version must be active"}
-		}
-		cabinet, err := app.FindRecordById(collectionGameCabinet, record.GetString("cabinet"))
-		if err != nil || cabinet.GetBool("archived") {
-			return &apiError{status: http.StatusConflict, message: "cabinet must be active"}
-		}
-		if cabinet.GetString("series") != version.GetString("series") {
-			return &apiError{status: http.StatusConflict, message: "cabinet must belong to the version series"}
-		}
+		return validateCompatibilityCabinets(app, record.GetString("version"), []string{record.GetString("cabinet")})
 	}
 	return nil
 }

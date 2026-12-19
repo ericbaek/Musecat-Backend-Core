@@ -8,6 +8,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 )
 
 type NearbyCampaignFilter struct {
@@ -124,7 +126,7 @@ func loadNearbyCampaignArcadeCounts(app core.App, campaign NearbyCampaign, versi
 	}
 	params := dbx.Params{"version": versionID}
 	if requireTargetCompatibility {
-		clauses = append(clauses, "(TRIM(COALESCE(r.cabinet, '')) = '' OR EXISTS (SELECT 1 FROM game_series_version_cabinet target_support WHERE target_support.version = {:to_version} AND target_support.cabinet = r.cabinet))")
+		clauses = append(clauses, selection.PendingCampaignTargetSQL)
 		params["to_version"] = campaign.ToVersion
 	}
 	if selectedCabinet = strings.TrimSpace(selectedCabinet); selectedCabinet != "" {
