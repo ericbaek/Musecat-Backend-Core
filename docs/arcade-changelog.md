@@ -225,6 +225,10 @@ successful request. Each item records `before` and `after` snapshots and one of
 from `arcade_game_id`, so historical flags remain attached and are returned as
 `orphanFlags` until that entry becomes active again.
 
+The server builds this version 2 diff once from the selected batch. It passes
+the durable IDs of added, updated and deleted entries directly to the game XP
+policy in the same transaction. Unchanged entries do not count toward XP.
+
 For `PUT /arcade/game`, a `modify` object may omit `price` to preserve the
 stored price exactly, including null or legacy values. All other replacement
 fields retain their existing requirements. New `add` objects require price;

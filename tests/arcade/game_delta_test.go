@@ -3,6 +3,7 @@ package arcade_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,12 +194,39 @@ func TestUpdateArcadeGameDelta_MixesAddModifyRemove(t *testing.T) {
 	entryB := gameEntryForVersion(t, items, versionB)
 	entryC := gameEntryForVersion(t, items, versionC)
 
-	updated := postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, stateID,
-		[]map[string]any{testGameObject(versionD, "", "4F", 800, "")},
-		[]map[string]any{testGameObject(versionA, entryA, "A-Floor", 550, "")},
-		[]string{entryB},
-	))
+	setArcadeVisibility(t, app, arcadeID, true, false)
+	var updated map[string]any
+	queries := captureArcadeQueries(app, func() {
+		updated = postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, stateID,
+			[]map[string]any{testGameObject(versionD, "", "4F", 800, "")},
+			[]map[string]any{testGameObject(versionA, entryA, "A-Floor", 550, "")},
+			[]string{entryB},
+		))
+	})
+	var priorReads, logReads int
+	for _, q := range queries {
+		if strings.Contains(q, "FROM arcade_game_history ") && strings.Contains(q, stateID) {
+			priorReads++
+		}
+		if strings.Contains(q, "FROM arcade_changelog ") && strings.Contains(q, gameStateID(t, updated)) {
+			logReads++
+		}
+	}
+	if priorReads != 1 || logReads != 0 {
+		t.Errorf("prior batch reads=%d, changelog rereads=%d, want 1 and 0", priorReads, logReads)
+	}
+	if got := xpDiff(t, updated); got != 6 {
+		t.Fatalf("add/modify/remove should grant 6 XP, got %d", got)
+	}
 	updatedItems := gameItems(t, updated)
+	grant, err := app.FindFirstRecordByFilter("user_level_log", "user={:user}", dbx.Params{"user": user.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := grant.GetString("kind")
+	if !strings.Contains(kind, entryA) || !strings.Contains(kind, entryB) || !strings.Contains(kind, gameEntryForVersion(t, updatedItems, versionD)) || strings.Contains(kind, entryC) {
+		t.Fatal("XP did not use exactly the three changed entry ids")
+	}
 	if len(updatedItems) != 3 {
 		t.Fatalf("expected three active games after mixed delta, got %d", len(updatedItems))
 	}
