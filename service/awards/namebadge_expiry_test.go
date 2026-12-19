@@ -90,3 +90,11 @@ func TestCachedSecondHalfTrophyExpiresAfterNextJune(t *testing.T) {
 		t.Fatal("expired trophy visible")
 	}
 }
+
+func TestLegacyNicknameCollectionAndDuplicateSupporters(t *testing.T) {
+	const raw = `[{"id":"m","kind":"milestone"},{"id":"f","kind":"feat"},{"id":"s","kind":"season"},{"id":"a","kind":"founding_supporter"},{"id":"v","kind":"veteran_supporter"},{"id":"c","kind":"country","country":"KR"}]`
+	got := awards.ParseStoredNameBadges(raw)
+	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "c" {
+		t.Fatalf("legacy display %+v", got)
+	}
+}

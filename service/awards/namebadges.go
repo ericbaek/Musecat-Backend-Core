@@ -105,6 +105,19 @@ func milestoneDomain(key string) string {
 	return strings.TrimPrefix(key, "streak_")
 }
 
+func (b NameBadge) supporter() bool {
+	return b.Kind == BadgeFounding || b.Kind == BadgeVeteran || b.Kind == BadgeSeasonSup
+}
+
+func (b NameBadge) nicknameKind() bool {
+	switch b.Kind {
+	case BadgeStaff, BadgeDesigner, BadgeDeveloper, BadgeArcadeOwner, BadgeCountry:
+		return true
+	default:
+		return b.supporter()
+	}
+}
+
 // Stored badges omit perksUntil. The season boundary also applies before
 // the daily refresh rewrites the cached nickname.
 func (b NameBadge) inSeasonWindow(now time.Time) bool {
@@ -116,7 +129,7 @@ func (b NameBadge) inSeasonWindow(now time.Time) bool {
 }
 
 func (b NameBadge) wearable(now time.Time) bool {
-	return b.Kind != BadgeSeasonSup || (now.Before(b.perksUntil) && b.inSeasonWindow(now))
+	return b.nicknameKind() && (b.Kind != BadgeSeasonSup || (now.Before(b.perksUntil) && b.inSeasonWindow(now)))
 }
 
 // candidateBadges lists currently wearable badges in display order.
@@ -364,7 +377,7 @@ func ResolveNameBadges(candidates []NameBadge, picks []string, picked bool, now 
 			return
 		}
 		for _, x := range out {
-			if x.ID == b.ID {
+			if x.ID == b.ID || (b.supporter() && x.supporter()) {
 				return
 			}
 		}
@@ -442,10 +455,20 @@ func ValidatePicks(candidates []NameBadge, picks []string) error {
 	if len(picks) > MaxNameBadges-pinned {
 		return ErrTooManyNameBadges
 	}
-	for _, id := range picks {
+	supporter := false
+	for i, id := range picks {
+		if slices.Contains(picks[:i], id) {
+			return ErrUnknownNameBadge
+		}
 		found := false
 		for _, b := range candidates {
-			if b.ID == id && !b.Pinned {
+			if b.ID == id && !b.Pinned && b.nicknameKind() {
+				if b.supporter() {
+					if supporter {
+						return ErrTooManyNameBadges
+					}
+					supporter = true
+				}
 				found = true
 				break
 			}
@@ -607,7 +630,14 @@ func ParseStoredNameBadges(raw string) []NameBadge {
 		return []NameBadge{}
 	}
 	now := Now()
-	out = slices.DeleteFunc(out, func(b NameBadge) bool { return !b.inSeasonWindow(now) })
+	supporter := false
+	out = slices.DeleteFunc(out, func(b NameBadge) bool {
+		if !b.nicknameKind() || !b.inSeasonWindow(now) || (supporter && b.supporter()) {
+			return true
+		}
+		supporter = supporter || b.supporter()
+		return false
+	})
 	if len(out) > MaxNameBadges {
 		out = out[:MaxNameBadges]
 	}
