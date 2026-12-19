@@ -103,6 +103,7 @@ var allowedGTKTypes = map[string]struct{}{
 	"SmokingRoom":     {},
 	"ATM":             {},
 	"SeatingArea":     {},
+	"SharedEarphones": {},
 }
 
 var allowedParkingAvailability = map[string]struct{}{

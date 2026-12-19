@@ -1952,7 +1952,8 @@ func init() {
 							"Parking",
 							"SmokingRoom",
 							"ATM",
-							"SeatingArea"
+							"SeatingArea",
+							"SharedEarphones"
 						]
 					},
 					{
