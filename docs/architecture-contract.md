@@ -565,7 +565,11 @@ revisions return `409`.
 
 Catalog records are never hard-deleted. Archive and restore are revisioned
 operations. Archive fails when the record is referenced by a current arcade
-installation, active child catalog relation, or active campaign. Every accepted
+installation, active child catalog relation, or non-ended campaign. Counts
+include private and closed arcades and only revisions selected by
+`arcade.game_v2`. Campaigns with `cabinet_scope=all` cover cabinets of the
+campaign series. A compatibility link must also match a campaign endpoint
+version. Drafts reserve their dependencies until ended. Every accepted
 operation writes one immutable `game_catalog_changelog` record containing the
 authenticated actor and a historical role projection, reason, before/after snapshots, and revisions.
 `GET /moderation/game/catalog/changes` lists that evidence and a guarded

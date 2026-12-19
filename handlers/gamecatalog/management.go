@@ -31,9 +31,6 @@ const (
 	maxShortRunes  = 60
 	maxPriceBytes  = 64 << 10
 
-	collectionArcade                   = "arcade"
-	collectionArcadeCampaign           = "arcade_campaign"
-	collectionArcadeGameRevision       = "arcade_game_history"
 	collectionGameCabinet              = "game_cabinet"
 	collectionGameCatalogChangelog     = "game_catalog_changelog"
 	collectionGameManufacturer         = "game_manufacturer"
@@ -248,13 +245,30 @@ func ReplaceCompatibilities(re *core.RequestEvent) error {
 			return err
 		}
 
-		byCabinet := make(map[string]*core.Record, len(records))
-		for _, record := range records {
-			byCabinet[record.GetString("cabinet")] = record
-		}
 		desired := make(map[string]struct{}, len(body.CabinetIDs))
+		for _, id := range body.CabinetIDs {
+			desired[id] = struct{}{}
+		}
+		byCabinet := make(map[string]*core.Record, len(records))
+		var removeIDs []string
+		for _, record := range records {
+			cabinet := record.GetString("cabinet")
+			byCabinet[cabinet] = record
+			if _, keep := desired[cabinet]; !keep && !record.GetBool("archived") {
+				removeIDs = append(removeIDs, record.Id)
+			}
+		}
+		stage = "check compatibility blockers"
+		usage, err := catalogUsage(tx, "compatibility", removeIDs)
+		if err != nil {
+			return err
+		}
+		for _, id := range removeIDs {
+			if blockers := usage[id]; len(blockers) > 0 {
+				return &apiError{status: http.StatusConflict, message: "catalog item is still in use", details: map[string]any{"blocking_references": blockers}}
+			}
+		}
 		for _, cabinetID := range body.CabinetIDs {
-			desired[cabinetID] = struct{}{}
 			record := byCabinet[cabinetID]
 			if record != nil {
 				if !record.GetBool("archived") {
@@ -307,14 +321,6 @@ func ReplaceCompatibilities(re *core.RequestEvent) error {
 			}
 			if _, keep := desired[record.GetString("cabinet")]; keep {
 				continue
-			}
-			stage = "check compatibility blockers"
-			blockers, blockerErr := blockingReferences(tx, "compatibility", record.Id)
-			if blockerErr != nil {
-				return blockerErr
-			}
-			if len(blockers) > 0 {
-				return &apiError{status: http.StatusConflict, message: "catalog item is still in use", details: map[string]any{"blocking_references": blockers}}
 			}
 			before := snapshot("compatibility", record)
 			record.Set("archived", true)
@@ -894,146 +900,6 @@ func validatePrice(value any, nullable bool) error {
 	return nil
 }
 
-func blockingReferences(app core.App, entity, id string) ([]map[string]any, error) {
-	blockers := []map[string]any{}
-	add := func(kind string, count int) {
-		if count > 0 {
-			blockers = append(blockers, map[string]any{"kind": kind, "count": count})
-		}
-	}
-
-	switch entity {
-	case "manufacturer":
-		children, err := app.FindRecordsByFilter(collectionGameSeries, "manufacturer={:id} && archived=false", "", 0, 0, dbx.Params{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		add("active_game_series", len(children))
-	case "series":
-		children, err := app.FindRecordsByFilter(collectionGameSeriesVersion, "series={:id} && archived=false", "", 0, 0, dbx.Params{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		add("active_versions", len(children))
-		cabinets, err := app.FindRecordsByFilter(collectionGameCabinet, "series={:id} && archived=false", "", 0, 0, dbx.Params{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		add("active_cabinets", len(cabinets))
-	case "version":
-		children, err := app.FindRecordsByFilter(collectionGameSeriesVersionCabinet, "version={:id} && archived=false", "", 0, 0, dbx.Params{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		add("active_compatibilities", len(children))
-	case "cabinet":
-		children, err := app.FindRecordsByFilter(collectionGameSeriesVersionCabinet, "cabinet={:id} && archived=false", "", 0, 0, dbx.Params{"id": id})
-		if err != nil {
-			return nil, err
-		}
-		add("active_compatibilities", len(children))
-	}
-
-	current, err := currentGameRevisions(app)
-	if err != nil {
-		return nil, err
-	}
-	currentCount := 0
-	for _, revision := range current {
-		versionID := revision.GetString("version")
-		cabinetID := revision.GetString("cabinet")
-		matches := entity == "version" && versionID == id || entity == "cabinet" && cabinetID == id || entity == "compatibility" && revisionMatchesCompatibility(app, versionID, cabinetID, id)
-		if entity == "series" {
-			if version, findErr := app.FindRecordById(collectionGameSeriesVersion, versionID); findErr == nil && version.GetString("series") == id {
-				matches = true
-			}
-		}
-		if matches {
-			currentCount++
-		}
-	}
-	add("current_arcade_installations", currentCount)
-
-	campaignCount, err := activeCampaignReferences(app, entity, id)
-	if err != nil {
-		return nil, err
-	}
-	add("active_campaigns", campaignCount)
-	return blockers, nil
-}
-
-func currentGameRevisions(app core.App) ([]*core.Record, error) {
-	arcades, err := app.FindRecordsByFilter(collectionArcade, "game_v2 != ''", "", 0, 0, nil)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return []*core.Record{}, nil
-		}
-		return nil, err
-	}
-	batches := map[string]struct{}{}
-	for _, arcade := range arcades {
-		if id := arcade.GetString("game_v2"); id != "" {
-			batches[id] = struct{}{}
-		}
-	}
-	revisions, err := app.FindRecordsByFilter(collectionArcadeGameRevision, "", "", 0, 0, nil)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return []*core.Record{}, nil
-		}
-		return nil, err
-	}
-	current := make([]*core.Record, 0)
-	for _, revision := range revisions {
-		if _, ok := batches[revision.GetString("batch")]; ok {
-			current = append(current, revision)
-		}
-	}
-	return current, nil
-}
-
-func revisionMatchesCompatibility(app core.App, versionID, cabinetID, compatibilityID string) bool {
-	compatibility, err := app.FindRecordById(collectionGameSeriesVersionCabinet, compatibilityID)
-	return err == nil && compatibility.GetString("version") == versionID && compatibility.GetString("cabinet") == cabinetID
-}
-
-func activeCampaignReferences(app core.App, entity, id string) (int, error) {
-	campaigns, err := app.FindRecordsByFilter(collectionArcadeCampaign, "status != 'ended'", "", 0, 0, nil)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	count := 0
-	for _, campaign := range campaigns {
-		versions := []string{campaign.GetString("from_version"), campaign.GetString("to_version")}
-		cabinets := campaign.GetStringSlice("cabinets")
-		matches := false
-		switch entity {
-		case "version":
-			matches = contains(versions, id)
-		case "cabinet":
-			matches = campaign.GetString("cabinet_scope") == "all" || contains(cabinets, id)
-		case "series":
-			for _, versionID := range versions {
-				if version, findErr := app.FindRecordById(collectionGameSeriesVersion, versionID); findErr == nil && version.GetString("series") == id {
-					matches = true
-				}
-			}
-		case "compatibility":
-			compatibility, findErr := app.FindRecordById(collectionGameSeriesVersionCabinet, id)
-			if findErr == nil && contains(versions, compatibility.GetString("version")) {
-				matches = campaign.GetString("cabinet_scope") == "all" || contains(cabinets, compatibility.GetString("cabinet"))
-			}
-		}
-		if matches {
-			count++
-		}
-	}
-	return count, nil
-}
-
 func ensureRestorable(app core.App, entity string, record *core.Record) error {
 	switch entity {
 	case "series":
@@ -1302,13 +1168,4 @@ func queryInt(re *core.RequestEvent, name string, fallback int) int {
 		return fallback
 	}
 	return parsed
-}
-
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }

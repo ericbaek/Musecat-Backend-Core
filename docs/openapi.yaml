@@ -6488,9 +6488,17 @@ paths:
           schema:
             type: string
             enum: [en-US, ko-KR, ja-JP]
+        - name: entity
+          in: query
+          description: Supply together with id for blocking_references counts.
+          schema: {type: string, enum: [series, version, cabinet, compatibility, manufacturer]}
+        - name: id
+          in: query
+          description: Catalog item to check for archive dependencies.
+          schema: {type: string}
       responses:
         '200':
-          description: Full catalog management view.
+          description: Full catalog management view. Counts include current installations at private and closed arcades and non-ended campaigns within the selected version and cabinet scope.
           content:
             application/json:
               schema:
@@ -6538,6 +6546,7 @@ paths:
     delete:
       tags: [Moderator]
       summary: Archive a catalog item
+      description: Current installations include private and closed venues. Earlier batches are ignored. Non-ended campaigns with all cabinets cover their own series only.
       security:
         - bearerAuth: []
       requestBody:
