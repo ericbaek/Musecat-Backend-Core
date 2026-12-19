@@ -42,8 +42,7 @@ var regionAliasReplacer = strings.NewReplacer(
 type arcadeDistance struct {
 	distance     float64
 	sortDistance float64
-	order        int
-	payload      map[string]any
+	candidate    *ArcadeCandidate
 }
 
 type countryTotal struct {
@@ -145,36 +144,18 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		})
 	}
 
-	if len(arcadeCandidates) == 0 {
-		response := map[string]any{
-			"page":           page,
-			"per_page":       nearbyPageSize,
-			"last_page":      0,
-			"total":          0,
-			"country_totals": map[string]countryTotal{},
-			"items":          []any{},
-			"campaigns":      []any{},
-		}
-		return re.JSON(http.StatusOK, response)
-	}
-
 	results := make([]arcadeDistance, 0, len(arcadeCandidates))
 
-	// 5. 각 오락실에 대해 요약 정보와 거리를 계산한다.
-	for idx, candidate := range arcadeCandidates {
+	// 4. 후보 스냅샷으로 거리와 필터에 맞는 기기 수를 계산한다.
+	for idx := range arcadeCandidates {
+		candidate := &arcadeCandidates[idx]
 		if candidate.Closed {
 			continue
 		}
 		if candidate.Name == "" && candidate.Address == "" {
 			continue
 		}
-		item := candidate.Summary(true, viewer != nil)
-		if viewer == nil {
-			delete(item, "game")
-		}
-		country, _ := item["country"].(string)
-		country = strings.TrimSpace(country)
-		if countryFilter != "" && !strings.EqualFold(country, countryFilter) {
+		if countryFilter != "" && !strings.EqualFold(candidate.Country, countryFilter) {
 			continue
 		}
 		if !matchesAllGameFilters(candidate.GameInstallations, gameFilters) {
@@ -193,80 +174,67 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		if hasDistanceLimit && distance > distanceLimitKm {
 			continue
 		}
-		item["distance_km"] = distance
 		sortDistance := distance
-		if expandGame && candidate.GameID != "" {
-			if expandedGame, ok := buildExpandedGameValue(re.App, candidate.GameID); ok {
-				if len(gameFilters) > 0 {
-					expandedGame["items"] = filterExpandedGameItems(expandedGame["items"], gameFilters)
-				}
-				machineBonus := float64(sumExpandedGameQuantity(expandedGame["items"])) * 3
-				sortDistance = distance - machineBonus
-				item["game"] = expandedGame
-			}
+		if expandGame {
+			sortDistance -= 3 * float64(matchingMachineCount(candidate.GameInstallations, gameFilters))
 		}
-
 		results = append(results, arcadeDistance{
 			distance:     distance,
 			sortDistance: sortDistance,
-			order:        idx,
-			payload:      item,
+			candidate:    candidate,
 		})
 	}
 
-	if len(results) == 0 {
-		response := map[string]any{
-			"page":           page,
-			"per_page":       nearbyPageSize,
-			"last_page":      0,
-			"total":          0,
-			"country_totals": map[string]countryTotal{},
-			"items":          []any{},
-			"campaigns":      []any{},
-		}
-		return re.JSON(http.StatusOK, response)
-	}
-
-	// 6. 거리순으로 정렬한다.
-	sort.Slice(results, func(i, j int) bool {
+	// 5. 기기 수 보정 후 실제 거리, 후보 순서를 차례대로 적용한다.
+	sort.SliceStable(results, func(i, j int) bool {
 		if results[i].sortDistance == results[j].sortDistance {
-			if results[i].distance == results[j].distance {
-				return results[i].order < results[j].order
-			}
 			return results[i].distance < results[j].distance
 		}
 		return results[i].sortDistance < results[j].sortDistance
 	})
 
-	// 7. 요청한 페이지에 맞춰 슬라이싱한다.
+	// 6. 순위가 정해진 뒤 요청한 페이지의 게임과 신고만 일괄 조회한다.
 	total := len(results)
-	start := (page - 1) * nearbyPageSize
-	if start > total {
-		start = total
+	lastPage := (total + nearbyPageSize - 1) / nearbyPageSize
+	start := total
+	if page <= lastPage {
+		start = (page - 1) * nearbyPageSize
 	}
-	end := start + nearbyPageSize
-	if end > total {
-		end = total
+	selected := results[start:min(start+nearbyPageSize, total)]
+	var games map[string]map[string]any
+	if expandGame {
+		stateIDs := make([]string, 0, len(selected))
+		for _, result := range selected {
+			stateIDs = append(stateIDs, result.candidate.GameID)
+		}
+		games, err = arcadeinternal.BuildExpandedGameValuesForUser(re.App, stateIDs, viewer.Id)
+		if err != nil {
+			return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to load nearby games"})
+		}
 	}
-
-	lastPage := 0
-	if total > 0 {
-		lastPage = (total + nearbyPageSize - 1) / nearbyPageSize
-	}
-
-	items := make([]map[string]any, 0, end-start)
-	for _, res := range results[start:end] {
-		items = append(items, res.payload)
-	}
-	campaignFilters := make([]arcadeinternal.NearbyCampaignFilter, 0, len(gameFilters))
-	for _, filter := range gameFilters {
-		campaignFilters = append(campaignFilters, arcadeinternal.NearbyCampaignFilter{
-			SeriesID:  filter.SeriesID,
-			CabinetID: filter.CabinetID,
-		})
+	items := make([]map[string]any, 0, len(selected))
+	expandedIDs := make([]string, 0, len(selected))
+	for _, result := range selected {
+		candidate := result.candidate
+		item := candidate.Summary(true, viewer != nil)
+		item["distance_km"] = result.distance
+		if viewer == nil {
+			delete(item, "game")
+		} else if game := games[candidate.GameID]; game != nil {
+			if len(gameFilters) > 0 {
+				game["items"] = filterExpandedGameItems(game["items"], gameFilters)
+			}
+			item["game"] = game
+			expandedIDs = append(expandedIDs, candidate.ID)
+		}
+		items = append(items, item)
 	}
 	campaignSummaries := []map[string]any{}
-	if viewer != nil {
+	if viewer != nil && len(items) > 0 {
+		campaignFilters := make([]arcadeinternal.NearbyCampaignFilter, 0, len(gameFilters))
+		for _, filter := range gameFilters {
+			campaignFilters = append(campaignFilters, arcadeinternal.NearbyCampaignFilter(filter))
+		}
 		nearbyCampaigns, err := arcadeinternal.BuildNearbyCampaigns(re.App, campaignFilters)
 		if err != nil {
 			return re.JSON(http.StatusBadGateway, map[string]any{
@@ -274,14 +242,13 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 				"details": err.Error(),
 			})
 		}
-		campaignSummaries, err = decorateNearbyCampaigns(re.App, results[start:end], nearbyCampaigns)
+		campaignSummaries, err = decorateNearbyCampaigns(re.App, items, nearbyCampaigns)
 		if err != nil {
 			return re.JSON(http.StatusBadGateway, map[string]any{
 				"error":   "failed to build nearby campaigns",
 				"details": err.Error(),
 			})
 		}
-
 	}
 	countryTotals := summarizeCountryTotals(results)
 	response := map[string]any{
@@ -295,19 +262,10 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 	}
 
 	if expandGame {
-		ids := make([]string, 0, len(items))
-		for _, item := range items {
-			if _, ok := item["game"].(map[string]any); ok {
-				if id, ok := item["id"].(string); ok {
-					ids = append(ids, id)
-				}
-			}
-		}
-		if err := readpolicy.Check(re, ids...); err != nil {
+		if err := readpolicy.Check(re, expandedIDs...); err != nil {
 			return err
 		}
 	}
-	// 8. 페이지 정보와 함께 응답한다.
 	return re.JSON(http.StatusOK, response)
 }
 
@@ -323,18 +281,13 @@ func hasNearbyCabinetFilter(filters []nearbyGameFilter) bool {
 func summarizeCountryTotals(results []arcadeDistance) map[string]countryTotal {
 	totals := map[string]countryTotal{}
 	for _, result := range results {
-		item := result.payload
-		country, ok := item["country"].(string)
-		if !ok {
-			continue
-		}
-		country = strings.TrimSpace(country)
+		country := result.candidate.Country
 		if country == "" {
 			continue
 		}
 		total, ok := totals[country]
 		if !ok || result.distance < total.NearestArcade.DistanceKm {
-			total.NearestArcade.ID, _ = item["id"].(string)
+			total.NearestArcade.ID = result.candidate.ID
 			total.NearestArcade.DistanceKm = result.distance
 		}
 		total.Total++
@@ -424,10 +377,6 @@ func parseDistanceLimit(raw string) (float64, bool, error) {
 	return val, true, nil
 }
 
-func buildExpandedGameValue(app core.App, moleculeID string) (map[string]any, bool) {
-	return arcadeinternal.BuildExpandedGameValue(app, moleculeID)
-}
-
 func filterExpandedGameItems(items any, filters []nearbyGameFilter) []map[string]any {
 	raw, ok := items.([]map[string]any)
 	if !ok || len(raw) == 0 || len(filters) == 0 {
@@ -441,11 +390,8 @@ func filterExpandedGameItems(items any, filters []nearbyGameFilter) []map[string
 	for _, item := range raw {
 		seriesID := expandedGameItemSeriesID(item)
 		cabinetID := expandedGameItemCabinetID(item)
-		for _, filter := range filters {
-			if seriesID == filter.SeriesID && nearbyCabinetMatches(filter, cabinetID) {
-				out = append(out, item)
-				break
-			}
+		if matchesNearbyGame(seriesID, cabinetID, filters) {
+			out = append(out, item)
 		}
 	}
 	return out
@@ -475,62 +421,35 @@ func expandedGameItemSeriesID(item map[string]any) string {
 	return strings.TrimSpace(seriesID)
 }
 
-func sumExpandedGameQuantity(items any) int {
-	raw, ok := items.([]map[string]any)
-	if !ok {
-		return 0
-	}
-	total := 0
-	for _, item := range raw {
-		total += expandedGameItemQuantity(item)
-	}
-	return total
-}
-
-func expandedGameItemQuantity(item map[string]any) int {
-	if item == nil {
-		return 0
-	}
-	raw, ok := item["quantity"]
-	if !ok {
-		return 0
-	}
-	switch v := raw.(type) {
-	case int:
-		return v
-	case int8:
-		return int(v)
-	case int16:
-		return int(v)
-	case int32:
-		return int(v)
-	case int64:
-		return int(v)
-	case float32:
-		return int(v)
-	case float64:
-		return int(v)
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err == nil {
-			return n
+// One installed row contributes its quantity once. Filtering the expanded
+// page uses this same predicate; venue inclusion still requires every group.
+func matchesNearbyGame(seriesID, cabinetID string, filters []nearbyGameFilter) bool {
+	for _, filter := range filters {
+		if filter.matches(seriesID, cabinetID) {
+			return true
 		}
 	}
-	return 0
+	return len(filters) == 0
+}
+
+func matchingMachineCount(installations []ArcadeGameInstallation, filters []nearbyGameFilter) int {
+	total := 0
+	for _, installation := range installations {
+		if matchesNearbyGame(installation.SeriesID, installation.CabinetID, filters) {
+			total += installation.Quantity
+		}
+	}
+	return total
 }
 
 func matchesAllGameFilters(installations []ArcadeGameInstallation, filters []nearbyGameFilter) bool {
 	for _, filter := range filters {
 		matched := false
 		for _, installation := range installations {
-			if installation.SeriesID != filter.SeriesID {
-				continue
+			if filter.matches(installation.SeriesID, installation.CabinetID) {
+				matched = true
+				break
 			}
-			if !nearbyCabinetMatches(filter, installation.CabinetID) {
-				continue
-			}
-			matched = true
-			break
 		}
 		if !matched {
 			return false
@@ -539,8 +458,8 @@ func matchesAllGameFilters(installations []ArcadeGameInstallation, filters []nea
 	return true
 }
 
-func nearbyCabinetMatches(filter nearbyGameFilter, cabinetID string) bool {
-	return filter.CabinetID == "" || strings.TrimSpace(cabinetID) == filter.CabinetID
+func (f nearbyGameFilter) matches(seriesID, cabinetID string) bool {
+	return f.SeriesID == seriesID && (f.CabinetID == "" || strings.TrimSpace(cabinetID) == f.CabinetID)
 }
 
 func addressMatchesFilter(rawAddress any, normalizedFilter string) bool {

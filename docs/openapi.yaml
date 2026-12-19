@@ -4794,12 +4794,17 @@ paths:
             expanded items contain only revisions matching the requested series
             and, when supplied, its selected cabinet. Separate grouped series
             remain required. Legacy positional series/cabinet pairs retain
-            their compatibility behavior.
+            their compatibility behavior. For authenticated expansion, each
+            matching machine subtracts 3 km from the ranking distance before
+            pagination. Ties use actual distance and then candidate order.
+            Returned distances, distance limits and nearest-arcade summaries
+            use actual distance. Flags include the viewer's own vote, latest
+            report state and withdrawal eligibility as in GET /arcade.
           schema:
             type: boolean
       responses:
         '200':
-          description: Distance-sorted paginated nearby results. The response also marks campaign-target arcades and includes campaigns that have pending targets in the current page.
+          description: Nearby results ranked before pagination, with campaign summaries for pending targets on this page.
           content:
             application/json:
               schema:

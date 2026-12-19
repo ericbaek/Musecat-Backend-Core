@@ -2,18 +2,17 @@ package query
 
 import (
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/arcadearea"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/ericbaek/musecat-backend-core/arcadearea"
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 )
 
@@ -217,19 +216,11 @@ func BuildArcadeCandidates(app core.App) ([]ArcadeCandidate, error) {
 		basicIDs = append(basicIDs, arcade.GetString("basic"))
 		stateIDs = append(stateIDs, arcade.GetString("game_v2"))
 	}
-	basics, err := findCandidateRecords(app, arcadeinternal.CollectionArcadeBasic, "id", basicIDs)
+	basics, err := arcadeinternal.FindRecordsByValues(app, arcadeinternal.CollectionArcadeBasic, "id", basicIDs)
 	if err != nil {
 		return nil, err
 	}
-	revisions, err := findCandidateRecords(app, arcadeinternal.CollectionArcadeGameRevision, "batch", stateIDs)
-	if err != nil {
-		return nil, err
-	}
-	versionIDs := make([]string, 0, len(revisions))
-	for _, revision := range revisions {
-		versionIDs = append(versionIDs, revision.GetString("version"))
-	}
-	versions, err := findCandidateRecords(app, arcadeinternal.CollectionGameSeriesVersion, "id", versionIDs)
+	installationsByStateID, err := loadArcadeGameInstallations(app, stateIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -237,38 +228,6 @@ func BuildArcadeCandidates(app core.App) ([]ArcadeCandidate, error) {
 	basicByID := make(map[string]*core.Record, len(basics))
 	for _, basicRec := range basics {
 		basicByID[basicRec.Id] = basicRec
-	}
-
-	seriesByVersionID := make(map[string]string, len(versions))
-	for _, versionRec := range versions {
-		if sid, ok := arcadeinternal.AsString(versionRec.Get("series")); ok {
-			sid = strings.TrimSpace(sid)
-			if sid != "" {
-				seriesByVersionID[versionRec.Id] = sid
-			}
-		}
-	}
-
-	installationsByStateID := map[string][]ArcadeGameInstallation{}
-	for _, revision := range revisions {
-		stateID := strings.TrimSpace(revision.GetString("batch"))
-		versionID := strings.TrimSpace(revision.GetString("version"))
-		if stateID == "" || versionID == "" {
-			continue
-		}
-		seriesID := seriesByVersionID[versionID]
-		if seriesID == "" {
-			continue
-		}
-		installationsByStateID[stateID] = append(installationsByStateID[stateID], ArcadeGameInstallation{
-			SeriesID:  seriesID,
-			CabinetID: strings.TrimSpace(revision.GetString("cabinet")),
-			Quantity:  revision.GetInt("quantity"),
-		})
-	}
-
-	for stateID := range installationsByStateID {
-		sortGameInstallations(installationsByStateID[stateID])
 	}
 
 	candidates := make([]ArcadeCandidate, 0, len(arcades))
@@ -288,43 +247,6 @@ func BuildArcadeCandidates(app core.App) ([]ArcadeCandidate, error) {
 	return candidates, nil
 }
 
-// findCandidateRecords reads only selected current records. Batching keeps the
-// filter below SQLite's parameter limit on larger public arcade catalogs.
-func findCandidateRecords(app core.App, collection, field string, values []string) ([]*core.Record, error) {
-	const batchSize = 400
-	seen := make(map[string]struct{}, len(values))
-	unique := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		unique = append(unique, value)
-	}
-	if len(unique) == 0 {
-		return []*core.Record{}, nil
-	}
-
-	records := make([]*core.Record, 0, len(unique))
-	for start := 0; start < len(unique); start += batchSize {
-		end := min(start+batchSize, len(unique))
-		batchValues := make([]any, end-start)
-		for i, value := range unique[start:end] {
-			batchValues[i] = value
-		}
-		batch, err := app.FindAllRecords(collection, dbx.In(field, batchValues...))
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, batch...)
-	}
-	return records, nil
-}
-
 func buildArcadeCandidate(app core.App, arcadeRec *core.Record) (ArcadeCandidate, bool) {
 	if app == nil || arcadeRec == nil {
 		return ArcadeCandidate{}, false
@@ -340,8 +262,12 @@ func buildArcadeCandidate(app core.App, arcadeRec *core.Record) (ArcadeCandidate
 		return ArcadeCandidate{}, false
 	}
 
-	installations := loadArcadeGameInstallations(app, arcadeRec.GetString("game_v2"))
-	return buildArcadeCandidateFromRecords(arcadeRec, basicRec, installations)
+	stateID := strings.TrimSpace(arcadeRec.GetString("game_v2"))
+	installations, err := loadArcadeGameInstallations(app, []string{stateID})
+	if err != nil {
+		return ArcadeCandidate{}, false
+	}
+	return buildArcadeCandidateFromRecords(arcadeRec, basicRec, installations[stateID])
 }
 
 func buildArcadeCandidateFromRecords(arcadeRec, basicRec *core.Record, installations []ArcadeGameInstallation) (ArcadeCandidate, bool) {
@@ -379,37 +305,49 @@ func buildArcadeCandidateFromRecords(arcadeRec, basicRec *core.Record, installat
 	return candidate, true
 }
 
-func loadArcadeGameInstallations(app core.App, stateID string) []ArcadeGameInstallation {
-	stateID = strings.TrimSpace(stateID)
-	if app == nil || stateID == "" {
-		return nil
-	}
-
-	revisions, err := app.FindRecordsByFilter(arcadeinternal.CollectionArcadeGameRevision, "batch={:id}", "", 0, 0, dbx.Params{"id": stateID})
+func loadArcadeGameInstallations(app core.App, stateIDs []string) (map[string][]ArcadeGameInstallation, error) {
+	revisions, err := arcadeinternal.FindRecordsByValues(app, arcadeinternal.CollectionArcadeGameRevision, "batch", stateIDs)
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	versionIDs := make([]string, 0, len(revisions))
+	for _, revision := range revisions {
+		versionIDs = append(versionIDs, revision.GetString("version"))
+	}
+	versions, err := arcadeinternal.FindRecordsByValues(app, arcadeinternal.CollectionGameSeriesVersion, "id", versionIDs)
+	if err != nil {
+		return nil, err
 	}
 
-	installations := make([]ArcadeGameInstallation, 0, len(revisions))
-	for _, revision := range revisions {
-		versionID := strings.TrimSpace(revision.GetString("version"))
-		if versionID == "" {
-			continue
-		}
-		verRec, err := app.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, versionID)
-		if err != nil || verRec == nil {
-			continue
-		}
-		if sid, ok := arcadeinternal.AsString(verRec.Get("series")); ok && strings.TrimSpace(sid) != "" {
-			installations = append(installations, ArcadeGameInstallation{
-				SeriesID:  strings.TrimSpace(sid),
-				CabinetID: strings.TrimSpace(revision.GetString("cabinet")),
-				Quantity:  revision.GetInt("quantity"),
-			})
+	seriesByVersionID := make(map[string]string, len(versions))
+	for _, versionRec := range versions {
+		if sid, ok := arcadeinternal.AsString(versionRec.Get("series")); ok {
+			sid = strings.TrimSpace(sid)
+			if sid != "" {
+				seriesByVersionID[versionRec.Id] = sid
+			}
 		}
 	}
-	sortGameInstallations(installations)
-	return installations
+
+	installationsByStateID := map[string][]ArcadeGameInstallation{}
+	for _, revision := range revisions {
+		stateID := strings.TrimSpace(revision.GetString("batch"))
+		versionID := strings.TrimSpace(revision.GetString("version"))
+		if stateID == "" || versionID == "" {
+			continue
+		}
+		seriesID := seriesByVersionID[versionID]
+		if seriesID == "" {
+			continue
+		}
+		installationsByStateID[stateID] = append(installationsByStateID[stateID], ArcadeGameInstallation{
+			SeriesID:  seriesID,
+			CabinetID: strings.TrimSpace(revision.GetString("cabinet")),
+			Quantity:  revision.GetInt("quantity"),
+		})
+	}
+
+	return installationsByStateID, nil
 }
 
 func cloneArcadeCandidates(candidates []ArcadeCandidate) []ArcadeCandidate {
