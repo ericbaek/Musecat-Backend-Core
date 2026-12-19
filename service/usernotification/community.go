@@ -2,11 +2,12 @@ package usernotification
 
 import (
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"strings"
-	"time"
 )
 
 const CommunityMention = "community_mention"
@@ -19,9 +20,33 @@ func IsCommunity(kind string) bool {
 	return kind == CommunityMention || kind == CommunityLike || kind == CommunityComment || kind == CommunityReply
 }
 
-// CommunityLiveSQL excludes retracted events before grouping and pagination.
+// communityLiveSQL excludes retracted events before grouping and pagination.
+// Only likes require an achievement. Use the current post and reply target
+// so edits, removals and changes of flair apply to both inbox and delivery.
 func communityLiveSQL(alias string) string {
-	return fmt.Sprintf(`EXISTS (SELECT 1 FROM community_post p WHERE p.id=%[1]s.community_post AND p.status='active' AND p.flair='achievement') AND ((%[1]s.kind='community_mention' AND EXISTS (SELECT 1 FROM community_post mp,json_each(mp.mentions) m WHERE mp.id=%[1]s.community_post AND json_extract(m.value,'$.kind')='user' AND json_extract(m.value,'$.id')=%[1]s.user)) OR (%[1]s.kind='community_like' AND EXISTS (SELECT 1 FROM community_post_like l WHERE l.post=%[1]s.community_post AND l.author=%[1]s.actor)) OR (%[1]s.kind IN ('community_comment','community_reply') AND EXISTS (SELECT 1 FROM community_comment c WHERE c.id=%[1]s.community_comment AND c.post=%[1]s.community_post AND c.status='active' AND (%[1]s.kind!='community_reply' OR EXISTS(SELECT 1 FROM community_comment target WHERE target.id=%[1]s.community_thread AND target.status='active' AND target.author=%[1]s.user)))))`, alias)
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM community_post p
+		WHERE p.id=%[1]s.community_post AND p.status='active' AND (
+			(%[1]s.kind='community_mention' AND EXISTS (
+				SELECT 1 FROM json_each(p.mentions) m
+				WHERE json_extract(m.value,'$.kind')='user' AND json_extract(m.value,'$.id')=%[1]s.user
+			)) OR
+			(%[1]s.kind='community_like' AND p.flair='achievement' AND p.author=%[1]s.user AND EXISTS (
+				SELECT 1 FROM community_post_like l WHERE l.post=p.id AND l.author=%[1]s.actor
+			)) OR
+			(%[1]s.kind IN ('community_comment','community_reply') AND EXISTS (
+				SELECT 1 FROM community_comment c
+				WHERE c.id=%[1]s.community_comment AND c.post=p.id AND c.status='active' AND (
+					(%[1]s.kind='community_comment' AND p.author=%[1]s.user) OR
+					(%[1]s.kind='community_reply' AND c.reply_to=%[1]s.community_thread AND EXISTS (
+						SELECT 1 FROM community_comment target
+						WHERE target.id=%[1]s.community_thread AND target.post=p.id
+						AND target.status='active' AND target.author=%[1]s.user
+					))
+				)
+			))
+		)
+	)`, alias)
 }
 
 // CommunityInboxFilter keeps only the latest live event in each logical inbox item.
@@ -37,7 +62,7 @@ func CommunityViewing(app core.App, userID, postID string, now time.Time) (bool,
 
 // NotifyCommunityTx runs in the same transaction as the source mutation.
 func NotifyCommunityTx(app core.App, post, comment *core.Record, actor string) error {
-	if post.GetString("status") != "active" || post.GetString("flair") != "achievement" {
+	if post.GetString("status") != "active" || (comment == nil && post.GetString("flair") != "achievement") {
 		return nil
 	}
 	kind, userID, thread, event := CommunityLike, post.GetString("author"), "", "community-like:"+post.Id+":"+actor
@@ -93,30 +118,24 @@ func NotifyCommunityTx(app core.App, post, comment *core.Record, actor string) e
 	return enqueueDevicesTx(app, row, userID)
 }
 
-func communityVisible(app core.App, user, row *core.Record) bool {
+func communityVisible(app core.App, user, row *core.Record, requireUnread bool) bool {
 	if user == nil || user.GetBool("withdrawn") || row.GetString("user") != user.Id {
 		return false
 	}
-	post, err := app.FindRecordById("community_post", row.GetString("community_post"))
-	if err != nil || post.GetString("status") != "active" || post.GetString("flair") != "achievement" {
-		return false
-	}
-	if row.GetString("kind") == CommunityReply {
-		target, err := app.FindRecordById("community_comment", row.GetString("community_thread"))
-		if err != nil || target.GetString("author") != user.Id || target.GetString("status") != "active" {
-			return false
-		}
-	} else if row.GetString("kind") != CommunityMention && post.GetString("author") != user.Id {
-		return false
-	}
-	rows := []*core.Record{}
-	err = app.RecordQuery(Inbox).AndWhere(dbx.NewExp("user_notification.id={:id} AND "+communityLiveSQL("user_notification"), dbx.Params{"id": row.Id})).Limit(1).All(&rows)
-	return err == nil && len(rows) > 0
+	// Check the stored recipient and source together. The same predicate also
+	// determines which event represents a group after a comment is deleted.
+	var visible int
+	err := app.DB().NewQuery(`SELECT EXISTS (
+		SELECT 1 FROM user_notification n
+		WHERE n.id={:id} AND n.user={:user} AND (NOT {:unread} OR n.read=0)
+		AND ` + communityLiveSQL("n") + `)`).
+		Bind(dbx.Params{"id": row.Id, "user": user.Id, "unread": requireUnread}).Row(&visible)
+	return err == nil && visible != 0
 }
 
 // CommunityPushDeliverable rechecks reads and live viewing immediately before delivery.
 func CommunityPushDeliverable(app core.App, user, row *core.Record, now time.Time) (bool, error) {
-	if row.GetString("kind") == CommunityLike || row.GetBool("read") || !communityVisible(app, user, row) {
+	if row.GetString("kind") == CommunityLike || row.GetBool("read") || !communityVisible(app, user, row, true) {
 		return false, nil
 	}
 	viewing, err := CommunityViewing(app, user.Id, row.GetString("community_post"), now)
@@ -124,20 +143,100 @@ func CommunityPushDeliverable(app core.App, user, row *core.Record, now time.Tim
 }
 
 func communityItem(app core.App, row *core.Record, locale string) map[string]any {
-	name := ""
-	if actor, err := app.FindRecordById("user", row.GetString("actor")); err == nil {
-		name = actor.GetString("username")
-	}
-	var count struct {
-		Total int `db:"total"`
-	}
-	_ = app.DB().NewQuery(`SELECT count(*) total FROM user_notification n WHERE n.user={:user} AND n.kind={:kind} AND n.community_post={:post} AND n.community_thread={:thread} AND ` + communityLiveSQL("n")).Bind(dbx.Params{"user": row.GetString("user"), "kind": row.GetString("kind"), "post": row.GetString("community_post"), "thread": row.GetString("community_thread")}).One(&count)
-	title, message := "성과", name+"님이 내 성과에 댓글을 남겼습니다."
 	kind := row.GetString("kind")
+	var group struct {
+		Name  string `db:"name"`
+		Flair string `db:"flair"`
+		Total int    `db:"total"`
+	}
+	// Fetch current copy inputs alongside the live group size. No post or
+	// comment text belongs in the device notification.
+	_ = app.DB().NewQuery(`SELECT
+		COALESCE((SELECT username FROM user WHERE id={:actor}), '') AS name,
+		COALESCE((SELECT flair FROM community_post WHERE id={:post}), '') AS flair,
+		COUNT(*) AS total
+		FROM user_notification n
+		WHERE n.user={:user} AND n.kind={:kind} AND n.community_post={:post}
+		AND n.community_thread={:thread} AND ` + communityLiveSQL("n")).Bind(dbx.Params{
+		"actor": row.GetString("actor"), "user": row.GetString("user"), "kind": kind,
+		"post": row.GetString("community_post"), "thread": row.GetString("community_thread"),
+	}).One(&group)
+	title, message := communityText(group.Flair, kind, group.Name, locale, group.Total)
+	link := "/community/" + row.GetString("community_post")
+	if comment := row.GetString("community_comment"); comment != "" {
+		link += "?comment=" + comment + "#comment-" + comment
+	}
+	return map[string]any{"groupKey": kind + ":" + row.GetString("community_post") + ":" + row.GetString("community_thread"), "id": row.Id, "kind": kind, "read": row.GetBool("read"), "created": row.GetString("created"), "title": title, "message": strings.TrimSpace(message), "arcadeName": "", "gameName": "", "reaction": "", "url": link}
+}
+
+func communityText(flair, kind, name, locale string, total int) (string, string) {
+	if flair == "achievement" {
+		return achievementText(kind, name, locale, total)
+	}
+	question := flair == "question"
+	var title, message, unit string
+	switch locale {
+	case "en":
+		title, message, unit = "Feed", name+" commented on your post.", "comments"
+		if question {
+			title, message, unit = "Question", name+" answered your question.", "answers"
+		}
+		switch kind {
+		case CommunityReply:
+			message, unit = name+" replied to your comment.", "replies"
+		case CommunityMention:
+			if question {
+				return title, name + " mentioned you in a question."
+			}
+			return title, name + " mentioned you in a post."
+		}
+		if total > 1 {
+			message += fmt.Sprintf(" (%d %s)", total, unit)
+		}
+	case "ja":
+		title, message, unit = "フィード", name+"さんが投稿にコメントしました。", "コメント"
+		if question {
+			title, message, unit = "質問", name+"さんが質問に回答しました。", "回答"
+		}
+		switch kind {
+		case CommunityReply:
+			message, unit = name+"さんがコメントに返信しました。", "返信"
+		case CommunityMention:
+			if question {
+				return title, name + "さんが質問であなたをメンションしました。"
+			}
+			return title, name + "さんが投稿であなたをメンションしました。"
+		}
+		if total > 1 {
+			message += fmt.Sprintf("（%s%d件）", unit, total)
+		}
+	default:
+		title, message, unit = "피드", name+"님이 내 글에 댓글을 남겼습니다.", "댓글"
+		if question {
+			title, message, unit = "질문", name+"님이 내 질문에 답변을 남겼습니다.", "답변"
+		}
+		switch kind {
+		case CommunityReply:
+			message, unit = name+"님이 내 댓글에 답글을 남겼습니다.", "답글"
+		case CommunityMention:
+			if question {
+				return title, name + "님이 질문에서 나를 언급했습니다."
+			}
+			return title, name + "님이 글에서 나를 언급했습니다."
+		}
+		if total > 1 {
+			message += fmt.Sprintf(" (%s %d개)", unit, total)
+		}
+	}
+	return title, message
+}
+
+func achievementText(kind, name, locale string, total int) (string, string) {
+	title, message := "성과", name+"님이 내 성과에 댓글을 남겼습니다."
 	if kind == CommunityLike {
 		message = name + "님이 내 성과를 좋아합니다."
-		if count.Total > 1 {
-			message = fmt.Sprintf("%s님 외 %d명이 내 성과를 좋아합니다.", name, count.Total-1)
+		if total > 1 {
+			message = fmt.Sprintf("%s님 외 %d명이 내 성과를 좋아합니다.", name, total-1)
 		}
 	} else if kind == CommunityReply {
 		message = name + "님이 내 댓글에 답글을 남겼습니다."
@@ -150,8 +249,8 @@ func communityItem(app core.App, row *core.Record, locale string) map[string]any
 		}
 		if kind == CommunityLike {
 			message = name + " liked your achievement."
-			if count.Total > 1 {
-				message = fmt.Sprintf("%s and %d others liked your achievement.", name, count.Total-1)
+			if total > 1 {
+				message = fmt.Sprintf("%s and %d others liked your achievement.", name, total-1)
 			}
 		}
 	} else if locale == "ja" {
@@ -162,18 +261,18 @@ func communityItem(app core.App, row *core.Record, locale string) map[string]any
 		}
 		if kind == CommunityLike {
 			message = name + "さんが実績にいいねしました。"
-			if count.Total > 1 {
-				message = fmt.Sprintf("%sさんと他%d人が実績にいいねしました。", name, count.Total-1)
+			if total > 1 {
+				message = fmt.Sprintf("%sさんと他%d人が実績にいいねしました。", name, total-1)
 			}
 		}
 	}
-	if kind != CommunityLike && count.Total > 1 {
+	if kind != CommunityLike && total > 1 {
 		if locale == "en" {
-			message += fmt.Sprintf(" (%d comments)", count.Total)
+			message += fmt.Sprintf(" (%d comments)", total)
 		} else if locale == "ja" {
-			message += fmt.Sprintf("（%d件）", count.Total)
+			message += fmt.Sprintf("（%d件）", total)
 		} else {
-			message += fmt.Sprintf(" (%d개)", count.Total)
+			message += fmt.Sprintf(" (%d개)", total)
 		}
 	}
 	if kind == CommunityMention {
@@ -186,11 +285,7 @@ func communityItem(app core.App, row *core.Record, locale string) map[string]any
 			message = name + "님이 성과에서 나를 멘션했습니다."
 		}
 	}
-	link := "/community/" + row.GetString("community_post")
-	if comment := row.GetString("community_comment"); comment != "" {
-		link += "?comment=" + comment + "#comment-" + comment
-	}
-	return map[string]any{"groupKey": kind + ":" + row.GetString("community_post") + ":" + row.GetString("community_thread"), "id": row.Id, "kind": kind, "read": row.GetBool("read"), "created": row.GetString("created"), "title": title, "message": strings.TrimSpace(message), "arcadeName": "", "gameName": "", "reaction": "", "url": link}
+	return title, message
 }
 
 // RetractCommunityLikeTx retires the original alert without removing its durable
@@ -211,7 +306,7 @@ func RetractCommunityLikeTx(app core.App, postID, actor string) error {
 
 // NotifyMentionsTx shares the source transaction and keeps one durable event per post/user.
 func NotifyMentionsTx(app core.App, post *core.Record, actor string) error {
-	if post.GetString("status") != "active" || post.GetString("flair") != "achievement" {
+	if post.GetString("status") != "active" {
 		return nil
 	}
 	seen := map[string]bool{}

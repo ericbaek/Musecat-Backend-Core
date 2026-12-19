@@ -8274,10 +8274,20 @@ paths:
   /user/notifications:
     get:
       summary: List the authenticated user's notifications
-      description: Active account required. Private, no-store inbox with up to 20 visible entries, newest first. Rechecks source visibility and current arcade management rights. Community events group before pagination and unread counting; likes never push, and comments/replies use a ten-minute per-post/device push cooldown. The durable arcade_setup notice remains visible to current active exact arcade_owner accounts regardless of saved inquiry/report modes; reading it never changes settings. Does not expose endpoints or subscription credentials.
-      security: [{bearerAuth: []}]
+      description: |
+        Active account required. Private, no-store inbox with up to 20 visible
+        entries, newest first. Rechecks source visibility and current arcade
+        management rights. Community comments, replies and verified post-body
+        user mentions apply to all seven flairs. Only achievements notify for
+        likes, which never push. Grouping precedes pagination and unread counting.
+        Replies point to the exact reply, and comments and replies use a
+        ten-minute per-post/device push cooldown. The durable arcade_setup
+        notice remains visible to current active exact arcade_owner accounts
+        regardless of saved inquiry/report modes. Reading it never changes
+        settings. Does not expose endpoints or subscription credentials.
+      security: [{bearerAuth: []}, {nativeSession: []}]
       parameters:
-        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: Announcement title/summary language and audience filter; message team names and photo-only previews also use this locale.}
+        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: "Language for community titles and messages including group counts, announcement copy and audience filter, message team names and photo-only previews."}
         - {name: before, in: query, schema: {type: string}, description: Last notification id from the previous page.}
       responses:
         '200':
@@ -8295,13 +8305,13 @@ paths:
                       required: [id, kind, read, created, arcadeName, gameName, message, reaction, url]
                       properties:
                         id: {type: string}
-                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, aime_recovery, app_beta_level], description: app_beta_level tells a user who requested it that they reached the app beta level. aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
+                        kind: {type: string, enum: [report_created, report_reaction, feedback_created, feedback_reply, arcade_setup, message, announcement, community_like, community_comment, community_reply, community_mention, aime_recovery, app_beta_level], description: app_beta_level tells a user who requested it that they reached the app beta level. aime_recovery appears only on historic rows from the retired 2026-11 ALL.Net recovery alert.}
                         groupKey: {type: string, description: Stable community grouping identity across new event IDs.}
                         read: {type: boolean}
                         created: {type: string}
                         arcadeName: {type: string}
                         gameName: {type: string}
-                        title: {type: string, description: Localized announcement title or message sender identity.}
+                        title: {type: string, description: Localized community category or announcement title or message sender identity.}
                         message: {type: string}
                         reaction: {type: string}
                         url: {type: string, description: "Server-generated relative deep link. Announcements open /community/updates?announcement=id, feedback opens /updates/feedback?thread=id, and arcade_setup resolves current ownership to /arcade/id?setup=dashboard (legacy redirect fallback). Community events open /community/postId or /community/postId?comment=commentId#comment-commentId."}
@@ -8312,7 +8322,7 @@ paths:
   /user/notifications/read:
     post:
       summary: Persist read state for one or all own notifications
-      security: [{bearerAuth: []}]
+      security: [{bearerAuth: []}, {nativeSession: []}]
       requestBody:
         required: true
         content:

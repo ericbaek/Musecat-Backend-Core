@@ -2,25 +2,33 @@ package community_test
 
 import (
 	"fmt"
+	"strings"
+	"testing"
+	"time"
+
 	notificationhandler "github.com/ericbaek/musecat-backend-core/handlers/user/notifications"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
-	"strings"
-	"testing"
-	"time"
+	"github.com/pocketbase/pocketbase/tests"
 )
 
-func TestAchievementNotificationGroupingAndViewing(t *testing.T) {
+func newCommunityNotificationApp(t *testing.T) *tests.TestApp {
+	t.Helper()
 	app := newCommunityTestApp(t)
-	defer app.Cleanup()
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		g := se.Router.Group("/user/notifications").Bind(apis.RequireAuth("user"))
 		g.GET("", notificationhandler.List)
 		g.POST("/read", notificationhandler.Read)
 		return se.Next()
 	})
+	return app
+}
+
+func TestAchievementNotificationGroupingAndViewing(t *testing.T) {
+	app := newCommunityNotificationApp(t)
+	defer app.Cleanup()
 	ownerToken, owner := createCommunityUser(t, app)
 	aToken, a := createCommunityUser(t, app)
 	bToken, _ := createCommunityUser(t, app)
