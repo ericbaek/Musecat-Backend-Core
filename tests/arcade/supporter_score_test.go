@@ -15,6 +15,8 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
@@ -140,6 +142,93 @@ func TestGetSupporterScore_BreakdownAndExclusion(t *testing.T) {
 	}
 
 	scenario.Test(t)
+}
+
+func TestSupporterPhotoLedgerMatchesSeasonAndPreservesRecordedAmounts(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
+	app := newArcadeTestApp(t)
+	token, user := createAuthUser(t, app)
+	id, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Photo Arcade", Address: "Road", Location: location{Lat: 37.5, Lon: 127}})
+	start := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
+	grants := []struct {
+		kind, action string
+		exp          int
+	}{
+		{xp.ArcadeEditKind(id, "photo") + ":old-grant", "photo", 3},
+		{xp.ArcadePhotoSubmissionKind(id), "photo_submission", 5},
+		{xp.ArcadePhotoGrantKind(id, "first"), "photo_submission", 2},
+		{xp.ArcadePhotoGrantKind(id, "campaign"), "photo_submission", 4},
+		{xp.ArcadePhotoGrantKind(id, "adjustment"), "photo_submission", -2},
+		{"xp:unknown:" + id, "other", 7},
+	}
+	total := 0
+	for i, grant := range grants {
+		seedSupporterLedgerEntry(t, app, user.Id, grant.kind, total, total+grant.exp, start.Add(time.Duration(i)*time.Minute))
+		total += grant.exp
+	}
+	seedUserLevelExp(t, app, user.Id, total)
+	result := nativeBulkRequest(t, app, "GET", "/supporter/score", token, nil, 200).(map[string]any)
+	entries := mapSliceFromAny(t, result["entries"])
+	if len(entries) != len(grants) || result["total_exp"] != float64(total) {
+		t.Fatalf("ledger total=%v entries=%d", result["total_exp"], len(entries))
+	}
+	for i, grant := range grants {
+		entry := entries[len(entries)-1-i]
+		if entry["kind"] != grant.kind || entry["exp"] != float64(grant.exp) || entry["action"] != grant.action {
+			t.Errorf("%s returned action=%v exp=%v", grant.kind, entry["action"], entry["exp"])
+		}
+		if grant.action == "other" {
+			if entry["source"] != "other" || entry["arcade_id"] != nil {
+				t.Error("unknown key linked to an arcade")
+			}
+			continue
+		}
+		if entry["source"] != "arcade" || entry["arcade_id"] != id || entry["target_id"] != id || entry["arcade_name"] != "Photo Arcade" {
+			t.Errorf("%s lost arcade context", grant.kind)
+		}
+		detail, _ := entry["detail"].(map[string]any)
+		if grant.action == "photo" && detail["grant_key"] != "old-grant" {
+			t.Error("legacy edit grant key lost")
+		}
+		if atom, ok := strings.CutPrefix(grant.kind, "xp:arcade-photo:"+id+":"); ok && detail["atom_id"] != atom {
+			t.Errorf("missing photo atom ID %s", atom)
+		}
+	}
+	summary, err := awards.LoadSummary(app, user.Id, awards.SeasonAt(start))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Points[awards.DomainPhoto] != 12 || summary.Lifetime["photos"] != 4 {
+		t.Fatalf("photo awards changed, net=%d lifetime=%d", summary.Points[awards.DomainPhoto], summary.Lifetime["photos"])
+	}
+}
+
+func TestSupporterPhotoLedgerRestoringSelectionKeepsOneGrant(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
+	app := newArcadeTestApp(t)
+	token, user := createAuthUser(t, app)
+	id, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Photo Arcade", Address: "Road", Location: location{Lat: 37.5, Lon: 127}})
+	seed := seedPhotoAtom(t, app, id, user.Id, true)
+	seedPhotoMolecule(t, app, id, user.Id, []string{seed})
+	atom := seedPhotoAtom(t, app, id, user.Id, false)
+	for _, step := range []struct {
+		photos []string
+		award  int
+	}{
+		{[]string{atom, seed}, 2},
+		{[]string{seed}, 0},
+		{[]string{atom, seed}, 0},
+	} {
+		result := nativeBulkRequest(t, app, "PUT", "/arcade/photo", token, map[string]any{"arcade": id, "photos": step.photos}, 200).(map[string]any)
+		if got := xpDiff(t, result); got != step.award {
+			t.Fatalf("photo selection awarded %d, want %d", got, step.award)
+		}
+	}
+	score := nativeBulkRequest(t, app, "GET", "/supporter/score", token, nil, 200).(map[string]any)
+	entries := mapSliceFromAny(t, score["entries"])
+	if score["total_exp"] != float64(2) || len(entries) != 1 || entries[0]["kind"] != xp.ArcadePhotoGrantKind(id, atom) || entries[0]["action"] != "photo_submission" {
+		t.Fatal("restoring a published photo should keep exactly one original grant")
+	}
 }
 
 func TestGetSupporterScore_VisitArcadeAssociation(t *testing.T) {

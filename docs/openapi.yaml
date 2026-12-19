@@ -2409,6 +2409,10 @@ components:
     SupporterLedgerDetail:
       type: object
       additionalProperties: true
+      properties:
+        atom_id:
+          type: string
+          description: Published photo atom for a per-photo XP grant.
     SupporterLedgerEntry:
       type: object
       required: [id, kind, source, action, exp, previous_exp, new_exp, created]
@@ -2423,8 +2427,10 @@ components:
           enum: [arcade, visit, flag, flag_reaction, attendance, other]
         action:
           type: string
+          description: Per-photo grants and legacy one-time submissions use photo_submission. Historical photo edits keep the photo action.
         exp:
           type: integer
+          description: Signed XP delta at the time of the grant or correction.
         previous_exp:
           type: integer
         new_exp:
@@ -5704,7 +5710,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Current supporter XP ledger timeline.
+          description: Current supporter XP ledger timeline. Photo submissions include the related arcade and preserve each recorded XP delta.
           content:
             application/json:
               schema:

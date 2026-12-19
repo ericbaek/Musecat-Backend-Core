@@ -51,15 +51,6 @@ type SupporterScoreResponse struct {
 	LatestRequest *SupporterLatestRequest `json:"latest_request,omitempty"`
 }
 
-type supporterLogRow struct {
-	ID          string
-	Kind        string
-	PreviousExp int
-	NewExp      int
-	DiffExp     int
-	Created     string
-}
-
 func BuildSupporterScore(app core.App, userID string) (*SupporterScoreResponse, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -88,42 +79,33 @@ ORDER BY created DESC, id DESC
 	}
 	defer rows.Close()
 
-	logRows := make([]supporterLogRow, 0)
+	entries := make([]SupporterLedgerEntry, 0)
+	attendanceExp := 0
 	arcadeIDs := map[string]struct{}{}
 	flagIDs := map[string]struct{}{}
 	reactionIDs := map[string]struct{}{}
 	visitIDs := map[string]struct{}{}
 
 	for rows.Next() {
-		var row supporterLogRow
-		if err := rows.Scan(&row.ID, &row.Kind, &row.PreviousExp, &row.NewExp, &row.DiffExp, &row.Created); err != nil {
+		var entry SupporterLedgerEntry
+		if err := rows.Scan(&entry.ID, &entry.Kind, &entry.PreviousExp, &entry.NewExp, &entry.Exp, &entry.Created); err != nil {
 			return nil, fmt.Errorf("scan supporter ledger failed: %w", err)
 		}
-		row.Kind = strings.TrimSpace(row.Kind)
-		logRows = append(logRows, row)
-
-		source, action, arcadeID, targetID, _ := parseSupporterLedgerKind(row.Kind)
-		switch source {
+		entry.Kind = strings.TrimSpace(entry.Kind)
+		entry.Source, entry.Action, entry.ArcadeID, entry.TargetID, entry.Detail = parseSupporterLedgerKind(entry.Kind)
+		switch entry.Source {
 		case "arcade":
-			if arcadeID != "" {
-				arcadeIDs[arcadeID] = struct{}{}
-			}
+			arcadeIDs[entry.ArcadeID] = struct{}{}
 		case "flag":
-			if targetID != "" {
-				flagIDs[targetID] = struct{}{}
-			}
+			flagIDs[entry.TargetID] = struct{}{}
 		case "flag_reaction":
-			if targetID != "" {
-				reactionIDs[targetID] = struct{}{}
-			}
+			reactionIDs[entry.TargetID] = struct{}{}
 		case "visit":
-			if targetID != "" {
-				visitIDs[targetID] = struct{}{}
-			}
+			visitIDs[entry.TargetID] = struct{}{}
+		case "attendance":
+			attendanceExp += entry.Exp
 		}
-		if action == "photo_submission" && arcadeID != "" {
-			arcadeIDs[arcadeID] = struct{}{}
-		}
+		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate supporter ledger failed: %w", err)
@@ -146,60 +128,28 @@ ORDER BY created DESC, id DESC
 		return nil, err
 	}
 
-	entries := make([]SupporterLedgerEntry, 0, len(logRows))
-	attendanceExp := 0
-	for _, row := range logRows {
-		source, action, arcadeID, targetID, detail := parseSupporterLedgerKind(row.Kind)
-		entry := SupporterLedgerEntry{
-			ID:          row.ID,
-			Kind:        row.Kind,
-			Source:      source,
-			Action:      action,
-			Exp:         row.DiffExp,
-			PreviousExp: row.PreviousExp,
-			NewExp:      row.NewExp,
-			Created:     row.Created,
-			Detail:      detail,
-		}
-
-		switch source {
+	// Keep the SQL timeline order and reuse the parsed kind for enrichment.
+	for i := range entries {
+		entry := &entries[i]
+		var ref arcadeRef
+		switch entry.Source {
 		case "arcade":
-			entry.ArcadeID = arcadeID
-			entry.ArcadeName = arcadeNameByID[arcadeID]
-			entry.TargetID = arcadeID
+			entry.ArcadeName = arcadeNameByID[entry.ArcadeID]
+			entry.TargetID = entry.ArcadeID
 			entry.TargetName = entry.ArcadeName
+			continue
 		case "flag":
-			entry.TargetID = targetID
-			if ref, ok := flagArcadeByID[targetID]; ok {
-				entry.ArcadeID = ref.ArcadeID
-				entry.ArcadeName = ref.ArcadeName
-			}
+			ref = flagArcadeByID[entry.TargetID]
 		case "flag_reaction":
-			entry.TargetID = targetID
-			if ref, ok := reactionArcadeByID[targetID]; ok {
-				entry.ArcadeID = ref.ArcadeID
-				entry.ArcadeName = ref.ArcadeName
-			}
+			ref = reactionArcadeByID[entry.TargetID]
 		case "visit":
-			entry.TargetID = targetID
-			if ref, ok := visitArcadeByID[targetID]; ok {
-				entry.ArcadeID = ref.ArcadeID
-				entry.ArcadeName = ref.ArcadeName
-			}
+			ref = visitArcadeByID[entry.TargetID]
+		default:
+			continue
 		}
-
-		if source == "attendance" {
-			attendanceExp += row.DiffExp
-		}
-		entries = append(entries, entry)
+		entry.ArcadeID = ref.ArcadeID
+		entry.ArcadeName = ref.ArcadeName
 	}
-
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].Created == entries[j].Created {
-			return entries[i].ID > entries[j].ID
-		}
-		return entries[i].Created > entries[j].Created
-	})
 
 	out := &SupporterScoreResponse{
 		TotalExp:      totalExp,
@@ -260,6 +210,12 @@ func loadVisitArcadeRefs(app core.App, visitIDs []string) (map[string]arcadeRef,
 func parseSupporterLedgerKind(kind string) (source, action, arcadeID, targetID string, detail map[string]any) {
 	kind = strings.TrimSpace(kind)
 	detail = map[string]any{}
+	if id, atomID, ok := xp.ParseArcadePhotoGrant(kind); ok {
+		if atomID != "" {
+			detail["atom_id"] = atomID
+		}
+		return "arcade", "photo_submission", id, "", detail
+	}
 	switch {
 	case strings.HasPrefix(kind, "xp:attendance:service:"):
 		source = "attendance"
@@ -282,10 +238,6 @@ func parseSupporterLedgerKind(kind string) (source, action, arcadeID, targetID s
 		if len(parts) > 2 && parts[2] != "" {
 			detail["grant_key"] = parts[2]
 		}
-	case strings.HasPrefix(kind, "xp:arcade-photo-submission:"):
-		source = "arcade"
-		action = "photo_submission"
-		arcadeID = strings.TrimPrefix(kind, "xp:arcade-photo-submission:")
 	case strings.HasPrefix(kind, "xp:arcade-visit:"):
 		source = "visit"
 		action = "verified_visit"

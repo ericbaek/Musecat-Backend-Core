@@ -457,6 +457,15 @@ still ranked. Only positive edit grants count; corrections do not reduce a
 contributor's earned XP. Withdrawn users are omitted. Each metric independently
 selects its top five and computes tie ranks from its own score.
 
+`GET /supporter/score` reports per-photo grants and historical
+`xp:arcade-photo-submission:<arcadeId>` entries under `arcade` /
+`photo_submission`. The arcade remains the target. Per-photo entries also
+include `detail.atom_id`. Historical `xp:arcade-edit:photo` rows keep the
+`photo` action and any edit grant key. Season photo points include signed
+deltas from these three forms. Lifetime photo counts use positive grants.
+The timeline preserves recorded amounts, including corrections and unknown
+kinds, without recomputing past awards from current grant rules.
+
 ## Arcade aggregate and history
 
 | Data | Source of truth | Mutation owner | Rules |

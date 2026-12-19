@@ -11,6 +11,7 @@ import (
 
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
 const arcadeContributionRankingLimit = 5
@@ -67,7 +68,7 @@ func loadArcadeContributionRankings(app core.App, ctx context.Context, arcadeID,
 		"arcade": arcadeID,
 		"metric": metric,
 		"limit":  arcadeContributionRankingLimit,
-		"photo":  "xp:arcade-photo:" + arcadeID + ":%",
+		"photo":  xp.ArcadePhotoGrantKind(arcadeID, "%"),
 	}
 	editPredicates := make([]string, 0, len(arcadeEditRankingParts)+1)
 	for index, part := range arcadeEditRankingParts {
