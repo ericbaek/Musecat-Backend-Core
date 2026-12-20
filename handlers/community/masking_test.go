@@ -37,3 +37,11 @@ func TestMaskStructuredMentionAndRejectAlteredTokens(t *testing.T) {
 		t.Fatal("accepted invalid source range")
 	}
 }
+
+func TestSourceExcludesMultiwordArcade(t *testing.T) {
+	s := SourceContent{Body: "Great place @테스트 게임장"}
+	s.locale = detectOriginal(s, []communitymention.Mention{{Start: 12, End: 20, Label: "테스트 게임장", ID: "abcdefghijklmno", Kind: "arcade"}})
+	if SourceLocale(s) != "en-US" {
+		t.Fatal(s.locale)
+	}
+}

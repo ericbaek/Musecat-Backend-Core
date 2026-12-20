@@ -1,6 +1,7 @@
 package community
 
 import (
+	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 	"os"
 	"regexp"
 	"time"
@@ -14,6 +15,9 @@ var protectedText = regexp.MustCompile(`\[\[MC[TB][0-9]+\]\]|https?://\S+|[@＠#
 // Classify the prose, not arcade mentions or the parent's language. Latin game
 // names and scores are common in both Korean and Japanese captions.
 func SourceLocale(s SourceContent) string {
+	if s.locale != "" {
+		return s.locale
+	}
 	var ko, kana, han, latin int
 	for _, r := range protectedText.ReplaceAllString(s.Title+" "+s.Body, "") {
 		switch {
@@ -53,7 +57,7 @@ func TranslationTargets(locale string) []string {
 // Original_locale is a legacy Korean-only select. The two cached keys uniquely
 // identify the source without rewriting the original or migrating prior rows.
 func servedContent(record *core.Record, source SourceContent, requested string) (LocalizedContent, string, bool) {
-	original := LocalizedContent(source)
+	original := LocalizedContent{Title: source.Title, Body: source.Body}
 	fallback := SourceLocale(source)
 	if record.GetString("translation_status") != "ready" || !translationsPublic() || !inTranslationWindow(record) {
 		return original, fallback, false
@@ -92,4 +96,13 @@ func inTranslationWindow(record *core.Record) bool {
 	start, end, err := translationWindow()
 	created := record.GetDateTime("created").Time()
 	return err == nil && (start.IsZero() || (!created.Before(start) && created.Before(end)))
+}
+
+func detectOriginal(source SourceContent, mentions []communitymention.Mention) string {
+	title, _ := maskField("T", source.Title, nil)
+	body, err := maskField("B", source.Body, mentions)
+	if err != nil {
+		return SourceLocale(source)
+	}
+	return SourceLocale(SourceContent{Title: title.text, Body: body.text})
 }

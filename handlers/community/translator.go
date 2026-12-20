@@ -18,8 +18,9 @@ const (
 )
 
 type SourceContent struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	locale string
+	Title  string `json:"title"`
+	Body   string `json:"body"`
 }
 type LocalizedContent struct {
 	Title string `json:"title"`

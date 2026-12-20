@@ -135,3 +135,31 @@ func TestPullTranslationWindowAndAllDirections(t *testing.T) {
 		t.Fatal("bad date must not open queue")
 	}
 }
+
+func TestPullRejectsBlankTranslation(t *testing.T) {
+	app := newCommunityTestApp(t)
+	defer app.Cleanup()
+	token, _ := createCommunityUser(t, app)
+	id := socialPost(t, app, token)
+	r, err := app.FindRecordById(community.CollectionPost, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Set("translate_after", time.Now().Add(-time.Hour))
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	p := &pullWorker{}
+	community.RegisterTranslationCron(app, p)
+	_, finish, err := p.next()
+	if err != nil || finish == nil {
+		t.Fatal(err)
+	}
+	if err := finish(community.TranslationResult{"en-US": {Body: "  "}, "ja-JP": {Body: "投稿"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err = app.FindRecordById(community.CollectionPost, id)
+	if err != nil || r.GetString("translation_status") != "failed" {
+		t.Fatal("blank result was not rejected", err)
+	}
+}

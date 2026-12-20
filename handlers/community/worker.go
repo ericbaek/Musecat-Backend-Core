@@ -130,6 +130,9 @@ func claimTranslation(app core.App, collection, id string, now time.Time) (bool,
 			body = communitymention.Body(record)
 		}
 		source = SourceContent{Title: record.GetString("title"), Body: body}
+		if collection == CollectionPost {
+			source.locale = detectOriginal(source, communitymention.Read(record))
+		}
 		sourceHash = contentHash(source.Title, source.Body)
 		attempt = record.GetInt("translation_attempts") + 1
 		if attempt > maxTranslationAttempts { // the last lease expired without a result
@@ -335,6 +338,9 @@ func nextTranslation(app core.App, now time.Time) (SourceContent, func(Translati
 			b, err := body.restore(content.Body)
 			if err != nil {
 				return finish(nil, err)
+			}
+			if (strings.TrimSpace(t) == "") != (strings.TrimSpace(source.Title) == "") || (strings.TrimSpace(b) == "") != (strings.TrimSpace(source.Body) == "") {
+				return finish(nil, errors.New("translation changed required fields"))
 			}
 			restored[locale] = LocalizedContent{Title: t, Body: b}
 		}

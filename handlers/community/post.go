@@ -600,7 +600,9 @@ func buildPostResponse(app core.App, record *core.Record, requested string) map[
 	body := communitymention.Body(record)
 	document := communitymention.BodyDocument(record)
 	mentions := communitymention.Read(record)
-	value, sourceLocale, translated := servedContent(record, SourceContent{Title: title, Body: body}, requested)
+	source := SourceContent{Title: title, Body: body}
+	source.locale = detectOriginal(source, mentions)
+	value, sourceLocale, translated := servedContent(record, source, requested)
 	servedLocale := sourceLocale
 	if translated {
 		if doc, links, valid := communitymention.TranslatedDocument(value.Body, mentions); valid {
