@@ -4,6 +4,7 @@ import (
 	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 	"unicode"
 
@@ -89,13 +90,17 @@ func translationWindow() (time.Time, time.Time, error) {
 	if day == "" {
 		return time.Time{}, time.Time{}, nil
 	}
+	day, since := strings.CutSuffix(day, "+")
 	start, err := time.ParseInLocation("2006-01-02", day, time.FixedZone("KST", 9*60*60))
+	if since {
+		return start.UTC(), time.Time{}, err
+	}
 	return start.UTC(), start.AddDate(0, 0, 1).UTC(), err
 }
 func inTranslationWindow(record *core.Record) bool {
 	start, end, err := translationWindow()
 	created := record.GetDateTime("created").Time()
-	return err == nil && (start.IsZero() || (!created.Before(start) && created.Before(end)))
+	return err == nil && (start.IsZero() || (!created.Before(start) && (end.IsZero() || created.Before(end))))
 }
 
 func detectOriginal(source SourceContent, mentions []communitymention.Mention) string {

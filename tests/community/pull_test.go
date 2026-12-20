@@ -130,6 +130,20 @@ func TestPullTranslationWindowAndAllDirections(t *testing.T) {
 			}
 		}
 	}
+	t.Setenv("MUSECAT_TRANSLATION_KST_DATE", "2024-05-02+")
+	src, finish, err := p.next()
+	if err != nil || finish == nil || src.Body != "Tomorrow" {
+		t.Fatal("inclusive since", src, err)
+	}
+	if err := finish(community.TranslationResult{"ko-KR": {Body: "내일"}, "ja-JP": {Body: "明日"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, fn, err := p.next(); err != nil || fn != nil {
+		t.Fatal("claimed older post", err)
+	}
+	if res := decodeBody(t, communityRequest(t, app, "GET", "/community/comment?id="+after+"&locale=ko-KR", "", "")); res["body"] != "내일" {
+		t.Fatal(res)
+	}
 	t.Setenv("MUSECAT_TRANSLATION_KST_DATE", "invalid")
 	if _, fn, err := p.next(); err == nil || fn != nil {
 		t.Fatal("bad date must not open queue")

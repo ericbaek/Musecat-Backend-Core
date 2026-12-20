@@ -260,9 +260,13 @@ func dueTranslations(app core.App, collection string, now time.Time, limit int) 
 	}
 	params := dbx.Params{"max_attempts": maxTranslationAttempts, "now": now, "stale_before": staleBefore}
 	if !start.IsZero() {
-		filter += " && created >= {:window_start} && created < {:window_end}"
+		filter += " && created >= {:window_start}"
 		const layout = "2006-01-02 15:04:05.000Z"
-		params["window_start"], params["window_end"] = start.Format(layout), end.Format(layout)
+		params["window_start"] = start.Format(layout)
+		if !end.IsZero() {
+			filter += " && created < {:window_end}"
+			params["window_end"] = end.Format(layout)
+		}
 	}
 	return app.FindRecordsByFilter(
 		collection,
