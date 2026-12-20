@@ -333,12 +333,12 @@ components:
         photos: {type: array, items: {type: string}, maxItems: 8, description: Ordered stored filenames.}
         title: {type: string}
         body: {type: string, description: Server-derived plain text for preview/search compatibility.}
-        body_document: {type: object, description: Required canonical Tiptap JSON after the guarded Full migration; body is a response-only text projection.}
+        body_document: {type: object, description: Canonical Tiptap JSON for the served locale. Body and UTF-16 mention offsets match this document.}
         mentions: {type: array, items: {$ref: '#/components/schemas/CommunityPostMention'}}
         flair: {type: string, enum: [achievement, question, tip, news, event, art, chitchat]}
         locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
         requested_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
-        source_locale: {type: string, enum: [ko-KR]}
+        source_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
         translated:
           type: boolean
           description: True only when a cached translation is served.
@@ -386,6 +386,7 @@ components:
             editable_until: {type: string, format: date-time}
             edited_at: {type: string, description: Empty until the body is edited.}
             locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
+            source_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
             translated: {type: boolean}
             translation_status: {type: string, enum: [pending, processing, ready, failed]}
             reply_count: {type: integer, minimum: 0}
@@ -4914,7 +4915,7 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
     post:
       tags: [Community]
-      summary: Publish a Korean community post immediately
+      summary: Publish a community post immediately
       security:
         - bearerAuth: []
       requestBody:
@@ -4946,7 +4947,7 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
     put:
       tags: [Community]
-      summary: Edit the author's Korean original within five minutes
+      summary: Edit the author's original within five minutes
       security:
         - bearerAuth: []
       parameters:
@@ -4963,7 +4964,7 @@ paths:
             schema: {$ref: '#/components/schemas/CommunityPostInput'}
       responses:
         '200':
-          description: Updated Korean original. The original translation deadline is unchanged.
+          description: Updated original. The original translation deadline is unchanged.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CommunityPost'}

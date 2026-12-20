@@ -562,15 +562,12 @@ func commentResponses(app core.App, records []*core.Record, locale, viewer strin
 	for _, record := range records {
 		author := authors[record.GetString("author")]
 		body := record.GetString("body")
-		served := OriginalLocale
-		translated := false
 		deleted := record.GetString("status") == "deleted"
-		if translationsPublic() && locale != OriginalLocale && record.GetString("translation_status") == "ready" {
-			if value, ok := decodeTranslations(record)[locale]; ok {
-				body = value.Body
-				served = locale
-				translated = true
-			}
+		value, sourceLocale, translated := servedContent(record, SourceContent{Body: body}, locale)
+		served := sourceLocale
+		if translated {
+			body = value.Body
+			served = locale
 		}
 		name, avatar := author.Name, author.Avatar
 		authorID := record.GetString("author")
@@ -582,7 +579,7 @@ func commentResponses(app core.App, records []*core.Record, locale, viewer strin
 			translated = false
 			served = OriginalLocale
 		}
-		result = append(result, map[string]any{"id": record.Id, "post": record.GetString("post"), "parent": record.GetString("parent"), "reply_to": record.GetString("reply_to"), "reply_to_name": authors[record.GetString("reply_to_author")].Name, "author": authorID, "author_name": name, "author_avatar_url": avatar, "body": body, "photos": append([]string{}, record.GetStringSlice("photos")...), "deleted": deleted, "created": record.GetString("created"), "editable_until": record.GetString("editable_until"), "edited_at": record.GetString("edited_at"), "locale": served, "translated": translated, "translation_status": record.GetString("translation_status"), "like_count": likes[record.Id].Count, "liked": likes[record.Id].Liked > 0, "reply_count": replies[record.Id].Count})
+		result = append(result, map[string]any{"id": record.Id, "post": record.GetString("post"), "parent": record.GetString("parent"), "reply_to": record.GetString("reply_to"), "reply_to_name": authors[record.GetString("reply_to_author")].Name, "author": authorID, "author_name": name, "author_avatar_url": avatar, "body": body, "photos": append([]string{}, record.GetStringSlice("photos")...), "deleted": deleted, "created": record.GetString("created"), "editable_until": record.GetString("editable_until"), "edited_at": record.GetString("edited_at"), "locale": served, "source_locale": sourceLocale, "translated": translated, "translation_status": record.GetString("translation_status"), "like_count": likes[record.Id].Count, "liked": likes[record.Id].Liked > 0, "reply_count": replies[record.Id].Count})
 	}
 	return result, nil
 }
