@@ -210,6 +210,14 @@ func TestCommunityPost_OriginalIsImmediateAndTranslationPublishesLater(t *testin
 	if afterPayload["locale"] != "ja-JP" || afterPayload["translated"] != true {
 		t.Fatalf("expected Japanese translation after feature enablement: %#v", afterPayload)
 	}
+	raw, err := json.Marshal(afterPayload["body_document"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, caption, _, err := communitymention.ParseDocument(raw)
+	if err != nil || caption != afterPayload["body"] || caption != translator.result["ja-JP"].Body {
+		t.Fatalf("localized caption mismatch: %q (%v)", caption, err)
+	}
 	if afterPayload["title"] != "筐体の状態" {
 		t.Fatalf("unexpected Japanese title: %#v", afterPayload["title"])
 	}

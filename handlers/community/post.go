@@ -598,14 +598,15 @@ func buildPostResponse(app core.App, record *core.Record, requested string) map[
 	authorName := record.GetString("author")
 	title := record.GetString("title")
 	body := communitymention.Body(record)
-	servedLocale := OriginalLocale
-	translated := false
-	if translationsPublic() && requested != OriginalLocale && record.GetString("translation_status") == "ready" {
-		if value, ok := decodeTranslations(record)[requested]; ok {
-			title = value.Title
-			body = value.Body
-			servedLocale = requested
-			translated = true
+	document := communitymention.BodyDocument(record)
+	mentions := communitymention.Read(record)
+	value, sourceLocale, translated := servedContent(record, SourceContent{Title: title, Body: body}, requested)
+	servedLocale := sourceLocale
+	if translated {
+		if doc, links, valid := communitymention.TranslatedDocument(value.Body, mentions); valid {
+			title, body, document, mentions, servedLocale = value.Title, value.Body, doc, links, requested
+		} else {
+			translated = false
 		}
 	}
 	return map[string]any{
@@ -615,13 +616,13 @@ func buildPostResponse(app core.App, record *core.Record, requested string) map[
 		"game_series":        record.GetString("game_series"),
 		"title":              title,
 		"body":               body,
-		"mentions":           communitymention.Read(record),
-		"body_document":      postDocument(record),
+		"mentions":           mentions,
+		"body_document":      document,
 		"flair":              record.GetString("flair"),
 		"photos":             append([]string{}, record.GetStringSlice("photos")...),
 		"locale":             servedLocale,
 		"requested_locale":   requested,
-		"source_locale":      OriginalLocale,
+		"source_locale":      sourceLocale,
 		"translated":         translated,
 		"translation_status": record.GetString("translation_status"),
 		"editable_until":     record.Get("editable_until"),

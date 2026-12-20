@@ -27,6 +27,16 @@ func RegisterTranslationCron(app core.App, translator Translator) {
 	if translator == nil {
 		return
 	}
+	// A pull worker claims a single job only when connected. Never register a
+	// second, timer-driven consumer for the same provider.
+	if pull, ok := translator.(interface {
+		BindMaskedTranslationQueue(func() (SourceContent, func(TranslationResult, error) error, error))
+	}); ok {
+		pull.BindMaskedTranslationQueue(func() (SourceContent, func(TranslationResult, error) error, error) {
+			return nextTranslation(app, time.Now().UTC())
+		})
+		return
+	}
 	if err := app.Cron().Add(TranslationCronJobID, TranslationCronExprUTC, func() {
 		processed, runErr := RunDueTranslations(context.Background(), app, translator, time.Now().UTC())
 		if runErr != nil {
@@ -54,20 +64,7 @@ func RunDueTranslations(ctx context.Context, app core.App, translator Translator
 }
 
 func runDueCollectionTranslations(ctx context.Context, app core.App, translator Translator, now time.Time, collection string) (int, error) {
-	filter := "status = 'active' && translation_attempts < {:max_attempts} && translate_after <= {:now} && (translation_status = 'pending' || translation_status = 'failed' || (translation_status = 'processing' && translation_started_at <= {:stale_before}))"
-	if collection == CollectionComment {
-		filter += " && post.status = 'active'"
-	}
-	now = now.UTC()
-	staleBefore := now.Add(-translationLease)
-	records, err := app.FindRecordsByFilter(
-		collection,
-		filter,
-		"translate_after",
-		translationBatchSize,
-		0,
-		dbx.Params{"max_attempts": maxTranslationAttempts, "now": now, "stale_before": staleBefore},
-	)
+	records, err := dueTranslations(app, collection, now.UTC(), translationBatchSize)
 	if err != nil {
 		return 0, fmt.Errorf("list due community translations: %w", err)
 	}
@@ -125,7 +122,7 @@ func claimTranslation(app core.App, collection, id string, now time.Time) (bool,
 		if collection == CollectionComment && activePost(tx, record.GetString("post")) != nil {
 			return nil
 		}
-		if !translationClaimable(record, now) {
+		if !inTranslationWindow(record) || !translationClaimable(record, now) {
 			return nil
 		}
 		body := record.GetString("body")
@@ -135,6 +132,12 @@ func claimTranslation(app core.App, collection, id string, now time.Time) (bool,
 		source = SourceContent{Title: record.GetString("title"), Body: body}
 		sourceHash = contentHash(source.Title, source.Body)
 		attempt = record.GetInt("translation_attempts") + 1
+		if attempt > maxTranslationAttempts { // the last lease expired without a result
+			record.Set("translation_status", "failed")
+			record.Set("translation_started_at", "")
+			record.Set("translation_error", "translation lease expired")
+			return tx.Save(record)
+		}
 		record.Set("translation_status", "processing")
 		record.Set("translation_attempts", attempt)
 		record.Set("translation_started_at", now)
@@ -150,7 +153,7 @@ func claimTranslation(app core.App, collection, id string, now time.Time) (bool,
 }
 
 func translationClaimable(record *core.Record, now time.Time) bool {
-	if record == nil || record.GetString("status") != "active" || record.GetInt("translation_attempts") >= maxTranslationAttempts {
+	if record == nil || record.GetString("status") != "active" || (record.GetInt("translation_attempts") >= maxTranslationAttempts && record.GetString("translation_status") != "processing") {
 		return false
 	}
 	if record.GetDateTime("translate_after").Time().UTC().After(now) {
@@ -239,4 +242,103 @@ func retryDelay(attempt int) time.Duration {
 	default:
 		return time.Hour
 	}
+}
+
+func dueTranslations(app core.App, collection string, now time.Time, limit int) ([]*core.Record, error) {
+	filter := "status = 'active' && translate_after <= {:now} && ((translation_attempts < {:max_attempts} && (translation_status = 'pending' || translation_status = 'failed')) || (translation_status = 'processing' && translation_started_at <= {:stale_before}))"
+	if collection == CollectionComment {
+		filter += " && post.status = 'active'"
+	}
+	now = now.UTC()
+	staleBefore := now.Add(-translationLease)
+	start, end, err := translationWindow()
+	if err != nil {
+		return nil, err
+	}
+	params := dbx.Params{"max_attempts": maxTranslationAttempts, "now": now, "stale_before": staleBefore}
+	if !start.IsZero() {
+		filter += " && created >= {:window_start} && created < {:window_end}"
+		const layout = "2006-01-02 15:04:05.000Z"
+		params["window_start"], params["window_end"] = start.Format(layout), end.Format(layout)
+	}
+	return app.FindRecordsByFilter(
+		collection,
+		filter,
+		"translate_after",
+		limit,
+		0,
+		params,
+	)
+}
+
+// Return only source text and an attempt-bound completion function. A process
+// restart leaves the existing DB lease to expire; no source is logged or queued twice.
+func nextTranslation(app core.App, now time.Time) (SourceContent, func(TranslationResult, error) error, error) {
+	var collection string
+	var record *core.Record
+	for _, name := range []string{CollectionPost, CollectionComment} {
+		rows, err := dueTranslations(app, name, now, 1)
+		if err != nil {
+			return SourceContent{}, nil, err
+		}
+		if len(rows) > 0 && (record == nil || rows[0].GetString("translate_after") < record.GetString("translate_after")) {
+			collection, record = name, rows[0]
+		}
+	}
+	if record == nil {
+		return SourceContent{}, nil, nil
+	}
+	id := record.Id
+	claimed, source, hash, attempt, err := claimTranslation(app, collection, id, now)
+	if err != nil || !claimed {
+		return SourceContent{}, nil, err
+	}
+	finish := func(result TranslationResult, cause error) error {
+		if cause != nil {
+			return failTranslation(app, collection, id, hash, attempt, time.Now().UTC(), cause)
+		}
+		return completeTranslation(app, collection, id, hash, attempt, result, time.Now().UTC())
+	}
+	if strings.TrimSpace(source.Title) == "" && strings.TrimSpace(source.Body) == "" {
+		return SourceContent{}, nil, finish(TranslationResult{}, nil)
+	}
+	var mentions []communitymention.Mention
+	if collection == CollectionPost {
+		mentions = communitymention.Read(record)
+	}
+	title, err := maskField("T", source.Title, nil)
+	if err != nil {
+		return SourceContent{}, nil, finish(nil, err)
+	}
+	body, err := maskField("B", source.Body, mentions)
+	if err != nil {
+		return SourceContent{}, nil, finish(nil, err)
+	}
+	masked := SourceContent{Title: title.text, Body: body.text}
+	restore := func(result TranslationResult, cause error) error {
+		if cause != nil {
+			return finish(nil, cause)
+		}
+		restored := TranslationResult{}
+		if len(result) != 2 {
+			return finish(nil, errMaskedText)
+		}
+		for _, locale := range TranslationTargets(SourceLocale(masked)) {
+			content, ok := result[locale]
+			if !ok {
+				return finish(nil, errMaskedText)
+			}
+			t, err := title.restore(content.Title)
+			if err != nil {
+				return finish(nil, err)
+			}
+			b, err := body.restore(content.Body)
+			if err != nil {
+				return finish(nil, err)
+			}
+			restored[locale] = LocalizedContent{Title: t, Body: b}
+		}
+		return finish(restored, nil)
+	}
+	return masked, restore, nil
 }

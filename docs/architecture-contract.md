@@ -125,8 +125,7 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   `news` posts together before sorting, counting, pagination and game facets.
   The two individual filters still work. Each post keeps its original ID and
   stored flair. POST and PUT reject `info` with 400.
-- Phase one labels originals as Korean (`ko-KR`) and assumes Korean authors;
-  it does not reject Latin-only game or venue names. Active authenticated users
+- Determine the language of each item separately. Ignore masked tokens, links and mentions when detecting the script. The legacy Korean-only original_locale column is not authoritative. Active authenticated users
   may publish, and active posts are publicly readable immediately after persistence.
 - An author may edit the original only until `editable_until`, exactly five
   minutes after creation. Editing does not extend the deadline.
@@ -135,8 +134,7 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   from public detail, feeds, galleries, counts and translation jobs. An author
   retry returns 204. Other users cannot edit or delete the post.
 - `translate_after` initially equals `editable_until`. The translation worker
-  creates English (`en-US`) and Japanese (`ja-JP`) variants from the final
-  Korean source after that time; it never delays or removes the Korean post.
+  creates the other two variants among ko-KR, en-US and ja-JP per post, comment or reply. The original and its mention IDs stay intact. An optional MUSECAT_TRANSLATION_KST_DATE (YYYY-MM-DD) limits both claims and publication to that creation day in Korea.
 - External translation HTTP is outside database transactions. A short claim
   transaction marks one post as processing; a second transaction stores a
   validated result or retry state. Source hashes prevent stale results from
@@ -148,14 +146,8 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   skip translator setup and cron registration while disabled, independently of
   a shared `OPENAI_API_KEY`. Explicitly injected prototype workers remain callable.
 - `MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC` also defaults off and requires runtime
-  enablement. Until both flags are explicitly enabled, `locale=en-US|ja-JP`
-  falls back to the Korean original even when
-  translations are ready. This allows translation quality to be verified
-  before the non-Korean experience is launched.
-- Translation providers are selected by the executable and injected into the
-  worker. The reference runner reads server environment variables; reusable
-  OpenAI is the only translation adapter; explicit runtime enablement and
-  `OPENAI_API_KEY` together select availability.
+  enablement. All reads fall back to the original until both flags are set. The returned document and mention offsets correspond to the served locale.
+- The executable selects either a masked pull queue or an explicit API adapter. Pull requests never fall back to an API key.
   The default model is `gpt-6-luna` with reasoning effort `none` (`low` is optional). Prompts preserve official arcade,
   game, cabinet, version, product, username, URL, price, and mention values and
   may include an operator-maintained Musecat glossary.
@@ -208,7 +200,7 @@ likes (other users' likes on active achievement posts) are exposed as
 `received_like_count` on `/user/activity`, which is outside its date range.
 
 The existing OpenAI worker processes up to 25 posts and 25 comments independently
-per run. Photo-only comments are ready immediately without an OpenAI call. Comments use empty titles and the same Korean-to-English/Japanese cache,
+per run. Photo-only comments are ready immediately without an OpenAI call. Comments use empty titles and the same three-language cache,
 leases, source hashes, retry bounds and five-minute delay. Claim, completion and
 failure check the parent post as well as the comment, so deleted content cannot
 be published by an in-flight translation. Credentials remain executable-owned.
