@@ -227,7 +227,8 @@ Definitions:
 | `/user/changelog` private arcade rows | deny | deny | details in own arcades | details |
 | `/rankings` leaderboard | top 100; `viewer=null` | top 100 plus own eligible rank | top 100 plus own eligible rank | top 100 plus own eligible rank |
 | `/arcades` operating list | public/open only | public/open only | public/open only | public/open only |
-| Nearby, updates, visit, visit stats | public/open only | public/open only | public/open only | public/open only |
+| Nearby with `include_closed=true` | public/open and public/closed | public/open and public/closed | public/open and public/closed | public/open and public/closed |
+| Default nearby, updates, visit, visit stats | public/open only | public/open only | public/open only | public/open only |
 | `/arcade/analytics` basic metrics | public/open only | public/open only | public/open only | public/open only |
 | `/arcade/analytics` breakdowns (`page_views_by_source`, `series_filter_entries`) | omitted | level 15+ and page views > 1000 | level 15+ and page views > 1000, or official account | allow |
 | `/arcade/analytics` protected metrics (`direction_clicks`, `visit_verifications`, `distinct_visitors`) | omitted | omitted | omitted unless official account | allow |
@@ -323,7 +324,7 @@ counts. Campaign visibility therefore follows the nearby page's existing
 address, country, distance, game, and pagination filters; no separate campaign
 radius is applied.
 
-The `GET /arcade` public endpoint MUST return `404`, rather than `403`, for every private id. A public/closed arcade remains readable through detail and search but MUST NOT enter operating discovery, nearby, update, or visit flows.
+The `GET /arcade` public endpoint MUST return `404`, rather than `403`, for every private id. A public/closed arcade remains readable through detail, search, and explicit nearby duplicate checks. Operating discovery, update, and visit flows exclude it.
 
 Profile visit data is derived only from currently public arcades (open or
 closed), so a venue that later becomes private cannot leak through a visitor's
@@ -625,7 +626,8 @@ original coordinate. External calls precede the mutation transaction.
 - Candidate snapshot builds are scoped to an invalidation generation. Each caller rechecks that generation before returning and retries if visibility changed during the build; post-invalidation requests cannot join an obsolete build.
 - `/arcades`, `/search`, and `/arcades/nearby` MUST read the same public arcade candidate snapshot. The snapshot derives game membership only from the immutable batch selected by `arcade.game_v2` and retains revision-level `(series, cabinet)` pairs rather than independent sets.
 - `/arcades/nearby` accepts grouped `game_filter` values for cabinet-aware filtering. Each repeated value is a JSON object with a `series` id and an optional `cabinet` id; omitting `cabinet` means all cabinets for that series, and separate series groups use AND semantics. Grouped and legacy game parameters cannot be mixed. The legacy `game_series`/`game_cabinet` pair remains supported for compatibility: series-only filters ignore cabinet identity, while repeated and comma-separated values preserve positional `(series, cabinet)` pairs and require equal lengths. Invalid grouped filters, cabinet-only legacy requests, or unequal legacy list lengths return `400`.
-- Nearby remains an operating-discovery route: private and public/closed arcades, historical unselected batches, and unverified cabinet revisions for a cabinet-qualified pair MUST NOT affect results, pagination, country totals, or nearest-arcade summaries.
+- Nearby defaults to operating public venues. A single `include_closed=true` on the canonical or bot route includes public historical venues in the filtered results, pagination, country totals and nearest-arcade summaries. The response echoes the flag only when true, even on an empty page. Explicit `false` preserves default discovery. Invalid or repeated values return 400. Closed venues never contribute campaign targets.
+- Private arcades, historical unselected batches and unverified cabinet revisions for a cabinet-qualified pair MUST NOT affect either mode. Member-only game visibility and read policies apply to both modes.
 - Candidate invalidation follows changes to arcade/basic data, `arcade.game_v2`, current game entries/revisions, versions, cabinets, and version/cabinet compatibility records.
 - `/arcades` is paginated `{page, per_page, last_page, total, items}` and includes only public/open candidates. Search intentionally includes public/closed candidates. Like `/arcades/nearby`, `/arcades` returns `game_series` and `game` only to authenticated users or to a request the deployment registers as a trusted server reader through `readpolicy.RegisterTrustedReader`; standalone Core registers none.
 - `GET /arcade/public?arcade=...` is a creator-only, read-only XP estimate. It uses the same idempotent public and draft-backfill grant keys as `PUT /arcade/public`, writes no visibility or ledger state, and the successful PUT response is authoritative if the draft changes afterward. Public conversion grants 5 XP. Draft backfill is independent of the seven-day arcade-edit cooldown: each changed eligible area earns 2 XP once per arcade, regardless of how recently that area received normal edit XP.

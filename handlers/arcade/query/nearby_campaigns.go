@@ -13,6 +13,9 @@ func decorateNearbyCampaigns(app core.App, page []arcadeDistance, campaigns []ar
 	for _, campaign := range campaigns {
 		nearbyTargetCount := 0
 		for _, result := range page {
+			if result.payload["closed"] == true {
+				continue
+			}
 			arcadeID, _ := result.payload["id"].(string)
 			targetCount := campaign.ArcadeTargetCount[arcadeID]
 			if targetCount == 0 {

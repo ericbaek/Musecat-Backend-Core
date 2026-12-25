@@ -64,9 +64,24 @@ type nearbyGameFilterQuery struct {
 }
 
 // ListArcadesBySeriesAndLocation 는 GET /arcades/nearby?game_filter=...&lat=...&lon=...&address=...&country=...&page=... 요청을 처리한다.
-// 여러 game_series 를 모두 포함하는 공개·영업 중 오락실을 거리순으로 최대 15개씩 페이지네이션해 반환한다.
+// 기본은 공개·영업 중인 매장이며, 중복 확인용 include_closed=true일 때 공개 폐업 매장도 포함한다.
 func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 	q := re.Request.URL.Query()
+	includeClosed := false
+	if values, ok := q["include_closed"]; ok {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			return re.JSON(http.StatusBadRequest, map[string]any{"error": "include_closed must be true or false"})
+		}
+		includeClosed = values[0] == "true"
+	}
+	// Acknowledge the opt-in even on an empty page. Importers must be able to
+	// distinguish zero matches from an older server that ignored the filter.
+	respond := func(response map[string]any) error {
+		if includeClosed {
+			response["include_closed"] = true
+		}
+		return re.JSON(http.StatusOK, response)
+	}
 
 	// 1. 쿼리 파라미터에서 게임 시리즈 ID 들을 읽어온다. 쉼표 또는 다중 쿼리 파라미터를 모두 허용한다.
 	var gameFilters []nearbyGameFilter
@@ -150,14 +165,14 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 			"items":          []any{},
 			"campaigns":      []any{},
 		}
-		return re.JSON(http.StatusOK, response)
+		return respond(response)
 	}
 
 	results := make([]arcadeDistance, 0, len(arcadeCandidates))
 
 	// 5. 각 오락실에 대해 요약 정보와 거리를 계산한다.
 	for idx, candidate := range arcadeCandidates {
-		if candidate.Closed {
+		if candidate.Closed && !includeClosed {
 			continue
 		}
 		if candidate.Name == "" && candidate.Address == "" {
@@ -219,7 +234,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 			"items":          []any{},
 			"campaigns":      []any{},
 		}
-		return re.JSON(http.StatusOK, response)
+		return respond(response)
 	}
 
 	// 6. 거리순으로 정렬한다.
@@ -303,7 +318,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		}
 	}
 	// 8. 페이지 정보와 함께 응답한다.
-	return re.JSON(http.StatusOK, response)
+	return respond(response)
 }
 
 func hasNearbyCabinetFilter(filters []nearbyGameFilter) bool {
