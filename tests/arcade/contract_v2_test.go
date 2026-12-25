@@ -145,6 +145,71 @@ func TestContractV2_ClosedPublicVisibilityAndListPagination(t *testing.T) {
 	}
 }
 
+func TestNearbyIncludeClosedRequiresExplicitOptIn(t *testing.T) {
+	app := newArcadeTestApp(t)
+	session, owner := createAuthUserWithTags(t, app, []string{"founding_supporter"})
+	key, _ := issueBotKey(t, app, session, "Duplicate checker")
+	seed := arcadeSeed{Name: "Historical", Address: "Archive Street", Location: location{Lat: 37.5665, Lon: 126.978}}
+	closed, _ := seedPublicArcade(t, app, owner.Id, seed)
+	setArcadeVisibility(t, app, closed, true, true)
+	seed.Name = "Hidden"
+	private, _ := seedArcade(t, app, owner.Id, seed)
+	setArcadeVisibility(t, app, private, false, true)
+	for i := 1; i <= 15; i++ {
+		seed.Name = fmt.Sprintf("Active %d", i)
+		seed.Location.Lat += 0.0001
+		seedPublicArcade(t, app, owner.Id, seed)
+	}
+	const path = "/arcades/nearby?lat=37.5665&lon=126.978&distance_limit=2"
+	get := func(suffix string) map[string]any {
+		return decodeJSONMap(t, executeJSONRequest(t, app, http.MethodGet, path+suffix, "", nil))
+	}
+	for _, query := range []string{"", "&include_closed=false"} {
+		page := get(query)
+		if _, ok := page["include_closed"]; ok || page["total"] != float64(15) ||
+			page["last_page"] != float64(1) || contractItemsContainID(page["items"], closed) {
+			t.Fatalf("operating discovery changed: %#v", page)
+		}
+	}
+	const optIn = "&include_closed=true"
+	for _, page := range []map[string]any{
+		get(optIn),
+		botRequest(t, app, key, "GET", "/bot/v1"+path+optIn, "", 200),
+	} {
+		if page["include_closed"] != true || page["total"] != float64(16) ||
+			page["last_page"] != float64(2) || contractItemsContainID(page["items"], private) {
+			t.Fatalf("incorrect visibility or pagination: %#v", page)
+		}
+		first := page["items"].([]any)[0].(map[string]any)
+		if first["id"] != closed || first["closed"] != true || first["campaigns"] != nil {
+			t.Fatalf("incorrect historical result: %#v", first)
+		}
+		countries := page["country_totals"].(map[string]any)
+		total := countries[first["country"].(string)].(map[string]any)
+		if total["total"] != float64(16) || total["nearest_arcade"].(map[string]any)["id"] != closed {
+			t.Fatalf("incorrect historical country totals: %#v", countries)
+		}
+	}
+	second := get(optIn + "&page=2")
+	if second["include_closed"] != true || len(second["items"].([]any)) != 1 || contractItemsContainID(second["items"], private) {
+		t.Fatalf("incorrect second page: %#v", second)
+	}
+	empty := get(optIn + "&address=MissingRoad")
+	if empty["include_closed"] != true || empty["total"] != float64(0) {
+		t.Fatalf("empty response must acknowledge historical search: %#v", empty)
+	}
+	filtered := get(optIn + "&address=Archive&expand=true")
+	for _, item := range filtered["items"].([]any) {
+		row := item.(map[string]any)
+		if row["game"] != nil || row["game_series"] != nil {
+			t.Fatalf("guest saw member game data: %#v", row)
+		}
+	}
+	for _, bad := range []string{"", "true&include_closed=false", "yes", "1"} {
+		assertContractStatus(t, executeJSONRequest(t, app, http.MethodGet, path+"&include_closed="+bad, "", nil), http.StatusBadRequest)
+	}
+}
+
 func TestContractV2_CustomPhotoAtomsAndRawRESTBoundary(t *testing.T) {
 	app := newArcadeTestApp(t)
 	ownerToken, owner := createAuthUser(t, app)

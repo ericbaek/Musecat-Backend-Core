@@ -858,8 +858,11 @@ components:
           additionalProperties: {type: string}
     NearbyArcadeSummary:
       type: object
-      required: [id, country, updated]
+      required: [id, country, updated, closed]
       properties:
+        closed:
+          type: boolean
+          description: True for a public historical venue returned with include_closed=true.
         updated:
           type: string
           format: date-time
@@ -1539,6 +1542,10 @@ components:
       type: object
       required: [page, per_page, last_page, total, country_totals, items, campaigns]
       properties:
+        include_closed:
+          type: boolean
+          enum: [true]
+          description: Present only for include_closed=true, including on empty pages.
         page:
           type: integer
         per_page:
@@ -4661,6 +4668,16 @@ paths:
         Guest campaign summaries are empty because they contain game version bundles.
         Deployment read policies may reject an entire expanded page with 429.
       parameters:
+        - name: include_closed
+          in: query
+          description: |
+            Include public closed venues for duplicate checks. The filter also
+            applies to pagination, country totals and nearest venues. Closed
+            venues remain ineligible for campaigns. Supply true or false once.
+            Repeated, empty or invalid values return 400.
+          schema:
+            type: boolean
+            default: false
         - name: game_filter
           in: query
           description: |
@@ -11032,6 +11049,16 @@ paths:
       tags: [Arcades]
       summary: /arcades/nearby
       parameters:
+        - name: include_closed
+          in: query
+          description: |
+            Include public closed venues for duplicate checks. The filter also
+            applies to pagination, country totals and nearest venues. Closed
+            venues remain ineligible for campaigns. Supply true or false once.
+            Repeated, empty or invalid values return 400.
+          schema:
+            type: boolean
+            default: false
         - name: game_filter
           in: query
           description: |

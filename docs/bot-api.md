@@ -56,6 +56,11 @@ photo limits and game `base_state_id` conflict rules apply. See `openapi.yaml`.
 | Read photo assets | `GET /arcade/photo/atoms`, `/arcade/photo/file` |
 | Preview requirements and publish | `GET|PUT /arcade/public` |
 
+Before creating a draft, query `GET /bot/v1/arcades/nearby?lat=37.5665&lon=126.978&distance_limit=2&include_closed=true`
+and check all pages. A successful opt-in response includes `include_closed: true`
+even when empty. Compare each venue's `closed` flag, name and location to
+avoid recreating a historical venue. Default queries list operating venues only.
+
 Creation returns a private draft. Fill in games and the applicable hours/contact
 and photo requirements before publishing. Publication remains creator-only and
 uses the existing account-level rules. A supplied map coordinate is not GPS proof.
