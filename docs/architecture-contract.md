@@ -608,10 +608,17 @@ bounded 24-hour geo cache and coordinate-keyed singleflight; failures are not ca
 An exact country match takes precedence. If no country contains the coordinate,
 one country exterior boundary within 1,000 metres may resolve a coastline
 approximation gap. Country misses beyond that tolerance may use the external
-country fallback. Multiple nearby country features, overlapping matches, and
-missing or ambiguous timezones remain failures. Timezone and city containment
-continue to use the original coordinate; the request never moves the arcade
-location. All external fallback calls happen before the mutation transaction.
+country fallback. The resolver uses two narrow tie-breaks.
+
+- Near Zhuhai, if no country contains the point and exactly two exterior
+  boundaries are within 1,000 metres (`CN` and `MO`), choose `CN` only when
+  `Asia/Shanghai` is the sole timezone containing the point.
+- Once the offline country is `CN`, an overlap of exactly `Asia/Shanghai` and
+  `Asia/Urumqi` resolves to `Asia/Shanghai` for venue schedules.
+
+Overlapping country polygons, other proximity ties, missing timezones and
+all other timezone overlaps fail. Timezone and city containment use the
+original coordinate. External calls precede the mutation transaction.
 
 ### Cache, XP, and notifications
 

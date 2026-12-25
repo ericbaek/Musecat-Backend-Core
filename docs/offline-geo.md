@@ -25,18 +25,26 @@ Only `Polygon` and `MultiPolygon` geometries are accepted. A coordinate normally
 matches exactly one country and one timezone polygon. When no country contains
 the coordinate, a single country exterior boundary within 1,000 metres may
 resolve a coastline approximation gap. Distances use a local equirectangular
-projection with antimeridian-aware segments. Multiple nearby country features
-and overlapping country matches still fail. A missing country or an invalid code
+projection with antimeridian-aware segments. The resolver handles two cases
+where the bundled data produces multiple candidates.
+
+- **Zhuhai coast.** If no country contains the point and the only two exterior
+  boundaries within 1,000 metres are `CN` and `MO`, choose `CN` only if
+  `Asia/Shanghai` is the sole matching timezone. An exact Macau match still
+  takes precedence over nearby boundaries.
+- **Xinjiang time.** If the offline country is `CN` and exactly two zones
+  match, `Asia/Shanghai` and `Asia/Urumqi`, use `Asia/Shanghai` for schedules.
+
+Overlapping country polygons and all other proximity ties fail. A missing country or an invalid code
 such as Natural Earth's `-99` sentinel uses the existing BigDataCloud country
 provider, then Nominatim, within an eight-second total budget. The offline
 timezone is retained; no external timezone request is made. Invalid provider
 codes are rejected. Successful fallbacks are cached for 24 hours in the bounded
 geo cache and concurrent lookups for the same coordinate share one request.
-Failed lookups are not cached and return `503` without persisting an arcade.
-Timezone and city containment use the original coordinate without snapping;
-missing or ambiguous timezones still fail. The resolver validates that
-the timezone is an installed IANA location and returns a failure when the
-timezone is missing or ambiguous, or no country provider succeeds.
+Timezone and city containment use the original coordinate. Missing timezones,
+other timezone overlaps, unknown IANA locations and exhausted country providers
+fail. Failed lookups are never cached. `GET /geo` returns `502` on lookup
+failure. Arcade creation and location edits return `503` without saving changes.
 
 Admin areas and Passport cities come from `geo/data/admin_areas.geojson.gz`,
 built offline from pinned boundary sources (see `geo/tools/areas/README.md`).
