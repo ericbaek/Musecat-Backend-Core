@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativeBulkRequest(t *testing.T, app *tests.TestApp, method, path, token string, body any, status int) any {
@@ -81,7 +83,7 @@ func nativeBulkState(t *testing.T, app core.App) map[string]string {
 
 func TestCanonicalNativeBulkVersionsShareWebRowsAndPreserveImmutableMachineFields(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, actor := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, actor := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, actor)
 	series := seedGameSeries(t, app, 501, "Canonical bulk series")
 	from := seedGameSeriesVersionWithSeries(t, app, series, "2025-01-01", "Before")
@@ -185,12 +187,13 @@ func TestCanonicalNativeBulkVersionsShareWebRowsAndPreserveImmutableMachineField
 }
 
 func TestCanonicalNativeBulkVersionsKeepSeparateReadAndWriteRoleGates(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	for _, rule := range []struct {
 		role               string
 		level, read, write int
-	}{{"developer", 0, 200, 400}, {"moderator", 0, 200, 400}, {"supporter", 29, 403, 403}, {"supporter", 30, 200, 403}, {"founding_supporter", 30, 200, 403}, {"", 30, 403, 403}, {"arcade_owner", 30, 403, 403}} {
-		web, user := createAuthUserWithTags(t, app, []string{rule.role})
+	}{{"admin", 0, 200, 400}, {"moderator", 0, 200, 400}, {"season_supporter", 29, 403, 403}, {"season_supporter", 30, 200, 403}, {"founding_supporter", 30, 200, 403}, {"", 30, 403, 403}, {"owner", 30, 403, 403}} {
+		web, user := createAuthUserWithGrants(t, app, rule.role)
 		setUserLevel(t, app, user.Id, rule.level)
 		_, session := nativeNearbySession(t, app, user)
 		for _, token := range []string{web, session.AccessToken} {
@@ -202,7 +205,7 @@ func TestCanonicalNativeBulkVersionsKeepSeparateReadAndWriteRoleGates(t *testing
 
 func TestCanonicalNativeBulkVersionsRejectInvalidInactiveAndDisabledCredentials(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, user := createAuthUserWithTags(t, app, []string{"developer"})
+	web, user := createAuthUserWithGrants(t, app, "admin")
 	service, session := nativeNearbySession(t, app, user)
 	before := nativeBulkState(t, app)
 	ops := []struct{ method, path string }{{"GET", "/arcade/games"}, {"POST", "/arcade/game/bulk_version"}}
@@ -230,7 +233,7 @@ func TestCanonicalNativeBulkVersionsRejectInvalidInactiveAndDisabledCredentials(
 		t.Fatal("denied bulk request changed domain state")
 	}
 	disabled := nativeNearbyApp(t, false)
-	_, actor := createAuthUserWithTags(t, disabled, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, disabled, "admin")
 	disabledService, issued := nativeNearbySession(t, disabled, actor)
 	if got, err := disabledService.Authenticate(disabled, issued.AccessToken); err != nil || got.Id != actor.Id {
 		t.Fatal("invalid same-database disabled fixture")
@@ -246,7 +249,7 @@ func TestCanonicalNativeBulkVersionsRejectInvalidInactiveAndDisabledCredentials(
 
 func TestCanonicalNativeBulkVersionsKeepRateLimitsAndDoNotAddAliases(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, actor := createAuthUserWithTags(t, app, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, actor)
 	for _, op := range []struct {
 		method, path string

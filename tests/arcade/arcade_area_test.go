@@ -118,7 +118,7 @@ func TestAdminAreaOverride(t *testing.T) {
 		step := step
 		scenario := tests.ApiScenario{Name: fmt.Sprint(i), Method: http.MethodPut, URL: "/admin/arcade/area", Headers: headers, ExpectedStatus: step.status, ExpectedContent: []string{`"`}, TestAppFactory: newArcadeTestApp}
 		scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-			token, u := createAuthUserWithTags(tb, app, []string{"moderator"})
+			token, u := createAuthUserWithGrants(tb, app, "moderator")
 			headers["Authorization"] = "Bearer " + token
 			arcadeID, _ = seedArcade(tb, app, u.Id, arcadeSeed{Name: "Suwon", Address: "Suwon", Location: location{Lat: 37.304, Lon: 127.010}})
 			if step.manual == false && step.status == 200 {
@@ -153,7 +153,7 @@ func TestAdminAreaReviewList(t *testing.T) {
 	var unmapped string
 	scenario := tests.ApiScenario{Method: http.MethodGet, URL: "/admin/arcade/areas?status=unmapped", Headers: headers, ExpectedStatus: 200, ExpectedContent: []string{`"total":1`}, TestAppFactory: newArcadeTestApp}
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-		token, u := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, u := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		seedArcade(tb, app, u.Id, arcadeSeed{Name: "Seoul", Address: "Seoul", Location: location{Lat: 37.551, Lon: 126.849}})
 		unmapped, _ = seedArcade(tb, app, u.Id, arcadeSeed{Name: "Sea", Address: "Sea", Location: location{Lat: 33.0, Lon: 124.0}})
@@ -316,7 +316,7 @@ func TestAdminAreaReviewListsMismatches(t *testing.T) {
 	var wrong, right string
 	scenario := tests.ApiScenario{Method: http.MethodGet, URL: "/admin/arcade/areas?status=mismatch", Headers: headers, ExpectedStatus: 200, ExpectedContent: []string{`"total":1`, `"area_mismatch":true`, `"address_admin1":["KR-11"]`}, TestAppFactory: newArcadeTestApp}
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-		token, u := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, u := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		wrong, _ = seedArcade(tb, app, u.Id, arcadeSeed{Name: "Wrong", Address: "서울특별시 강남구", Location: location{Lat: 37.304, Lon: 127.010}})
 		right, _ = seedArcade(tb, app, u.Id, arcadeSeed{Name: "Right", Address: "경기도 수원시", Location: location{Lat: 37.304, Lon: 127.010}})

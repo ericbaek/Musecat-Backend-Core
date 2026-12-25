@@ -5,6 +5,7 @@ import "github.com/ericbaek/musecat-backend-core/service/awards"
 import "github.com/pocketbase/pocketbase/tools/filesystem"
 
 type Party struct {
+	staff     bool
 	Type      string   `json:"type"`
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`

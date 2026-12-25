@@ -105,6 +105,28 @@ func TestServiceKinds(t *testing.T) {
 	}
 }
 
+func TestParseArcadePhotoGrant(t *testing.T) {
+	for _, tc := range []struct {
+		kind, arcade, atom string
+	}{
+		{ArcadePhotoGrantKind(" arcade ", " atom "), "arcade", "atom"},
+		{ArcadePhotoSubmissionKind(" arcade "), "arcade", ""},
+		{ArcadeEditKind("arcade", "photo"), "", ""},
+		{"xp:arcade-photo-submission:", "", ""},
+		{"xp:arcade-photo-submission:arcade:unused", "", ""},
+		{"xp:arcade-photo:arcade", "", ""},
+		{"xp:arcade-photo:arcade:", "", ""},
+		{"xp:arcade-photo::atom", "", ""},
+		{"xp:arcade-photo:arcade:atom:extra", "", ""},
+		{"xp:arcade-photo-other:arcade:atom", "", ""},
+	} {
+		arcade, atom, ok := ParseArcadePhotoGrant(tc.kind)
+		if arcade != tc.arcade || atom != tc.atom || ok != (tc.arcade != "") {
+			t.Errorf("ParseArcadePhotoGrant(%q) = %q, %q, %t", tc.kind, arcade, atom, ok)
+		}
+	}
+}
+
 func TestServiceKSTDay(t *testing.T) {
 	// 2026-09-21 14:59 UTC -> 2026-09-21 23:59 KST
 	t1 := time.Date(2026, 9, 21, 14, 59, 0, 0, time.UTC)

@@ -1,12 +1,13 @@
 package usernotification
 
 import (
-	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"slices"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 func CreateTx(app core.App, userID, actor, kind, event string, flag *core.Record, reactionID string) error {
@@ -88,11 +89,12 @@ func ReportDeviceEnabled(app core.App, user *core.Record, arcadeID, deviceID str
 	if len(preferences) > 0 {
 		return preferences[0].GetBool("enabled"), nil
 	}
-	return user != nil && slices.Contains(user.GetStringSlice("owns"), arcadeID), nil
+	a, err := roles.Load(app, user)
+	return a.Owns(arcadeID), err
 }
 func ReportCreatedTx(app core.App, flag, arcade *core.Record) error {
 	recipients := map[string]bool{}
-	owners, err := app.FindRecordsByFilter("user", "owns ~ {:arcade}", "", 0, 0, dbx.Params{"arcade": arcade.Id})
+	owners, err := roles.Responders(app, arcade.Id, false, 0)
 	if err != nil {
 		return err
 	}
@@ -121,7 +123,7 @@ func ReportCreatedTx(app core.App, flag, arcade *core.Record) error {
 			continue
 		}
 		user, err := app.FindRecordById("user", userID)
-		if err == nil && arcadereport.CanManage(user, arcade) {
+		if err == nil && access.CanManageArcade(app, user, arcade) {
 			if err := CreateTx(app, userID, flag.GetString("createdBy"), "report_created", "report:"+flag.Id, flag, ""); err != nil {
 				return err
 			}
@@ -167,55 +169,9 @@ func Visible(app core.App, user, row *core.Record) bool {
 		return false
 	}
 	if row.GetString("kind") == "report_created" {
-		return arcadereport.CanManage(user, arcade)
+		return access.CanManageArcade(app, user, arcade)
 	}
-	return arcade.GetBool("public") || arcadereport.CanManage(user, arcade)
-}
-func Item(app core.App, row *core.Record) map[string]any {
-	if IsCommunity(row.GetString("kind")) {
-		return communityItem(app, row, "ko")
-	}
-	if row.GetString("kind") == AimeKind {
-		return AimeItem(row, "ko")
-	}
-	if row.GetString("kind") == AppBetaLevelKind {
-		return appBetaLevelItem(row, "ko")
-	}
-	if row.GetString("kind") == AnnouncementKind {
-		return announcementItem(row, "ko")
-	}
-	if row.GetString("kind") == "message" {
-		return messaging.NotificationItem(app, row)
-	}
-	if row.GetString("kind") == ArcadeSetupKind {
-		return arcadeSetupItem(app, row)
-	}
-
-	name, game, message, reaction := "", "", "", ""
-	if arcade, err := app.FindRecordById("arcade", row.GetString("arcade")); err == nil {
-		if basic, err := app.FindRecordById("arcade_basic", arcade.GetString("basic")); err == nil {
-			name = basic.GetString("name")
-		}
-	}
-	if flag, err := app.FindRecordById("arcade_flag", row.GetString("flag")); err == nil {
-		runes := []rune(flag.GetString("message"))
-		if len(runes) > 160 {
-			runes = runes[:160]
-		}
-		message = string(runes)
-		if entry, err := app.FindRecordById("arcade_game_id", flag.GetString("game_id")); err == nil {
-			if series, err := app.FindRecordById("game_series", entry.GetString("series")); err == nil {
-				game = series.GetString("kr")
-				if game == "" {
-					game = series.GetString("en")
-				}
-			}
-		}
-	}
-	if record, err := app.FindRecordById("arcade_flag_reaction", row.GetString("reaction_record")); err == nil {
-		reaction = record.GetString("reaction")
-	}
-	return map[string]any{"id": row.Id, "kind": row.GetString("kind"), "read": row.GetBool("read"), "created": row.GetString("created"), "arcadeName": name, "gameName": game, "message": message, "reaction": reaction, "url": fmt.Sprintf("/arcade/%s?report=%s#report-%s", row.GetString("arcade"), row.GetString("flag"), row.GetString("flag"))}
+	return arcade.GetBool("public") || access.CanManageArcade(app, user, arcade)
 }
 
 // UpsertDeviceTx accepts a validated subscription from either registration API.

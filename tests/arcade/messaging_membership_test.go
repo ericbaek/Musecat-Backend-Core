@@ -6,23 +6,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestArcadeInquiryPersonalListsPreserveAuthorizedHistory(t *testing.T) {
 	for _, guest := range []bool{false, true} {
 		t.Run(fmt.Sprintf("guest=%t", guest), func(t *testing.T) {
 			app := newArcadeTestApp(t)
-			_, requester := createAuthUserWithTags(t, app, []string{})
-			ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-			developerToken, developer := createAuthUserWithTags(t, app, []string{"developer"})
-			moderatorToken, moderator := createAuthUserWithTags(t, app, []string{"moderator"})
+			_, requester := createAuthUser(t, app)
+			ownerToken, owner := createAuthUser(t, app)
+			developerToken, developer := createAuthUserWithGrants(t, app, "admin")
+			moderatorToken, moderator := createAuthUserWithGrants(t, app, "moderator")
 			arcadeID, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Private inquiry", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-			owner.Set("owns", []string{arcadeID})
-			if err := app.Save(owner); err != nil {
-				t.Fatal(err)
-			}
+			accessfixture.Own(t, app, owner, arcadeID)
 			response := executeJSONRequest(t, app, "PUT", "/arcade/inquiry-settings", fmt.Sprintf(`{"arcade":%q,"mode":"internal"}`, arcadeID), map[string]string{"Authorization": "Bearer " + ownerToken})
 			response.Body.Close()
 			if response.StatusCode != 200 {
@@ -56,7 +55,7 @@ func TestArcadeInquiryPersonalListsPreserveAuthorizedHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, stranger := createAuthUserWithTags(t, app, []string{})
+			_, stranger := createAuthUser(t, app)
 			if list, err := messaging.ListConversations(app, stranger.Id, url.Values{}); err != nil || len(list.Items) != 0 {
 				t.Fatal("unrelated user can list private inquiries", list, err)
 			}
@@ -151,10 +150,7 @@ func TestArcadeInquiryPersonalListsPreserveAuthorizedHistory(t *testing.T) {
 			if _, err := messaging.Get(app, developer.Id, c.ID); err != nil {
 				t.Fatal("invitation lost after follow-up", err)
 			}
-			developer.Set("tags", []string{})
-			if err := app.Save(developer); err != nil {
-				t.Fatal(err)
-			}
+			accessfixture.RevokeGrants(t, app, developer)
 			if list, err := messaging.ListConversations(app, developer.Id, url.Values{}); err != nil || len(list.Items) != 0 {
 				t.Fatal("revoked staff can list private inquiries", list, err)
 			}

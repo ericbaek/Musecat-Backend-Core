@@ -128,6 +128,17 @@ func TestGameCatalog_ExcludesHistoricalVersionAliases(t *testing.T) {
 	aliasID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-09-16", "34 ZINRAI")
 	// Equal names alone do not make a version an alias.
 	otherID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-09-16", "34 ZINRAI")
+	cabinetID := seedGameCabinet(t, app, "Lightning")
+	for _, versionID := range []string{canonicalID, aliasID, otherID} {
+		linkVersionCabinet(t, app, versionID, cabinetID)
+	}
+	token, user := createAuthUserWithGrants(t, app, "moderator")
+	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{
+		Name: "Historical Arcade", Address: "History Street",
+		Location: location{Lat: 37.5, Lon: 127.0},
+	})
+	_, historicalStateID := seedBulkHistoryState(t, app, arcadeID, user.Id, aliasID)
+	// The original installation predates normalization of this source ID.
 	alias, err := app.FindRecordById("game_series_version", aliasID)
 	if err != nil {
 		t.Fatal(err)
@@ -136,16 +147,6 @@ func TestGameCatalog_ExcludesHistoricalVersionAliases(t *testing.T) {
 	if err := app.Save(alias); err != nil {
 		t.Fatal(err)
 	}
-	cabinetID := seedGameCabinet(t, app, "Lightning")
-	for _, versionID := range []string{canonicalID, aliasID, otherID} {
-		linkVersionCabinet(t, app, versionID, cabinetID)
-	}
-	token, user := createAuthUserWithTags(t, app, []string{"moderator"})
-	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{
-		Name: "Historical Arcade", Address: "History Street",
-		Location: location{Lat: 37.5, Lon: 127.0},
-	})
-	_, historicalStateID := seedBulkHistoryState(t, app, arcadeID, user.Id, aliasID)
 
 	for _, endpoint := range []struct {
 		path    string
@@ -268,7 +269,7 @@ func TestGameCatalog_OrdersCabinetsByOldestCompatibleRelease(t *testing.T) {
 		}
 	}
 
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	management := executeJSONRequest(t, app, http.MethodGet, "/moderation/game/catalog?locale=en-US", "", map[string]string{"Authorization": "Bearer " + token})
 	defer management.Body.Close()
 	if management.StatusCode != http.StatusOK {

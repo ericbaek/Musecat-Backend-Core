@@ -1,7 +1,6 @@
 package arcade_test
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
@@ -42,8 +40,7 @@ func canonicalUserReportRequest(t *testing.T, app *tests.TestApp, method, path, 
 
 func TestCanonicalNativeUserReportsMatchWebActorAndOwnerList(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	restore := arcadeadmin.SetTelegramSenderForTest(func(context.Context, string) error { return nil })
-	t.Cleanup(restore)
+
 	web, reporter := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, reporter)
 	_, target := createAuthUser(t, app)
@@ -161,7 +158,7 @@ func TestCanonicalNativeUserReportsKeepAuthenticationAndInactiveBoundaries(t *te
 
 func TestCanonicalNativeUserReportsKeepRateLimitsAndExcludeModerationAndAliases(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, actor := createAuthUserWithTags(t, app, []string{"developer"})
+	_, actor := createAuthUserWithGrants(t, app, "admin")
 	_, session := nativeNearbySession(t, app, actor)
 	for _, op := range []struct {
 		method  string

@@ -2,21 +2,24 @@ package messaging
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 )
 
 func record(app core.App, col string, values map[string]any) (*core.Record, error) {
@@ -229,18 +232,23 @@ func CreateFor(app core.App, viewer Principal, in CreateInput) (Summary, bool, e
 		}
 		if in.Inbox.Type == "arcade" {
 			arcade, e := tx.FindRecordById("arcade", in.Inbox.ID)
-			if e != nil || (!arcade.GetBool("public") && (u.User == nil || arcade.GetString("createdBy") != u.ID) && !arcadereport.CanManage(u.User, arcade)) {
+			if e != nil || (!arcade.GetBool("public") && (u.User == nil || arcade.GetString("createdBy") != u.ID) && !u.grants.CanManage(arcade.Id)) {
 				return apis.NewNotFoundError("Arcade not found.", nil)
 			}
 
-			if supportfeedback.HasOfficialAccount(tx, arcade.Id) && supportfeedback.InquirySettings(arcade).Mode != "internal" {
+			managed, err := supportfeedback.HasOfficialAccount(tx, arcade.Id)
+			if err != nil {
+				return err
+			}
+			settings := supportfeedback.InquirySettings(arcade)
+			if managed && settings.Mode != "internal" {
 				code := "INQUIRY_DISABLED"
-				if supportfeedback.InquirySettings(arcade).Mode == "external" {
+				if settings.Mode == "external" {
 					code = "INQUIRY_EXTERNAL"
 				}
 				return router.NewApiError(409, code, nil)
 			}
-			if u.Kind == "guest" && supportfeedback.HasOfficialAccount(tx, arcade.Id) && supportfeedback.InquirySettings(arcade).LoginRequired {
+			if u.Kind == "guest" && managed && settings.LoginRequired {
 				return router.NewApiError(401, "LOGIN_REQUIRED", nil)
 			}
 		}
@@ -321,7 +329,7 @@ func SendFor(app core.App, viewer Principal, cid string, in SendInput) (Message,
 	replayed := false
 	internal := false
 	err = app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, cid)
+		c, u, err := openConversation(tx, viewer, cid)
 		if err != nil {
 			return err
 		}
@@ -333,7 +341,7 @@ func SendFor(app core.App, viewer Principal, cid string, in SendInput) (Message,
 				return e
 			}
 			inboxType = q.GetString("inbox_type")
-			internal = Responder(tx, u.User, q)
+			internal = u.responds(q)
 		}
 		if err := validateMentions(c.GetString("kind"), inboxType, in.Mentions); err != nil {
 			return err
@@ -459,7 +467,7 @@ func SetRead(app core.App, user, id string, through int) (map[string]any, error)
 func SetReadFor(app core.App, viewer Principal, id string, through int) (map[string]any, error) {
 	last := 0
 	err := app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, id)
+		c, u, err := openConversation(tx, viewer, id)
 		if err != nil {
 			return err
 		}
@@ -469,31 +477,28 @@ func SetReadFor(app core.App, viewer Principal, id string, through int) (map[str
 		}
 		row, e := tx.FindFirstRecordByFilter(Reads, "conversation={:c} && user={:u}", dbx.Params{"c": id, "u": user})
 		previous := 0
-		if e == nil {
-			previous = row.GetInt("last_read_sequence")
-		}
-		if e != nil {
+		switch {
+		case errors.Is(e, sql.ErrNoRows):
 			row, err = record(tx, Reads, map[string]any{"conversation": id, "user": user, "last_read_sequence": through})
-		} else if through > row.GetInt("last_read_sequence") {
-			row.Set("last_read_sequence", through)
-			err = tx.Save(row)
+		case e != nil:
+			return e
+		default:
+			previous = row.GetInt("last_read_sequence")
+			if through > previous {
+				row.Set("last_read_sequence", through)
+				err = tx.Save(row)
+			}
 		}
 		if err != nil {
 			return err
 		}
 		last = row.GetInt("last_read_sequence")
-		// Only acknowledge notifications through the sequence actually displayed.
-		notices, err := tx.FindRecordsByFilter("user_notification", "user={:u} && kind='message' && conversation={:c} && read=false && message.sequence<={:s}", "", 0, 0, dbx.Params{"u": user, "c": id, "s": last})
-		if err != nil {
+		if err := MarkMessageNotificationsReadTx(tx, user, id, last); err != nil {
 			return err
 		}
-		for _, notice := range notices {
-			notice.Set("read", true)
-			if err := tx.Save(notice); err != nil {
-				return err
-			}
+		if last > previous {
+			afterCommit(tx, Event{Name: "conversation.read", ID: id, UserID: user, LastReadSequence: last})
 		}
-		afterCommit(tx, Event{Name: "conversation.read", ID: id, UserID: user, LastReadSequence: last})
 		if c.GetString("kind") == "dm" && last > previous {
 			audience, err := conversationAudience(tx, c)
 			if err != nil {
@@ -518,7 +523,7 @@ func SetStatus(app core.App, user, id, status string) (Summary, error) {
 }
 func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, error) {
 	err := app.RunInTransaction(func(tx core.App) error {
-		c, u, err := access(tx, viewer, id)
+		c, u, err := openConversation(tx, viewer, id)
 		if err != nil {
 			return err
 		}
@@ -529,7 +534,7 @@ func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, e
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(inquiryPolicy(u, q, Responder(tx, u.User, q)).statuses, status) {
+		if !slices.Contains(inquiryPolicy(u, q, u.responds(q)).statuses, status) {
 			return apis.NewBadRequestError("Invalid inquiry status.", nil)
 		}
 		if q.GetString("status") == status {
@@ -542,10 +547,17 @@ func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, e
 		if err != nil {
 			return err
 		}
+		active, err := activeRecipients(tx, audience)
+		if err != nil {
+			return err
+		}
+		grants, err := roles.LoadMany(tx, audience)
+		if err != nil {
+			return err
+		}
 		internalAudience := []string{}
 		for _, userID := range audience {
-			user, e := ActiveUser(tx, userID)
-			if e == nil && Responder(tx, user, q) {
+			if active[userID] != nil && responds(grants[userID], q) {
 				internalAudience = append(internalAudience, userID)
 			}
 		}
@@ -556,62 +568,6 @@ func SetStatusFor(app core.App, viewer Principal, id, status string) (Summary, e
 		return Summary{}, err
 	}
 	return GetFor(app, viewer, id)
-}
-func Preference(app core.App, user, receive string) error {
-	if receive != "nobody" && receive != "everyone" {
-		return apis.NewBadRequestError("Invalid receive preference.", nil)
-	}
-	return app.RunInTransaction(func(tx core.App) error {
-		if _, err := ActiveUser(tx, user); err != nil {
-			return err
-		}
-		r, e := tx.FindFirstRecordByFilter(Preferences, "user={:u}", dbx.Params{"u": user})
-		if e != nil {
-			_, e = record(tx, Preferences, map[string]any{"user": user, "receive": receive})
-		} else {
-			r.Set("receive", receive)
-			e = tx.Save(r)
-		}
-		if e == nil {
-			afterCommit(tx, Event{Name: "resync"})
-		}
-		return e
-	})
-}
-func Block(app core.App, user, other string, remove bool) error {
-	if user == other {
-		return apis.NewBadRequestError("Cannot block yourself.", nil)
-	}
-	return app.RunInTransaction(func(tx core.App) error {
-		if _, err := ActiveUser(tx, user); err != nil {
-			return err
-		}
-		r, e := tx.FindFirstRecordByFilter(Blocks, "user={:u} && blocked_user={:b}", dbx.Params{"u": user, "b": other})
-		if remove {
-			if e == nil {
-				e = tx.Delete(r)
-			} else {
-				e = nil
-			}
-		} else if e != nil {
-			if _, e = tx.FindRecordById("user", other); e != nil {
-				return apis.NewNotFoundError("User not found.", nil)
-			}
-			var n int64
-			n, e = tx.CountRecords(Blocks, dbx.HashExp{"user": user})
-			if e != nil {
-				return e
-			}
-			if n >= 100 {
-				return router.NewApiError(429, "Block limit reached.", nil)
-			}
-			_, e = record(tx, Blocks, map[string]any{"user": user, "blocked_user": other})
-		}
-		if e == nil {
-			afterCommit(tx, Event{Name: "resync"})
-		}
-		return e
-	})
 }
 func Report(app core.App, user, id, reason string) (string, bool, error) {
 	reason = strings.TrimSpace(reason)

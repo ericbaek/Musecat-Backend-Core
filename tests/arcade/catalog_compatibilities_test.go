@@ -12,7 +12,7 @@ import (
 
 func TestCatalogCompatibilityReplacementIsAtomicAndReplayable(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	seriesID := seedGameSeries(t, app, 1, "Catalog Series")
 	versionID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-01-01", "Catalog Version")
@@ -54,7 +54,7 @@ func TestCatalogCompatibilityReplacementIsAtomicAndReplayable(t *testing.T) {
 
 func TestCatalogCompatibilityReplacementRollsBackWhenRemovalIsBlocked(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, user := createAuthUserWithGrants(t, app, "moderator")
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	seriesID := seedGameSeries(t, app, 1, "Catalog Series")
 	versionID := seedGameSeriesVersionWithSeries(t, app, seriesID, "2026-01-01", "Catalog Version")

@@ -2,8 +2,6 @@ package query
 
 import (
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/contribution"
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +12,8 @@ import (
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	memoDiff "github.com/ericbaek/musecat-backend-core/handlers/arcade/memo/diff"
 	photo "github.com/ericbaek/musecat-backend-core/handlers/arcade/photo/read"
+	"github.com/ericbaek/musecat-backend-core/service/contribution"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 )
 
 const (
@@ -43,7 +43,7 @@ func ListArcadeChangelog(re *core.RequestEvent) error {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "arcade is required"})
 	}
 	arcade, err := re.App.FindRecordById(arcadeinternal.CollectionArcade, arcadeID)
-	if err != nil || !canReadArcade(re, arcade) {
+	if err != nil || !arcadeinternal.CanWriteArcade(re.App, re.Auth, arcade) {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
 	}
 	changed, err := parseChangelogCategory(re.Request.URL.Query().Get("changed"))
@@ -125,16 +125,6 @@ func parseChangelogCategory(raw string) (string, error) {
 		return "", fmt.Errorf("changed must be one of %s", changelogCategories)
 	}
 	return changed, nil
-}
-
-func canReadArcade(re *core.RequestEvent, arcade *core.Record) bool {
-	if arcade == nil {
-		return false
-	}
-	if arcade.GetBool("public") {
-		return true
-	}
-	return re.Auth != nil && (arcade.GetString("createdBy") == re.Auth.Id || HasStrictReviewerAccess(re.Auth))
 }
 
 func parseChangelogPagination(rawPage, rawPerPage string) (int, int, error) {

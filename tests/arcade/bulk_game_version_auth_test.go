@@ -3,14 +3,17 @@ package arcade_test
 import (
 	"net/http"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestBulkUpdateArcadeGameVersionRequiresAdminAccess(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
 
-	for _, role := range []string{"developer", "moderator"} {
+	for _, role := range []string{"admin", "moderator"} {
 		t.Run(role+"_allowed", func(t *testing.T) {
-			token, _ := createAuthUserWithTags(t, app, []string{role})
+			token, _ := createAuthUserWithGrants(t, app, role)
 			res := executeJSONRequest(t, app, http.MethodPost, "/arcade/game/bulk_version", `{}`, map[string]string{
 				"Authorization": "Bearer " + token,
 			})
@@ -21,9 +24,9 @@ func TestBulkUpdateArcadeGameVersionRequiresAdminAccess(t *testing.T) {
 		})
 	}
 
-	for _, role := range []string{"supporter", "founding_supporter"} {
+	for _, role := range []string{"season_supporter", "founding_supporter"} {
 		t.Run(role, func(t *testing.T) {
-			token, user := createAuthUserWithTags(t, app, []string{role})
+			token, user := createAuthUserWithGrants(t, app, role)
 			seedUserLevelExp(t, app, user.Id, 300)
 			res := executeJSONRequest(t, app, http.MethodPost, "/arcade/game/bulk_version", `{}`, map[string]string{
 				"Authorization": "Bearer " + token,
@@ -36,7 +39,7 @@ func TestBulkUpdateArcadeGameVersionRequiresAdminAccess(t *testing.T) {
 	}
 
 	t.Run("member_at_level_30", func(t *testing.T) {
-		token, user := createAuthUserWithTags(t, app, nil)
+		token, user := createAuthUser(t, app)
 		seedUserLevelExp(t, app, user.Id, 300)
 		res := executeJSONRequest(t, app, http.MethodPost, "/arcade/game/bulk_version", `{}`, map[string]string{
 			"Authorization": "Bearer " + token,

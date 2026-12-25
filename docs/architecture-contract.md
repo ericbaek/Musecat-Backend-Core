@@ -87,7 +87,7 @@ All earned badge types including hidden feats, lifetime milestones and season me
 ## Supporter application review
 
 `GET /moderation/supporter/requests`, `GET /moderation/supporter/request?id=...`,
-and `PUT /moderation/supporter/request` require an active developer or moderator.
+and `PUT /moderation/supporter/request` require an active admin or moderator.
 Supporter roles alone cannot read applicant ledgers or make decisions. Detail
 reads include the applicant's joined date, current XP ledger, actual authored
 changelog count, and edits grouped by arcade, including private venues visible
@@ -98,11 +98,11 @@ reviewers can include visit grants in per-arcade earned XP. Missing source recor
 keep their XP in the ledger without inventing an arcade association.
 
 A decision changes only a pending application to approved or rejected and stores
-`decision_reason`. Approval appends `founding_supporter` to `user.tags`, preserving
-existing tags and avoiding duplicates. Both saves run in one transaction; a tag
-capacity or persistence failure leaves the application pending. Rejection does
-not grant or remove roles. Repeated decisions return 409; missing or withdrawn
-applicants cannot be approved. These are user-role/application mutations, so no
+`decision_reason`. Approval records the permanent `founding_supporter` award and
+the decision in one transaction. An existing active award is reused. Revoked
+awards and repeated reviews return 409. Applications and approvals close at
+season launch (410) even while seasonal issuance is paused. A failed grant
+leaves the application pending. Rejection only records the decision. No
 arcade changelog row is written. Core adds no production migration: the fields
 and role value already exist in the shared schema.
 
@@ -139,7 +139,9 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   transaction marks one post as processing; a second transaction stores a
   validated result or retry state. Source hashes prevent stale results from
   overwriting a concurrently changed post.
-- Translation retries are bounded to five attempts. Provider failures remain
+- The worker timestamps each claim independently. A ten-minute lease allows
+  recovery after interruption. If attempt five expires, the worker records a
+  terminal failure without another provider call. Provider failures remain
   represented only in API translation metadata while the original stays readable;
   the launch UI does not display translation state.
 - `MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED` defaults off for launch. Executables
@@ -162,7 +164,8 @@ Optional `photo_order` selects retained filenames or upload indices in final ord
 omission retains the legacy append behavior. Invalid, duplicate, foreign, omitted
 upload references or a photo-less achievement return 400 without changing the post.
 The five-minute deadline never extends. Empty title/body content is ready without
-calling a translation provider; adding text queues the usual translation flow.
+calling a translation provider. A title alone queues translation and the caption
+stays empty in each locale. The adapter requires translations for all supplied text.
 `game_series_ids` lists distinct games across the author/flair/image scope before
 game filtering and pagination, so profile pills include games beyond page one.
 `sort=newest|popular` applies before pagination; popular uses all-time like count,
@@ -205,15 +208,53 @@ leases, source hashes, retry bounds and five-minute delay. Claim, completion and
 failure check the parent post as well as the comment, so deleted content cannot
 be published by an in-flight translation. Credentials remain executable-owned.
 
+## Account access
+
+`service/access` evaluates permissions against the current database or write
+transaction. For optional authentication, resolve `ActiveViewer` before
+computing privileged fields. On protected routes bind `RequireActiveUser` before
+`RequireStaff` or `RequireGameTools`. Missing grants and lookup failures never
+add authority. Account moderation, withdrawal, messaging and Passport review
+use the same account-ID and normalized email ban policy. Do not infer access from a cookie, a client field, public badges,
+a historical actor snapshot or a username.
+
+- `service/access/roles` loads active `staff_role` and `arcade_member` rows for
+  non-withdrawn users. Lists use the batch loaders. A staff member is an `admin`
+  or `moderator`. A `designer` can also create official accounts. Only admins
+  can inspect another user's bot console. The `developer_program` award is cosmetic.
+- A live `owner` membership applies to one existing arcade. `manager` is
+  reserved. The creator of a draft retains the separate draft policy.
+- `service/awards.LoadPerks` resolves unrevoked `user_award` records at request
+  time. Founders have benefits before 2027-07-01 00:00 KST. The badge persists.
+  From launch, seasonal benefits last through the following half-year and
+  veteran benefits have no fixed end. Overlap uses the latest valid expiry or
+  the permanent benefit. A revoked badge provides no access.
+- `GET /user/me` and `GET /native/user/me` return `UserProfile.capabilities` for
+  the active account, including the exact owner scope in `capabilities.official_arcade_ids`.
+  The sibling `owns` list is for older clients only. Account setup and profile update return the same self projection.
+  Profile lookups omit capabilities even when staff can see additional fields.
+  Clients deny unknown capabilities, refresh on account changes and expiry,
+  and honor server denials. The server checks writes independently.
+- The `user` collection has no `tags` or `owns` fields. Profile `tag` and
+  ranking `tags` are one-way compatibility projections. Legacy `developer`
+  in that projection represents an admin. Display choices never change access.
+- Arcade detail returns `admin.canManageReports`, `canWriteNotice`,
+  `canManageStatus`, `canModerate` and `isDraftCreator` for the viewer.
+  Notice list items have a separate `canEdit`. These personalized reads bypass
+  shared caches. Delegated arcade reads omit the management fields.
+- Full alone retires the old fields in existing installations after validating
+  assignments and revocations. Core bootstraps the final schema directly.
+  No startup job can reconstruct a revoked grant from a stale user record.
+
 ## Visibility and role matrix
 
-Definitions:
-
-- **anonymous**: no valid user token.
-- **contributor**: an active authenticated user without a staff role.
-- **creator**: the `arcade.createdBy` user.
-- **official arcade account**: an authenticated user with the `arcade_owner` tag and the target arcade id in `user.owns`.
-- **moderator**: a user tagged `developer` or `moderator`. Supporter tags are not moderators for review decisions.
+- **anonymous** means no active user token. Optional web reads of the directory,
+  nearby results, photos, memo and profile history treat restricted accounts
+  as anonymous. The authenticated updates history requires an active account.
+- **contributor** means an active authenticated user without review access.
+- **creator** is the `arcade.createdBy` user.
+- **official arcade account** holds an active owner membership for the target arcade.
+- **moderator** includes the admin and moderator staff roles.
 - **public/open**: `public=true`, `closed=false`.
 - **public/closed**: `public=true`, `closed=true`.
 - **private**: `public=false` regardless of `closed`.
@@ -238,27 +279,32 @@ Definitions:
 | My draft list/delete | deny | own drafts only | own drafts only | use specific draft route |
 | Immediate wiki edits on public arcade | deny | allow | allow | allow |
 | Arcade memo create/update/rollback | deny | authenticated users with arcade write access | authenticated users with arcade write access | authenticated users with arcade write access |
-| Arcade notice create | deny | deny; level-30+ supporters may create unless another official account manages the arcade through `owns` | official account may create only in own `owns` arcade | allow |
-| Arcade notice update/delete | deny | own authored notice only for level-30+ supporters | own authored notice only | allow |
+| Arcade notice create | deny | deny; level-30+ supporters may create unless another official account manages the arcade | official account may create only for an assigned arcade | allow |
+| Arcade notice update/delete | deny | own authored notice only for level-30+ supporters | own authored notices and authorless legacy notices on assigned arcades | allow |
 | Edit-report create | deny | allow for accessible changelog | allow | allow |
-| Review queue and review decision | deny | deny | deny unless tagged | allow |
+| Review queue and review decision | deny | deny | deny without review access | allow |
 | Own feedback (`GET /user/feedback`) | deny | own records only | own records only | own records only |
-| Support feedback queue (`GET /support_feedback`) | deny | deny | deny | active developer or moderator only |
+| Support feedback queue (`GET /support_feedback`) | deny | deny | deny | active admin or moderator only |
 | Bulk game version update (`POST /arcade/game/bulk_version`) | deny | deny | deny | allow |
 | Latest subway map metadata and file bytes | allow | allow | allow | allow |
 | Subway map create/update/delete | deny | deny | deny | allow |
 
 Public arcade wiki edits have no level threshold for active authenticated users.
 Private draft edits, photo uploads, flag/notice mutations, and rollbacks require
-the draft creator or a `developer|moderator`. Aggregate mutations recheck this
+the draft creator or a `admin|moderator`. Aggregate mutations recheck this
 against the current arcade record inside their transaction.
 
 Unauthenticated (anonymous) callers of `GET /arcade` receive redacted sensitive payloads:
 - When `expand=game`, each item has `tag: null`, `location: ""`, `updated: ""`, and `updated_by: ""`. `price` retains only representative price items (`represent=true`, falling back to the first item for legacy rows), sets `accept: null`, and marks `hasHiddenPrices=true` when additional items are hidden.
 - When `expand=hour`, the response retains only today's schedule for the arcade's resolved timezone and `Note`, omitting all other weekday keys.
 
+For `PUT /arcade/basic` the server always checks that the revision used to
+merge the request is still current inside the write transaction. An optional
+`base_basic_id` also guards the client's editing window. Either mismatch
+returns `409` without saving a revision, history, or XP. Reload before retrying.
+
 `PUT /arcade/basic` location changes use the authenticated editor's current
-level, regardless of supporter or staff tags. Levels below 10 may move the
+level, regardless of supporter benefits or staff assignments. Levels below 10 may move the
 stored location by at most 1 km; levels 10-14 by at most 5 km; and levels
 15-29 by at most 10 km. Level 30 and above may move it any distance only when
 the destination resolves to the arcade's current country. The server enforces
@@ -352,7 +398,7 @@ keeps equal histories deterministic. The resolved Auto country is cached on
 ranking reads do not re-scan a user's visit history. `manual` exposes the saved ordered list;
 `off` exposes neither a country nor a primary country. Active contributors below level 15 may save one code;
 contributors at level 15 or above may save up to three. This limit is based only
-on level and does not depend on supporter or staff tags. A loss of level-15
+on level and does not depend on supporter benefits or staff assignments. A loss of level-15
 access does not delete stored choices: public profile reads expose only the
 first code while `GET /user/me` retains all saved codes. Compact user DTOs
 expose only `primary_country`, and the client renders it with the Dashboard
@@ -414,6 +460,15 @@ still ranked. Only positive edit grants count; corrections do not reduce a
 contributor's earned XP. Withdrawn users are omitted. Each metric independently
 selects its top five and computes tie ranks from its own score.
 
+`GET /supporter/score` reports per-photo grants and historical
+`xp:arcade-photo-submission:<arcadeId>` entries under `arcade` /
+`photo_submission`. The arcade remains the target. Per-photo entries also
+include `detail.atom_id`. Historical `xp:arcade-edit:photo` rows keep the
+`photo` action and any edit grant key. Season photo points include signed
+deltas from these three forms. Lifetime photo counts use positive grants.
+The timeline preserves recorded amounts, including corrections and unknown
+kinds, without recomputing past awards from current grant rules.
+
 ## Arcade aggregate and history
 
 | Data | Source of truth | Mutation owner | Rules |
@@ -455,7 +510,7 @@ distinguishes absent revisions from unavailable evidence. Read enrichment never
 rewrites logs. New rollback logs carry `source="rollback"` so clients do not
 render revision-pointer changes as ordinary content diffs.
 
-Game mutations require `base_state_id`; a stale value returns `409`. The public request is a delta with required `add`, `modify`, and `remove` arrays. `modify` is a complete replacement object, not a patch, and a single modify cannot delete other active entries. Same-series version changes retain the entry; a cross-series change is rejected. Removed entries remain durable for historical flags, which appear as `orphanFlags` while absent from the selected batch. Re-addition can reuse the newest inactive history match for the same canonical series and verified cabinet; empty/unverified cabinets never reuse an identity.
+Game mutations require `base_state_id`; a stale value returns `409`. The public request is a delta with required `add`, `modify`, and `remove` arrays. `modify` is a complete replacement object, not a patch, and a single modify cannot delete other active entries. Same-series version changes retain the entry; a cross-series change is rejected. Removed entries remain durable for historical flags, which appear as `orphanFlags` while absent from the selected batch. Re-addition can reuse the newest inactive history match for the same canonical series and verified cabinet; unverified cabinets never cause automatic reuse. Optional `add[].restore_id` reserves an inactive entry in the same arcade and series before automatic matching, including for an unverified cabinet. It is forbidden on `modify`. The base batch defines activity, so removing and restoring the same entry in one request fails. `remove_reasons` may annotate IDs in `remove` with `gone`, `wrong` or `other`. Invalid annotations or restore requests fail atomically with 400.
 
 For `PUT /arcade/game`, a `modify` object may omit `price` to preserve the
 stored price exactly, including null or legacy values. All other replacement
@@ -487,15 +542,37 @@ no dated compatible version follow dated cabinets, then localized name and ID
 break ties. The protected catalog management response orders its cabinets by
 the same active compatibility rule.
 
+Fresh Core bootstrap persists `game_series.alias_of` as an optional single
+self-reference, matching the catalog metadata stored by Full. Reapplying the
+bootstrap preserves the relation and existing series IDs.
+
 Both the public catalog and protected management catalog omit version records
 with a non-empty `alias_of`. These source IDs remain stored for immutable
 historical game revisions but are not selectable versions for editing, bulk
 version changes, or campaign setup. Filtering uses alias identity, not matching
 display names; distinct non-alias versions with equal names remain separate.
 
+New game selections require an active series and an active, non-alias version.
+Known cabinets must be active, belong to the same series and have an active
+compatibility link. This applies to additions, changed version/cabinet pairs,
+bulk destinations and campaign targets. Campaign creation, selection changes
+and status transitions validate both versions and every named cabinet in the
+save transaction. Pending targets are filtered by the same destination rule.
+Creating, replacing or restoring compatibility links also checks these parents.
+
+The web and bot game update handlers expand the newly saved records inside
+the transaction. They return `502` and roll back on a failed catalog or report
+read. An empty `game.items` on success means the resulting list is empty.
+
+Edits to other fields on an existing installation may retain archived or
+aliased IDs. A submitted pair must still have its original links. Untouched
+entries, campaign report history and historical rollback targets retain their
+IDs. An unavailable source version can be replaced by an active version in
+the same series.
+
 `/moderation/game/catalog` is the only game-catalog write boundary. An active
-authenticated user with `developer` or `moderator` access, or a
-`supporter`/`founding_supporter` who has reached level 30, may create or update
+authenticated user with `admin` or `moderator` access, or a
+user with active supporter benefits at level 30 or higher, may create or update
 a manufacturer, game series, version, cabinet, or explicit version/cabinet
 compatibility. Every request carries a UUID `operation_id`, a 10–500 character
 `reason`, and (except creation) the current `expected_revision`; duplicate
@@ -504,18 +581,24 @@ revisions return `409`.
 
 Catalog records are never hard-deleted. Archive and restore are revisioned
 operations. Archive fails when the record is referenced by a current arcade
-installation, active child catalog relation, or active campaign. Every accepted
+installation, active child catalog relation, or non-ended campaign. Counts
+include private and closed arcades and only revisions selected by
+`arcade.game_v2`. Campaigns with `cabinet_scope=all` cover cabinets of the
+campaign series. A compatibility link must also match a campaign endpoint
+version. Drafts reserve their dependencies until ended. Every accepted
 operation writes one immutable `game_catalog_changelog` record containing the
-authenticated actor and tags, reason, before/after snapshots, and revisions.
+authenticated actor and a historical role projection, reason, before/after snapshots, and revisions.
 `GET /moderation/game/catalog/changes` lists that evidence and a guarded
 `POST /moderation/game/catalog/changes/revert` records a new revert operation;
 it does not erase history. Full owns notifications for those log records.
 
 The `POST /arcade/game/bulk_version` operation is an administrative version
-swap for developer/moderator accounts. It applies the
+swap for admin/moderator accounts. It applies the
 same immutable batch and `changed="game"` changelog semantics per affected
 arcade as a regular game mutation, does not award XP, and does not maintain any
-separate review-state metadata.
+separate review-state metadata. All selected entries must still be active
+at the requested source version. Any stale selection returns `400` and rolls
+back the entire request across all arcades.
 
 Every user-initiated game-state mutation writes one immutable `arcade_changelog` row with `changed="game"`. Its `from` and `to` values are revision-batch IDs; log version 2 contains `state_from`, `state_to`, and an entry-level `before`/`after` snapshot including cabinet. The row's authenticated `by` and `created` are the canonical editor and timestamp for timeline UI. Legacy backfill does not create user-edit changelog rows. Full's legacy game-history import MUST preserve each source `arcade_game.id` as the corresponding history-batch ID so existing game changelog `from`/`to` values remain rollback targets; it must import every molecule and atom before cleanup. The one-time guarded Full game-catalog migration also has no authenticated editor and therefore MUST NOT invent a user changelog row: it preserves the selected batch and revisions, creates a complete immutable shadow batch, records source rows and pointer changes in the locked migration-origin catalog, and switches `arcade.game_v2` atomically.
 
@@ -529,7 +612,7 @@ The PocketBase collection API is persistence infrastructure, not the application
 
 `subwayMap` is a versioned public asset store outside the arcade aggregate. Public
 clients read the latest regional version through `GET /subway/map` and download
-only URLs returned by that response. A developer/moderator may create a new
+only URLs returned by that response. A admin/moderator may create a new
 version, update an explicitly selected version, or hard-delete one version. A
 delete deliberately reveals the previous regional version as current. These
 single-record operations do not write arcade changelog or XP rows.
@@ -562,7 +645,7 @@ single-record operations do not write arcade changelog or XP rows.
 | campaign progress and report log | `GET /campaign?id=...` |
 | latest regional subway map | `GET /subway/map?region=center|busan` |
 | subway map file bytes | `GET /subway/map/file?id=...&field=lightSVG|darkSVG|image|file` (the `file_url` returned by the map response) |
-| subway map version management | `POST /subway/map`, `PUT /subway/map`, `DELETE /subway/map?id=...` (developer/moderator only) |
+| subway map version management | `POST /subway/map`, `PUT /subway/map`, `DELETE /subway/map?id=...` (admin/moderator only) |
 
 New frontend code MUST NOT reintroduce collection names, PocketBase record rules, collection filters, raw REST pagination, or PocketBase file URL construction as a compatibility layer. Sitemap, changelog timeline, draft list/delete, and photo atom management migrate to these custom routes.
 
@@ -628,22 +711,23 @@ original coordinate. External calls precede the mutation transaction.
 - `/arcades/nearby` accepts grouped `game_filter` values for cabinet-aware filtering. Each repeated value is a JSON object with a `series` id and an optional `cabinet` id; omitting `cabinet` means all cabinets for that series, and separate series groups use AND semantics. Grouped and legacy game parameters cannot be mixed. The legacy `game_series`/`game_cabinet` pair remains supported for compatibility: series-only filters ignore cabinet identity, while repeated and comma-separated values preserve positional `(series, cabinet)` pairs and require equal lengths. Invalid grouped filters, cabinet-only legacy requests, or unequal legacy list lengths return `400`.
 - Nearby defaults to operating public venues. A single `include_closed=true` on the canonical or bot route includes public historical venues in the filtered results, pagination, country totals and nearest-arcade summaries. The response echoes the flag only when true, even on an empty page. Explicit `false` preserves default discovery. Invalid or repeated values return 400. Closed venues never contribute campaign targets.
 - Private arcades, historical unselected batches and unverified cabinet revisions for a cabinet-qualified pair MUST NOT affect either mode. Member-only game visibility and read policies apply to both modes.
+- For an authenticated expanded nearby request, rank candidates by `distance_km - 3 * matching_quantity` before taking the 15-row page. Count each matching installation once. Ties use actual distance and then snapshot order. Unexpanded requests and country summaries use actual distance. Load game details and unresolved reports in batches only for the selected page. Apply the detail endpoint's viewer-specific vote, report and withdrawal rules, and charge only expanded arcade IDs to the read policy.
 - Candidate invalidation follows changes to arcade/basic data, `arcade.game_v2`, current game entries/revisions, versions, cabinets, and version/cabinet compatibility records.
 - `/arcades` is paginated `{page, per_page, last_page, total, items}` and includes only public/open candidates. Search intentionally includes public/closed candidates. Like `/arcades/nearby`, `/arcades` returns `game_series` and `game` only to authenticated users or to a request the deployment registers as a trusted server reader through `readpolicy.RegisterTrustedReader`; standalone Core registers none.
 - `GET /arcade/public?arcade=...` is a creator-only, read-only XP estimate. It uses the same idempotent public and draft-backfill grant keys as `PUT /arcade/public`, writes no visibility or ledger state, and the successful PUT response is authoritative if the draft changes afterward. Public conversion grants 5 XP. Draft backfill is independent of the seven-day arcade-edit cooldown: each changed eligible area earns 2 XP once per arcade, regardless of how recently that area received normal edit XP.
-- Public conversion remains creator-only and uses the creator's level snapshot at request time: levels 0-4 require game information, contact-or-hours, and facility-photo-or-location-verification; levels 5-9 require game information and facility-photo-or-location-verification; levels 10+ require game information only. Supporter and staff tags never bypass these requirements. The one-time publication location verification keeps its stricter 100-meter distance / 100-meter GPS-accuracy rule, is tied to the current `arcade.basic` revision, and is invalidated automatically when basic information changes. It does not create a Passport visit or award XP.
+- Public conversion remains creator-only and uses the creator's level snapshot at request time: levels 0-4 require game information, contact-or-hours, and facility-photo-or-location-verification; levels 5-9 require game information and facility-photo-or-location-verification; levels 10+ require game information only. Supporter benefits and staff assignments never bypass these requirements. The one-time publication location verification keeps its stricter 100-meter distance / 100-meter GPS-accuracy rule, is tied to the current `arcade.basic` revision, and is invalidated automatically when basic information changes. It does not create a Passport visit or award XP.
 - XP ledger changes and aggregate mutations belong to the same transaction. No XP grant may survive a failed aggregate mutation.
 - XP is available only after the authenticated user has a non-empty `username`. Before one-time username setup, XP-producing actions retain their normal mutation semantics where applicable but award `0`; they must not create `user_level` or `user_level_log` state, and public-conversion XP previews must report no eligible XP.
 - Normal edit XP remains scoped by user, arcade, and part. Basic/hour/sns/gtk edits grant 2 XP with their existing seven-day cooldown. Photo atoms grant 4 XP each for a photo-campaign target (double the normal 2 XP) only when first published, with a rolling seven-day cap of 20 XP for a campaign target and 10 XP for another public arcade; upload-only, reorder, removal, and reuse of a published atom grant 0. Game edits use a rolling seven-day window of distinct durable `arcade_game_id` values: the target is `min(10, 2*n)` and each request receives only the increase over XP already granted in that window. Revisiting an entry already counted in the window grants 0; entries become eligible again after they leave the window. Administrative bulk game-version updates and public-conversion backfill do not use this scale.
 - Passport visits grant 5 XP for a lifetime first visit to an arcade and 2 XP for a revisit. Attendance grants 1 XP per user and KST day. Self-signup records the first visit in the profile transaction and returns check_in. Both signup and POST /user/check-in use CheckInResult. Only granted sets checked_in, only a ledger duplicate sets already_checked_in. Both flags remain false for profile_incomplete and disabled (external contribution). With tz=Asia/Seoul, activity counts distinct ledger days even if a write crosses midnight. Other time zones use the recorded timestamp. Flag creation grants 5 XP; `issue_persist` reactions grant 2 XP, `fixed` reactions grant 3 XP, and `wrong` votes grant 0 XP. Deleting a rewarded reaction reverses the exact original ledger amount.
 - Publishing an arcade does not send Telegram or Discord notifications.
-- Notification delivery is after persistence and best-effort. A Telegram/Discord failure MUST NOT roll back a completed user request.
+- Core publishes successful record changes via PocketBase after commit. Full owns the operational message formats, the asynchronous queue and transport. Failure to deliver a Telegram or Discord notification MUST NOT roll back a completed user request.
 - Review processing has no automated ban and no automated rollback.
 - Public `GET /arcade` detail loads record one `page_view` event best-effort. The direction-click event route is anonymous and accepts only `direction_click`. Its JSON body is capped at 2 KiB and at most ten distinct series IDs. After validating the arcade, it applies the rate limit before game-series database validation, so rejected series IDs consume quota rather than creating a lookup-amplification path. It retains no client identity: a process-local limiter keyed by the Core app instance and PocketBase `RealIP()` accepts at most 20 events per client in a rolling ten minutes and one event per client/arcade every 30 seconds. Expired per-arcade cooldown entries are removed on the next client request, and the limiter evicts the least recently active client when its 4,096-client memory cap is reached. `RealIP()` uses proxy headers only when PocketBase trusted-proxy settings permit them; otherwise it uses the direct remote IP. Limit rejection returns `429` with `Retry-After`. This is intentionally best-effort across process restarts and separate instances, preserving the no-IP-storage analytics contract; edge-level rate limiting remains required when deployment-wide enforcement is needed.
 - A successful flag creation records a `fault_report` marker in the same transaction; its flag id preserves cumulative counting after the user deletes the flag.
 - Flag resolution is owned by Core. `arcade_flag.resolution_vote_state` is `idle|active`; the first current-round `fixed` reaction starts a round, while `issue_persist` before that point appends report history and starts the next report round semantics. During an active round, `fixed` and `wrong` are one mutually exclusive vote per user, with `level_snapshot` captured at creation. The score is the fixed snapshot-level sum minus the wrong snapshot-level sum. A fixed voter keeps a zero score active for 72 hours; a negative score or zero fixed voters closes the round. The delay is 15 minutes at 30+, 3 hours at 20–29, 24 hours at 10–19, 48 hours at 5–9, and 72 hours at 0–4. Every score-changing event calculates a candidate deadline from the server event time, but an active flag keeps the earlier of its existing `resolveAt` and that candidate so a vote can never postpone resolution. Successful flag reactions refresh the flag's `updated` activity timestamp. A flag with no reaction activity for 120 days is opened by the nightly stale sweep as a zero-score, 72-hour resolution window; this window is allowed to remain active without a user fixed vote until it receives a user vote or reaches its deadline. Legacy reactions remain stored with `resolution_context=legacy` and never enter new-round totals. Deadline reconciliation runs inside reaction transactions and the every-minute Core cron, while the 120-day stale sweep runs once per night; tagged-user immediate resolution is not supported.
 - The flag read and reaction mutation responses include the authoritative `resolution` summary, `myVote`, and newest-first `reportHistory`. Clients may calculate only display countdown/progress from `resolveAt`; they MUST NOT infer score, thresholds, rounds, or solve state from raw reaction counts.
-- Analytics responses include `page_views`, `fault_reports`, and `edit_count` for every caller. `page_views_by_source` and `series_filter_entries` are additionally available to authenticated users whose server-computed level is at least 15 when page views exceed 1,000, and remain available to official arcade accounts and `developer|moderator` callers. `direction_clicks`, `visit_verifications`, and `distinct_visitors` remain omitted unless the caller is an official arcade account or a `developer|moderator`. The web summary card remains staff-only; lower breakdowns display collecting for non-staff viewers until page views exceed 1,000, while staff see them immediately regardless of view count. Both states retain a September 30, 2026 collection-start caption.
+- Analytics responses include `page_views`, `fault_reports`, and `edit_count` for every caller. `page_views_by_source` and `series_filter_entries` are additionally available to authenticated users whose server-computed level is at least 15 when page views exceed 1,000, and remain available to official arcade accounts and `admin|moderator` callers. `direction_clicks`, `visit_verifications`, and `distinct_visitors` remain omitted unless the caller is an official arcade account or a `admin|moderator`. The web summary card remains staff-only; lower breakdowns display collecting for non-staff viewers until page views exceed 1,000, while staff see them immediately regardless of view count. Both states retain a September 30, 2026 collection-start caption.
 
 ## First-party Native sessions
 
@@ -657,6 +741,10 @@ behave exactly as before.
   code bound to the client, callback and an S256 PKCE challenge (120 seconds).
 - `POST /native/session/exchange` consumes the code once and returns a 600-second
   access token and a 30-day refresh token for one device family.
+- Exchange and refresh check the account and rotate credentials in one transaction.
+  A policy denial returns 403 before consumption. Unknown or expired credentials
+  return 401. Storage failures return 500 and do not signal session expiry.
+  The response uses the committed credentials without a second database lookup.
 - `POST /native/session/refresh` rotates both tokens. The account restriction is
   checked before the refresh token is consumed, so a temporarily restricted
   account keeps a usable refresh token. Replaying a consumed refresh token revokes
@@ -670,8 +758,9 @@ behave exactly as before.
 - Raw collection APIs, bot routes and routes that were not selected do not accept
   Native tokens.
 - Each code issuance prunes expired codes and expired or revoked sessions with
-  their refresh tokens. The public exchange and refresh endpoints have default
-  rate limits.
+  their refresh tokens. The `idx_native_refresh_session` index supports cleanup
+  by session ID. Consumed tokens of active sessions remain available for replay
+  detection. The public exchange and refresh endpoints have default rate limits.
 - GTK, hours and SNS updates accept an optional `base_*_id`. When present and
   different from the current section relation, the write returns 409 without
   changing relations, changelog or XP; omitting it keeps last-writer-wins.
@@ -732,7 +821,7 @@ preconditions.
 | authenticated draft API | `401` for missing token, `404` for inaccessible private id, `403` only for an identified forbidden mutation |
 | list pagination | clients consume `page`, `per_page`, `last_page`, `total`, and `items`; never infer a full dataset from one page |
 | validation | `400` for malformed/invalid client input, `409` for state conflicts (published draft delete, duplicate report, published atom delete), `503` for required geo dependency failure |
-| review | only `developer|moderator`; outcomes are `upheld`, `dismissed`, or `actioned` |
+| review | only `admin|moderator`; outcomes are `upheld`, `dismissed`, or `actioned` |
 
 ## AI change checklist
 
@@ -759,10 +848,16 @@ anonymous reading according to that user's visibility. Both APIs are no-store an
 use `LoadPassport`, as does legacy public `visit_stats`. Only current public arcades,
 including closed venues, are included. Private venues disappear from every aggregate.
 
+Stamp photos are resolved for the selected period in one query. Both the photo
+list and its first available public file must belong to the same arcade. Arcade
+detail batches visible photos and their author names in stored display order.
+Missing or withdrawn authors receive the same anonymous representation. Rendering
+a byline never requires assembling a user profile or a passport.
+
 Anything other than `public` (`private`, or `pending` before the member has
-answered) returns 404 to other viewers except active developers and moderators,
+answered) returns 404 to other viewers except active admins and moderators,
 who receive the `full` projection. Banned and withdrawn staff have no override.
-Active developers and moderators may also read the owner-level profile fields
+Active admins and moderators may also read the owner-level profile fields
 (private series, favorites, visit statistics and settings) through `GET /user`
 by ID or username. These responses are private and no-store. A `public` passport
 exposes totals, country/city maps, period statistics, filters, venue stamps,
@@ -804,7 +899,7 @@ transactions. Core's schema migration bootstraps only a fresh test database.
 committed first visit; duplicate same-day requests return false and never award another
 stamp or XP. Clients must acquire a fresh GPS position when the user explicitly starts a
 Passport check rather than submitting persisted coordinates. The measured point must be
-within 100 meters of the arcade (300 meters for supporter, founding_supporter, moderator and developer roles), and reported GPS accuracy must be at most 150 meters.
+within 100 meters of the arcade (300 meters for staff or active supporter benefits), and reported GPS accuracy must be at most 150 meters.
 The first visit awards 5 XP and a revisit awards 2 XP. Passport is GPS visit evidence, not play evidence.
 
 
@@ -820,7 +915,7 @@ with its own guarded forward migration and preserves any larger operator limit.
 and returns that user's records (all statuses by default) newest first, with an
 optional status filter. Foreign createdBy query parameters cannot change the scope.
 Anonymous submissions cannot be claimed. Withdrawn and banned accounts are denied.
-The existing developer/moderator queue remains separately protected. The own-history
+The existing admin/moderator queue remains separately protected. The own-history
 DTO contains id, message, status, createdBy, photos (filenames), created and updated;
 it does not change file authorization.
 
@@ -903,7 +998,7 @@ and version/cabinet uniqueness, and base-state concurrency checks remain require
 
 `GET /moderation/arcade/requests` lists all `arcade_request_admin` records,
 including general inquiries, edit reports and rollback reports. Active users with
-`developer` or `moderator` tags may resolve a request through
+`admin` or `moderator` assignments may resolve a request through
 `PUT /moderation/arcade/request` with `id`, `outcome=upheld|dismissed|actioned`
 and an optional note (up to 1200 characters). Resolution atomically records
 `status=done`, reviewer, review time, outcome and note; repeated resolution is 409.
@@ -962,7 +1057,7 @@ and search terms are not stored, and historical `direct` events are not reclassi
 
 ## User and support moderation
 
-Active developers and moderators can list all user reports with
+Active admins and moderators can list all user reports with
 `GET /moderation/user/reports`, update their `waiting|processing|done` status
 with `PUT /moderation/user/report`, and list/create/update/delete bans with
 `GET /moderation/user/bans` and `POST|DELETE /moderation/user/ban`.
@@ -975,7 +1070,7 @@ all versions, optionally restricted to `center|busan`, newest release first.
 
 ## Test account creation
 
-`POST /moderation/user/test-account` requires an active developer or moderator.
+`POST /moderation/user/test-account` requires an active admin or moderator.
 It accepts email, username (4–15 ASCII letters/digits), password (8–71
 characters), and nickname (1–25 characters, no flag emoji). The user and matching
 user_info are saved atomically with ordinary roles and standard profile visibility.
@@ -985,11 +1080,11 @@ change collection-wide password authentication or verify the supplied email.
 
 ## Official arcade account creation
 
-`POST /moderation/user/arcade-account` requires an active developer, moderator, or designer.
+`POST /moderation/user/arcade-account` requires an active admin, moderator, or designer.
 The designer role grants this provisioning capability only; strict reviewer routes remain
-restricted to developers and moderators. The input follows the test-account fields and
+restricted to admins and moderators. The input follows the test-account fields and
 adds a required `arcadeId` identifying an existing public arcade (open or closed).
-Creation atomically saves the user, profile, `tags=["arcade_owner"]`, and `owns=[arcadeId]`.
+Creation atomically saves the user, profile and an owner membership for the selected arcade.
 Missing/private arcades return 404; duplicate email or username returns 409.
 Client-supplied tags, ownership arrays, verification flags, and extra privileges are ignored.
 The response contains id, email, username, nickname, and arcadeId, never a password or
@@ -1003,8 +1098,8 @@ issuing its session cookie. Normal web user sign-in continues to use Google OAut
 
 ## Official arcade account credential management
 
-`PUT /user/arcade-account/credentials` is available only to active users tagged
-`arcade_owner`, including accounts whose assigned arcade was removed. It accepts
+`PUT /user/arcade-account/credentials` is available only to active owners
+with at least one existing arcade membership. It accepts
 `currentPassword` and an optional `email` and/or `newPassword`; at least one must
 actually change. Current and new passwords preserve whitespace. Email follows the
 same normalization and uniqueness rules as account creation. The fresh user role,
@@ -1017,15 +1112,15 @@ cookie only after success and returns to official-account sign-in.
 
 `POST /user/withdraw` requires the exact current password for official accounts,
 even if they also have an OAuth link. The existing anonymization and 30-day
-re-registration policy remains in effect. Official withdrawal clears `owns` and
-removes `arcade_owner` atomically, releasing official management without deleting
+re-registration policy remains in effect. Withdrawal revokes all active staff roles and
+arcade memberships atomically, releasing official management without deleting
 arcades or contributions. Ordinary OAuth withdrawal retains its password-free flow.
 These account operations do not award XP or write arcade content history.
 
 ## Official arcade profiles
 
 Arcade detail and authorized draft detail include `admin.officialAccountIds`, an
-ordered list of non-withdrawn `arcade_owner` users whose `owns` relation includes
+ordered list of non-withdrawn users holding an active owner membership for
 the arcade. Creation authorship alone does not establish official ownership.
 Profile details continue to use the public `/user` projection.
 
@@ -1060,7 +1155,7 @@ must not rewrite immutable changelogs or fabricate dates for stripped images.
 
 ## Arcade report destination and device alerts
 
-`GET|PUT /arcade/report-settings` require an active `developer|moderator`, or `arcade_owner` with the target id in `owns`. Staff may manage private/closed arcades. Default mode is `internal`; `external` requires an HTTP(S) contact without URL credentials or a phone number. Settings are stored on the arcade aggregate in a short transaction. This operational configuration awards no XP and does not create a content revision/changelog.
+`GET|PUT /arcade/report-settings` require an active `admin|moderator`, or an owner assigned to that arcade. Staff may manage private/closed arcades. Default mode is `internal`; `external` requires an HTTP(S) contact without URL credentials or a phone number. Settings are stored on the arcade aggregate in a short transaction. This operational configuration awards no XP and does not create a content revision/changelog.
 
 Detail admin metadata exposes `reportSettings` and `canManageReports`. Game expansions suppress all flags/history while external reporting is enabled, including orphan flags. Existing flags, reactions and resolution timers are preserved. POST flag and reaction reject external mode with 409/REPORT_EXTERNAL, rechecked inside the transaction. Returning to internal mode shows only reports eligible under their current resolution state; it never resurrects solved reports. Hidden reports keep normal stale-resolution schedules (currently 120 days to start stale resolution).
 
@@ -1078,11 +1173,30 @@ New arcade reports create inbox events for current official owners and explicitl
 
 The custom `/user/notifications` APIs require an active authenticated account. List/read/device operations never accept another user id. Lists are newest-first, use a before-id cursor (20 visible entries per response), expose an unread count, and recheck source visibility and management access. External-reporting arcades are suppressed. Read state is persistent; marking a foreign notification read is a no-op. Device endpoints stay in bounded request bodies, not URL queries or responses. Public VAPID configuration is supplied by the frontend server, never the private key.
 
+Each inbox request resolves current staff and owner assignments once for
+visibility. The account's unread count and page use the same SQL conditions
+for access, announcement locale, live community sources and conversation
+membership. A conversation contributes its highest received sequence, and a
+community group contributes its latest live event. Both are selected before
+filtering for unread state or applying the cursor. The count covers the
+whole visible inbox, including groups beyond the page. The page query fetches
+at most 21 rows in descending creation time and ID order. The 21st signals a
+next page. Report, community and message details load in batches for the 20
+returned items. Counting can still scan eligible events inside SQLite.
+
+Read acknowledgements update only unread rows owned by the authenticated user.
+A selected message covers its conversation through the displayed sequence.
+A selected community event covers its group through the selected creation time
+and ID. Marking the full inbox read uses one update and preserves timestamps,
+event identities and push receipts. Each affected account gets a single
+`notifications.changed` event after commit. Retries with no changes and rolled
+back transactions send no invalidation.
+
 Push is an explicit per-device browser opt-in; the in-app inbox is always enabled. Enabling through either the arcade compatibility API or the unified device API stores credentials only in `user_notification_device` and transfers a shared endpoint away from any previous account. `arcade_report_subscription` is a device relation with an enabled flag, not a second credential store. Disabling removes only that account/device, including its legacy arcade subscriptions and queued deliveries. Full validates current account/ownership/source visibility before dispatch, uses the existing VAPID sender outside transactions, retries up to five times (including failed expired-endpoint cleanup), removes expired endpoints, and dispatches only the unified outbox. Full consolidation maps every legacy receipt into that outbox before removing duplicate subscription credentials. Existing retries and completed/read state are preserved; source receipts remain archived. Pending reports from before inbox migration remain deliverable. Full's `/user/notifications/test` sends only to the caller's registered device and confirms provider acceptance, not OS display. The frontend polls unread state and refreshes on opening; it never prompts for browser permissions during a read.
 
 ## Private inquiry conversations
 
-`support_feedback` preserves the original inquiry and photos. `support_feedback_message` stores immutable, chronological replies. `/user/feedback/thread` GET/POST/PATCH is restricted to the authenticated active inquiry author, current official account of the scoped arcade, or strict support staff (developer/moderator). Inaccessible ids return 404. The staff label and author are always server-derived. Replies contain up to 4000 characters and/or up to three images (15,000,000 bytes each; content-sniffed image validation matching initial inquiry uploads), and paged reads return the newest 50 in chronological order, with a private cursor for older messages.
+`support_feedback` preserves the original inquiry and photos. `support_feedback_message` stores immutable, chronological replies. `/user/feedback/thread` GET/POST/PATCH is restricted to the authenticated active inquiry author, current official account of the scoped arcade, or strict support staff (admin/moderator). Inaccessible ids return 404. The staff label and author are always server-derived. Replies contain up to 4000 characters and/or up to three images (15,000,000 bytes each; content-sniffed image validation matching initial inquiry uploads), and paged reads return the newest 50 in chronological order, with a private cursor for older messages.
 
 Reply, inquiry status and `feedback_reply` notification/queue writes share one transaction. Staff replies notify the inquiry author; ordinary MUSECAT inquiry replies notify current strict staff. Arcade inquiry requester messages notify current official responders, with canonical explicit mentions additionally notifying staff; legacy/guest messages have no mention metadata. Senders and restricted accounts do not receive notifications. User follow-up returns status to waiting; staff reply changes it to recognised. Original guest submissions remain supported, but guests have no authenticated conversation or inbox. Existing status review remains available. Feedback notifications recheck ownership/strict staff permissions when listed or delivered; revoking staff access hides them. Arcade/flag notification relations are optional so private inquiries do not fabricate arcade references. Push uses generic copy without private inquiry text. Raw reply collection API rules remain locked.
 
@@ -1096,7 +1210,7 @@ New arcade inquiries create `feedback_created` notifications for current officia
 
 `/user/app-beta` records interest in the native app beta before recruitment opens. It stores one `app_beta_interest` row per active user with only the platform (`ios`/`android`), device model and OS version, plus a server-side level snapshot; store invitation emails are not collected at this stage. Registration requires level 15, re-checked on every write. Users below the level may store one `app_beta_level_alert`. A `user_level` update hook that crosses level 15 consumes that alert and creates one `app_beta_level` inbox notification (event key per user) with device deliveries in the same transaction as the experience change, so the notice is sent at most once. Both collections are locked; Full owns the production migration.
 
-- A `fixed` flag reaction from a current developer/moderator or the official owner assigned to that arcade resolves immediately regardless of level. The reaction attribution and notification/XP transaction are preserved; other users retain the existing resolution-voting delay.
+- A `fixed` flag reaction from a current admin/moderator or the official owner assigned to that arcade resolves immediately regardless of level. The reaction attribution and notification/XP transaction are preserved; other users retain the existing resolution-voting delay.
 
 Inquiry participants can PATCH `/user/feedback/thread` with `status: solved` to resolve or `waiting` to reopen without posting a reply. Current access is rechecked inside the status transaction; foreign and revoked participants receive 404. This operational status change does not award XP or alter message history. Replies retain the existing waiting/recognised transitions.
 
@@ -1104,7 +1218,7 @@ Inquiry participants can PATCH `/user/feedback/thread` with `status: solved` to 
 
 `arcade.inquiry_settings` is independent from `report_settings`. `PUT /arcade/inquiry-settings`
 accepts internal, external, or disabled mode and the validated HTTP(S)-URL/phone contact shape (guide up to
-2000 characters). Only current assigned official owners and strict developer/moderator users
+2000 characters). Only current assigned official owners and strict admin/moderator users
 can configure it. Arcade detail returns `admin.inquirySettings` alongside current exact official
 account IDs. Missing, empty, or invalid persisted inquiry mode defaults to disabled with
 `configured: false`; saved internal/external/disabled modes return `configured: true`. This flag is
@@ -1168,7 +1282,7 @@ unread-only visibility scans, not a full read-history load.
 
 
 `GET /user/arcade-inquiry-onboarding` requires an active authenticated user and reloads their current
-role and ownership. Only exact `arcade_owner` accounts receive their currently owned
+role and ownership. Only current official accounts receive their currently owned
 arcades, including already configured arcades as `{items: [{arcadeId, arcadeName, settings, reportSettings}]}`. Staff-only accounts receive an empty list.
 Private names are available only within this ownership scope; missing arcades are skipped and missing
 basic relations produce an empty name. The response is private/no-store. Existing explicitly configured internal/external/disabled choices are preserved without data rewrites.
@@ -1176,10 +1290,10 @@ The independent `reportSettings` is the current report routing settings read fro
 This setup endpoint supports the notification-initiated dashboard funnel; login does not open a dialog.
 
 
-The account-scoped `arcade_setup` notification invites every active exact `arcade_owner` account to
+The account-scoped `arcade_setup` notification invites every active official account to
 set up the new admin dashboard, independently of saved reporting/inquiry modes. Its generic message
 is `새 관리자 대시보드를 설정해주세요` and destination is `/account/arcade-dashboard/setup`.
-`usernotification.EnsureArcadeSetupNoticeTx` rechecks the current user, withdrawal, exact role, and
+`usernotification.EnsureArcadeSetupNoticeTx` rechecks the current user, withdrawal, current membership, and
 active bans, then inserts at most one `arcade_dashboard_setup:v1` event per user with no actor or
 arcade relation. Existing notices and their read state are untouched on reruns. Canonical registered
 devices receive deliveries in the same transaction. Notification visibility rechecks the current
@@ -1206,7 +1320,7 @@ inquiry data there. Schema helpers reject incompatible existing definitions.
 
 DM is one unique unordered user pair. Only those two active users can read its
 messages/files/events; staff has no DM override. Inquiries are separate cases with
-requester plus arcade or `team:musecat` inbox. Strict developer/moderator staff and
+requester plus arcade or `team:musecat` inbox. Strict admin/moderator staff and
 current official owners may access shared inquiries. Historical responders are not
 permanent participants. Unscoped conversation lists retain every inquiry authorized
 by current staff, requester or official-owner access, including unmentioned arcade
@@ -1222,7 +1336,10 @@ are empty when current receive/block/account policy prevents sending.
 
 Missing DM receive preference means everyone. Explicit opt-out remains nobody. Each new DM/send checks receiver preference,
 both directed blocks, active account and current roles/ownership. Block/opt-out do
-not delete old history. Conversation creation is limited to 10/minute for its
+not delete old history. Repeating the effective preference or block state is a
+no-op. Only a missing block makes removal succeed without a delete. Storage
+failures in the DM settings API return 500. Delivery checks fail closed when
+the preference store is unavailable. Conversation creation is limited to 10/minute for its
 recorded `created_by` initiator; incoming conversations never consume that quota.
 Reports require current message access and preserve a private
 evidence snapshot without granting staff blanket DM access. Strict current staff can
@@ -1282,6 +1399,14 @@ Notification policy does not narrow conversation access or SSE audiences.
 The single-process SSE hub publishes invalidations after commit only. Conversation
 audiences are resolved once per change and only their connected users are enqueued;
 each recipient still receives a final current-ACL check before delivery. Each stream
+receives a targeted resync when its staff or arcade membership changes,
+including both accounts on reassignment after commit. A changed DM preference
+invalidates the account and existing DM peers. Blocking or unblocking targets
+the two accounts. Each affected device receives one resync per transaction.
+Credential-only changes target the account. Unrelated arcade edits skip
+invalidation. Shared display and inbox-visibility changes still resync all streams.
+A native session lookup failure closes the stream without declaring expiry.
+Every stream
 has a 32-event queue; enqueue never waits on socket I/O. Overflow requests resync and
 closes. At most four streams/user and 1024/process are accepted. Authorization and
 current account state are rechecked before event delivery and every 15-second
@@ -1293,7 +1418,7 @@ multi-replica broker is deliberately outside the current single-container deploy
 ## Announcement stories
 
 `announcement` stores one locale-independent publication with separately authored
-Korean, English and Japanese image stories. Staff (`developer|moderator`) use only
+Korean, English and Japanese image stories. Staff (`admin|moderator`) use only
 custom `/moderation/announcements` APIs. Drafts may be incomplete; publication
 accepts an explicit nonempty subset of `ko|en|ja` and requires a title, 1–12 valid
 PNG/JPEG/WebP images only in those selected locales. Image alt text is optional. Each slide may include a localized `link` with a 1–80-character label and an internal path or credential-free HTTPS URL (up to 2048 bytes). Links reject protocol-relative URLs, whitespace, controls and backslashes; omitted links preserve image-only behavior. Links are stored in the existing localization JSON and survive reorder and published edits. The selected
@@ -1343,8 +1468,11 @@ links remain valid frontend inputs. Neither kind needs an intermediate launcher.
 
 Message notification inboxes project the latest received event per user/conversation,
 including existing history, before keyset pagination and unread counting. Source
-message/event/delivery identities remain immutable. The title is the sending user
-current profile or acting arcade/team; previews normalize whitespace and truncate at 160
+message/event/delivery identities remain immutable. Titles use the acting arcade or team, or the
+sender's current nickname with a username fallback. Photo credits, delegated profiles
+and message previews share the same masking for missing and withdrawn accounts.
+Previews fetch display names without loading badges or roles solely for the title.
+Previews normalize whitespace and truncate at 160
 Unicode characters, with localized photo-only fallback. Access checks still precede
 projection. Acknowledging one message notification clears events only through that
 message sequence. Conversation read cursors also acknowledge corresponding inbox
@@ -1356,7 +1484,8 @@ queued events, and use a user/conversation tag. A successful delivery persists
 minutes, retaining the newest pending message. Deferral does not consume retries.
 Skipped receipts never start the cooldown. Delivery rechecks read cursors and
 notification acknowledgement in addition to the existing recipient/access policy.
-Push title/body use the same sender and preview as the authenticated inbox.
+Only confirmed DMs include a message preview on the lock screen. Inquiries use
+a localized reply notice. If classification fails, both title and body are generic.
 
 
 ### Inquiry status history
@@ -1396,7 +1525,7 @@ Private visits remain excluded regardless of this flag.
 Personal bot keys are a distinct non-session credential for `/bot/v1` arcade
 creation, information editing, notices, report/inquiry settings, automatic replies,
 memo edits, analytics and conversation reads/replies/status. Issuance and use require
-arcade_owner, founding supporter, supporter, designer, moderator or developer.
+a completed username and current ownership, active supporter benefits, a designer assignment or staff access.
 The live role is checked on each call. Owners retain list/revoke
 access after losing eligibility. See [`bot-api.md`](bot-api.md) and the bot
 operations in OpenAPI. A live key resolves the issuing account, rechecks
@@ -1539,7 +1668,7 @@ Achievement captions also maintain `community_post.arcades`, a server-derived, d
 
 `body_document` is the only stored caption source from launch. Its schema accepts paragraphs, text, hardBreak and stable-ID mention nodes, with limits of 64 KiB, 500 paragraphs, 2,000 inline nodes, 10,000 text characters and ten mentions. Formatting marks, HTML, embeds, links and arbitrary CSS are rejected. The response-only `body` and UTF-16 mention ranges are derived on the server. Legacy body/mention writes remain an input adapter; game/photo-only legacy edits preserve the existing document. The guarded Full forward migration converts and validates every row atomically before requiring the document and removing the legacy body column, preserving text, photos, timestamps, edit deadlines and event identities. Recovery uses the complete database/files snapshot. Author deadlines are unchanged and public translation remains disabled.
 
-Developers may read another account's bot console through `GET /user/bot-keys?user=<id>` and `/user/changelog?user=<id>&bot=all|<key-id>`. Bot names remain owner-only; foreign key metadata omits the name and never includes secrets. Other roles cannot inspect foreign consoles. Issuance and revocation remain scoped to the authenticated owner. Public user-history summaries retain redacted bot attribution for activity badges without exposing edit details.
+Admins may read another account's bot console through `GET /user/bot-keys?user=<id>` and `/user/changelog?user=<id>&bot=all|<key-id>`. Bot names remain owner-only; foreign key metadata omits the name and never includes secrets. Other roles cannot inspect foreign consoles. Issuance and revocation remain scoped to the authenticated owner. Public user-history summaries retain redacted bot attribution for activity badges without exposing edit details.
 
 Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before saving. Each photo is limited to 10 MiB and 64,000,000 pixels. Header-only dimension validation avoids allocating the decoded image; ordinary 48MP photos remain supported. The pixel bound complements optimized thumbnails and does not re-encode the original.
 
@@ -1557,7 +1686,15 @@ shares the account's own data regardless of its public visibility settings; the
 consent response previews the values and flags private ones. Owner-only fields
 (owned arcade IDs, warp, individual visit days, timeline) are never projected.
 `arcade:read` covers single public arcade detail (`GET /developer/v1/arcade`) only and
-runs as an anonymous reader; nearby search is not exposed to delegated apps.
+runs as an anonymous reader. Nearby search is outside the pilot.
+
+Each account route binds its authorization scope to the corresponding query.
+A multi-scope token still loads only the requested resource. Profile and UserInfo
+read identity, country and level without collecting awards or owner data. Games
+use the stored series order, and favorites use the same ordered public-venue
+query as the profile. Visits aggregate public venues in SQL, with only the most
+recent local day per arcade and no photos or timeline. The consent preview reuses
+these projections for its selected scopes and reads visibility settings once.
 
 A grant is reused, not rotated, when the same account approves again under the same
 client configuration: other sessions stay valid and scopes are widened. Revocation,

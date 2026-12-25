@@ -1,26 +1,36 @@
 package notifications
 
 import (
-	"github.com/ericbaek/musecat-backend-core/handlers/arcade/reporting"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/ericbaek/musecat-backend-core/handlers/arcade/reporting"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
-const inboxBatchSize = 100
+const inboxPageSize = 20
 
 func List(re *core.RequestEvent) error {
-	rows, unread, next, err := listInbox(re.App, re.Auth, re.Request.URL.Query().Get("before"), re.Request.URL.Query().Get("locale"))
-	if err != nil {
-		return err
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, usernotification.ItemLocalized(re.App, row, re.Request.URL.Query().Get("locale")))
-	}
 	re.Response.Header().Set("Cache-Control", "private, no-store")
+	query := re.Request.URL.Query()
+	locale := query.Get("locale")
+	rows, unread, next, err := listInbox(re.App, re.Auth, query.Get("before"), locale)
+	if err != nil {
+		var apiErr *router.ApiError
+		if errors.As(err, &apiErr) {
+			return err
+		}
+		return re.InternalServerError("Could not load the inbox.", err)
+	}
+	items, err := usernotification.ItemsLocalized(re.App, rows, locale)
+	if err != nil {
+		return re.InternalServerError("Could not load notification details.", err)
+	}
 	return re.JSON(http.StatusOK, map[string]any{"items": items, "unread": unread, "next": next})
 }
 
@@ -29,106 +39,42 @@ func listInbox(app core.App, user *core.Record, before string, locales ...string
 	if len(locales) > 0 {
 		locale = locales[0]
 	}
-	// Visibility depends on current source permissions, not the event's historical
-	// role. Reuse decisions only within this request, with bounded cache storage.
-	visibility := map[string]bool{}
-	visible := func(row *core.Record) bool {
-		kind, source := row.GetString("kind"), row.GetString("arcade")
-		if usernotification.IsCommunity(kind) {
-			source = row.Id
-		} else if kind == "message" {
-			source = row.GetString("conversation")
-		} else if kind == "feedback_reply" || kind == "feedback_created" {
-			kind, source = "feedback", row.GetString("feedback")
-		} else if kind == usernotification.AnnouncementKind {
-			if !usernotification.AnnouncementLocaleAllowed(row, locale) {
-				return false
-			}
-			source = row.GetString("announcement")
-		} else if kind != "report_created" && kind != usernotification.ArcadeSetupKind && kind != usernotification.AimeKind && kind != usernotification.AppBetaLevelKind {
-			kind = "report_reaction"
-		}
-		key := kind + ":" + source
-		if result, ok := visibility[key]; ok {
-			return result
-		}
-		result := usernotification.Visible(app, user, row)
-		if len(visibility) < 128 {
-			visibility[key] = result
-		}
-		return result
+	filter, err := usernotification.InboxFilter(app, user, locale)
+	if err != nil {
+		return nil, 0, "", err
 	}
-
-	unread := 0
-	if err := scanInbox(app, user.Id, true, nil, func(row *core.Record) bool {
-		if visible(row) {
-			unread++
-		}
-		return true
-	}); err != nil {
+	var unread int
+	err = app.DB().Select("COUNT(*)").From(usernotification.Inbox).Where(filter).AndWhere(dbx.HashExp{"read": false}).Row(&unread)
+	if err != nil {
 		return nil, 0, "", err
 	}
 
-	var cursor *core.Record
+	query := app.RecordQuery(usernotification.Inbox).AndWhere(filter)
 	if before != "" {
-		rows, err := app.FindRecordsByFilter(usernotification.Inbox, "user={:user} && id={:id}", "", 1, 0, dbx.Params{"user": user.Id, "id": before})
+		cursors, err := app.FindRecordsByFilter(usernotification.Inbox, "user={:user} && id={:id}", "", 1, 0, dbx.Params{"user": user.Id, "id": before})
 		if err != nil {
 			return nil, 0, "", err
 		}
-		// Preserve the empty page for missing, removed, or foreign cursors.
-		if len(rows) == 0 {
+		if len(cursors) == 0 {
 			return nil, unread, "", nil
 		}
-		cursor = rows[0]
+		cursor := cursors[0]
+		query.AndWhere(dbx.NewExp(`user_notification.created<{:created} OR
+			(user_notification.created={:created} AND user_notification.id<{:id})`,
+			dbx.Params{"created": cursor.GetString("created"), "id": cursor.Id}))
 	}
-	items := make([]*core.Record, 0, 20)
-	next := ""
-	err := scanInbox(app, user.Id, false, cursor, func(row *core.Record) bool {
-		if !visible(row) {
-			return true
-		}
-		if len(items) == 20 {
-			next = items[len(items)-1].Id
-			return false
-		}
-		items = append(items, row)
-		return true
-	})
-	return items, unread, next, err
+	// Source visibility and group selection apply before both the cursor and limit.
+	var rows []*core.Record
+	err = query.OrderBy("user_notification.created DESC", "user_notification.id DESC").Limit(inboxPageSize + 1).All(&rows)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if len(rows) > inboxPageSize {
+		return rows[:inboxPageSize], unread, rows[inboxPageSize-1].Id, nil
+	}
+	return rows, unread, "", nil
 }
 
-// scanInbox never retains the full history. The created/id keyset preserves
-// newest-first ordering even when several events share the same timestamp.
-func scanInbox(app core.App, userID string, unreadOnly bool, cursor *core.Record, visit func(*core.Record) bool) error {
-	for {
-		filter := "user_notification.user={:user}"
-		if unreadOnly {
-			filter += " AND user_notification.read=false"
-		}
-		params := dbx.Params{"user": userID}
-		if cursor != nil {
-			filter += " AND (user_notification.created<{:created} OR (user_notification.created={:created} AND user_notification.id<{:id}))"
-			params["created"], params["id"] = cursor.GetString("created"), cursor.Id
-		}
-		// Apply grouping before the cursor so older events never reappear on later pages.
-		filter += " AND " + usernotification.CommunityInboxFilter()
-		filter += ` AND (user_notification.kind!='message' OR NOT EXISTS (SELECT 1 FROM user_notification newer WHERE newer.user=user_notification.user AND newer.kind='message' AND newer.conversation=user_notification.conversation AND ((SELECT sequence FROM messaging_message WHERE id=newer.message)>(SELECT sequence FROM messaging_message WHERE id=user_notification.message) OR (newer.message=user_notification.message AND newer.id>user_notification.id))))`
-		rows := []*core.Record{}
-		err := app.RecordQuery(usernotification.Inbox).AndWhere(dbx.NewExp(filter, params)).OrderBy("user_notification.created DESC", "user_notification.id DESC").Limit(inboxBatchSize).All(&rows)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if !visit(row) {
-				return nil
-			}
-		}
-		if len(rows) < inboxBatchSize {
-			return nil
-		}
-		cursor = rows[len(rows)-1]
-	}
-}
 func Read(re *core.RequestEvent) error {
 	var body struct {
 		ID  string `json:"id"`
@@ -138,56 +84,10 @@ func Read(re *core.RequestEvent) error {
 		return re.BadRequestError("notification id is required", nil)
 	}
 	err := re.App.RunInTransaction(func(tx core.App) error {
-		filter := "user={:user} && read=false"
-		params := dbx.Params{"user": re.Auth.Id}
-		if !body.All {
-			selected, err := tx.FindRecordsByFilter(usernotification.Inbox, "user={:user} && id={:id}", "", 1, 0, dbx.Params{"user": re.Auth.Id, "id": body.ID})
-			if err != nil {
-				return err
-			}
-			if len(selected) == 0 {
-				return nil
-			}
-			row := selected[0]
-			if usernotification.IsCommunity(row.GetString("kind")) {
-				filter += " && kind={:kind} && community_post={:post} && (created<{:created} || (created={:created} && id<={:selected}))"
-				params["kind"] = row.GetString("kind")
-				params["post"] = row.GetString("community_post")
-				if row.GetString("community_thread") == "" {
-					// PocketBase bound empty relation values do not match the empty relation.
-					filter += " && community_thread=''"
-				} else {
-					filter += " && community_thread={:thread}"
-					params["thread"] = row.GetString("community_thread")
-				}
-				params["created"] = row.GetString("created")
-				params["selected"] = row.Id
-			} else if row.GetString("kind") == "message" {
-				message, err := tx.FindRecordById("messaging_message", row.GetString("message"))
-				if err != nil {
-					return err
-				}
-				filter += " && kind='message' && conversation={:c} && message.sequence<={:s}"
-				params["c"], params["s"] = row.GetString("conversation"), message.GetInt("sequence")
-			} else {
-				filter += " && id={:id}"
-			}
-			params["id"] = body.ID
-		}
-		rows, err := tx.FindRecordsByFilter(usernotification.Inbox, filter, "", 0, 0, params)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			row.Set("read", true)
-			if err := tx.Save(row); err != nil {
-				return err
-			}
-		}
-		return nil
+		return usernotification.MarkReadTx(tx, re.Auth.Id, body.ID, body.All)
 	})
 	if err != nil {
-		return err
+		return re.InternalServerError("Could not update the inbox.", err)
 	}
 	return re.JSON(http.StatusOK, map[string]bool{"ok": true})
 }

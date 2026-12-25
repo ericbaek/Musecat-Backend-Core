@@ -156,11 +156,7 @@ func CreateComment(re *core.RequestEvent) error {
 		saved.Set("status", "active")
 		saved.Set("editable_until", deadline)
 		saved.Set("translate_after", deadline)
-		saved.Set("translation_status", "pending")
-		if input.Body == "" {
-			saved.Set("translation_status", "ready")
-		}
-		saved.Set("original_hash", contentHash("", input.Body))
+		resetTranslation(saved, SourceContent{Body: input.Body}, now)
 		if err := tx.Save(saved); err != nil {
 			return err
 		}
@@ -230,16 +226,7 @@ func UpdateComment(re *core.RequestEvent) error {
 			}
 			if record.GetString("body") != input.Body {
 				record.Set("body", input.Body)
-				record.Set("translation_status", "pending")
-				if input.Body == "" {
-					record.Set("translation_status", "ready")
-				}
-				record.Set("translation_attempts", 0)
-				record.Set("translation_started_at", "")
-				record.Set("translations", map[string]any{})
-				record.Set("translated_at", "")
-				record.Set("translation_error", "")
-				record.Set("original_hash", contentHash("", input.Body))
+				resetTranslation(record, SourceContent{Body: input.Body}, now)
 			}
 			if err = tx.Save(record); err != nil {
 				return err

@@ -18,25 +18,14 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	"github.com/ericbaek/musecat-backend-core/service/awards"
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
-	"github.com/ericbaek/musecat-backend-core/service/xp"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
-const noticeSupporterMinimumLevel = 30
 const maxNoticePhotos = 3
 const maxNoticePhotoBytes = 5 << 20
 
 // MaxNoticeBodyBytes includes one MiB for the document and multipart metadata.
 const MaxNoticeBodyBytes = maxNoticePhotos*maxNoticePhotoBytes + (1 << 20)
-
-var noticeAccessTags = map[string]struct{}{
-	"arcade_owner":       {},
-	"developer":          {},
-	"moderator":          {},
-	"supporter":          {},
-	"founding_supporter": {},
-}
 
 type NoticeBody struct {
 	Title       *string            `json:"title,omitempty"`
@@ -122,90 +111,6 @@ func parseNoticePriority(raw string) (float64, error) {
 	return strconv.ParseFloat(raw, 64)
 }
 
-func hasAnyNoticeAccessTag(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-
-	return usertags.HasAny(auth, noticeAccessTags)
-}
-
-func hasElevatedNoticeAccess(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-
-	return usertags.IsStaff(auth)
-}
-
-func hasNoticeTag(auth *core.Record, want string) bool {
-	if auth == nil {
-		return false
-	}
-	return usertags.Has(auth, want)
-}
-
-// isSupporter reports current supporter perks: the legacy tag before the
-// season launch, unrevoked supporter awards with unexpired perks after it.
-func isSupporter(app core.App, auth *core.Record) bool {
-	return awards.HasSupporterPerks(app, auth, awards.Now())
-}
-
-func hasSupporterNoticeAccess(app core.App, auth *core.Record) bool {
-	if !isSupporter(app, auth) {
-		return false
-	}
-
-	level, err := xp.LoadUserLevelState(app, auth.Id)
-	return err == nil && level.Level >= noticeSupporterMinimumLevel
-}
-
-func ownsArcade(auth *core.Record, arcadeID string) bool {
-	if auth == nil {
-		return false
-	}
-
-	arcadeID = strings.TrimSpace(arcadeID)
-	if arcadeID == "" {
-		return false
-	}
-
-	for _, owned := range auth.GetStringSlice("owns") {
-		if strings.TrimSpace(owned) == arcadeID {
-			return true
-		}
-	}
-
-	return false
-}
-
-func hasOtherOfficialArcadeManager(app core.App, auth *core.Record, arcadeID string) bool {
-	collection, err := app.FindCollectionByNameOrId("user")
-	if err != nil {
-		return true
-	}
-	roles := make([]string, 0, 2)
-	for _, field := range []string{"tag", "tags"} {
-		if collection.Fields.GetByName(field) != nil {
-			roles = append(roles, "EXISTS (SELECT 1 FROM json_each(u."+field+") WHERE lower(trim(value)) = 'arcade_owner')")
-		}
-	}
-	if len(roles) == 0 {
-		return true
-	}
-	userID := ""
-	if auth != nil {
-		userID = auth.Id
-	}
-	var result struct {
-		Managed bool `db:"managed"`
-	}
-	err = app.DB().NewQuery("SELECT EXISTS (SELECT 1 FROM user u WHERE (" + strings.Join(roles, " OR ") + ") AND EXISTS (SELECT 1 FROM json_each(u.owns) WHERE value = {:arcade}) AND u.id != {:user}) AS managed").
-		Bind(dbx.Params{"arcade": arcadeID, "user": userID}).One(&result)
-	// Failed lookups fail closed without loading the entire user collection.
-	return err != nil || result.Managed
-}
-
 type noticeRequestError struct {
 	status  int
 	message string
@@ -237,31 +142,17 @@ func noticeCreateAccess(app core.App, auth *core.Record, arcadeID string) error 
 	if auth == nil {
 		return noticeError(http.StatusUnauthorized, "authentication required")
 	}
-	if !hasAnyNoticeAccessTag(auth) && !isSupporter(app, auth) {
-		return noticeError(http.StatusForbidden, "notice access required")
+	p, ok, err := access.NoticeAccess(app, auth, arcadeID)
+	if err != nil {
+		return err
 	}
-	if hasElevatedNoticeAccess(auth) {
+	if ok {
 		return nil
 	}
-	if hasNoticeTag(auth, "arcade_owner") && ownsArcade(auth, arcadeID) {
-		return nil
-	}
-	if isSupporter(app, auth) {
-		if !hasSupporterNoticeAccess(app, auth) {
-			return noticeError(http.StatusForbidden, "supporter level 30 or staff access required")
-		}
-		if !hasOtherOfficialArcadeManager(app, auth, arcadeID) {
-			return nil
-		}
+	if p.Perks.Active && !p.CanUseGameTools() {
+		return noticeError(http.StatusForbidden, "supporter level 30 or staff access required")
 	}
 	return noticeError(http.StatusForbidden, "notice creation is not allowed for this arcade")
-}
-
-// CanManageArcadeStatus reports whether auth may use an arcade's admin tools.
-// It deliberately mirrors notice creation access: staff, the arcade's official
-// owner, or a level-gated supporter when no other official manager exists.
-func CanManageArcadeStatus(app core.App, auth *core.Record, arcadeID string) bool {
-	return noticeCreateAccess(app, auth, arcadeID) == nil
 }
 
 func noticeMutationAccess(app core.App, auth *core.Record, rec *core.Record) error {
@@ -272,24 +163,15 @@ func noticeMutationAccess(app core.App, auth *core.Record, rec *core.Record) err
 	if err != nil {
 		return noticeError(http.StatusNotFound, "arcade not found")
 	}
-	if !arcadeinternal.CanWriteArcade(auth, arcade) {
+	if !arcadeinternal.CanWriteArcade(app, auth, arcade) {
 		return noticeError(http.StatusForbidden, arcadeinternal.ErrArcadeWriteForbidden.Error())
 	}
-	if hasElevatedNoticeAccess(auth) {
-		return nil
+	p, err := access.Load(app, auth)
+	if err != nil {
+		return err
 	}
-	author := rec.GetString("createdBy")
-	if author == "" && hasNoticeTag(auth, "arcade_owner") && ownsArcade(auth, arcade.Id) {
-		return nil
-	}
-	if author != auth.Id {
-		return noticeError(http.StatusForbidden, "only the notice author can modify this notice")
-	}
-	if hasNoticeTag(auth, "arcade_owner") && ownsArcade(auth, arcade.Id) {
-		return nil
-	}
-	if isSupporter(app, auth) && !hasSupporterNoticeAccess(app, auth) {
-		return noticeError(http.StatusForbidden, "supporter level 30 or staff access required")
+	if !p.CanEditNotice(arcade.Id, rec.GetString("createdBy"), auth.Id) {
+		return noticeError(http.StatusForbidden, "notice author and current notice access required")
 	}
 	return nil
 }
@@ -344,8 +226,9 @@ func checkNoticeDisplayLimit(app core.App, rec *core.Record) error {
 	return nil
 }
 
-func noticePayload(rec *core.Record) map[string]any {
+func noticePayload(rec *core.Record, canEdit bool) map[string]any {
 	return map[string]any{
+		"canEdit":      canEdit,
 		"id":           rec.Id,
 		"title":        rec.GetString("title"),
 		"display_mode": noticeDisplayMode(rec),
@@ -516,9 +399,18 @@ func ListArcadeNotice(re *core.RequestEvent) error {
 		return filtered[i].Id < filtered[j].Id
 	})
 
+	viewer, err := access.OptionalViewer(re)
+	if err != nil {
+		return err
+	}
+	p, err := access.Load(re.App, viewer)
+	if err != nil {
+		return re.InternalServerError("Failed to load notice access", err)
+	}
 	items := make([]map[string]any, 0, len(filtered))
 	for _, rec := range filtered {
-		items = append(items, noticePayload(rec))
+		editable := viewer != nil && p.CanEditNotice(arcadeID, rec.GetString("createdBy"), viewer.Id)
+		items = append(items, noticePayload(rec, editable))
 	}
 
 	return re.JSON(http.StatusOK, map[string]any{
@@ -612,7 +504,7 @@ func CreateArcadeNotice(re *core.RequestEvent) error {
 		if err != nil {
 			return noticeError(http.StatusNotFound, "arcade not found")
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcade) {
+		if !arcadeinternal.CanWriteArcade(tx, re.Auth, arcade) {
 			return noticeError(http.StatusForbidden, arcadeinternal.ErrArcadeWriteForbidden.Error())
 		}
 		coll, err := tx.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeNotice)
@@ -635,7 +527,7 @@ func CreateArcadeNotice(re *core.RequestEvent) error {
 	if err != nil {
 		return writeNoticeError(re, err)
 	}
-	return re.JSON(http.StatusOK, noticePayload(rec))
+	return re.JSON(http.StatusOK, noticePayload(rec, true))
 }
 
 func UpdateArcadeNotice(re *core.RequestEvent) error {
@@ -670,7 +562,7 @@ func UpdateArcadeNotice(re *core.RequestEvent) error {
 	if err != nil {
 		return writeNoticeError(re, err)
 	}
-	return re.JSON(http.StatusOK, noticePayload(rec))
+	return re.JSON(http.StatusOK, noticePayload(rec, true))
 }
 
 func DeleteArcadeNotice(re *core.RequestEvent) error {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
 
-	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const (
@@ -72,19 +71,6 @@ func SetVisitNowForTest(nowFn func() time.Time) func() {
 	return func() { visitNow = prev }
 }
 
-func visitRadiusMeters(app core.App, auth *core.Record) float64 {
-	for _, tag := range parseUserTag(auth) {
-		switch strings.ToLower(strings.TrimSpace(tag)) {
-		case "moderator", "developer":
-			return 300
-		}
-	}
-	if awards.HasSupporterPerks(app, auth, awards.Now()) {
-		return 300
-	}
-	return 100
-}
-
 func VisitArcade(re *core.RequestEvent) error {
 	if re.Auth == nil {
 		return re.JSON(http.StatusUnauthorized, map[string]any{"error": "authentication required"})
@@ -120,7 +106,7 @@ func VisitArcade(re *core.RequestEvent) error {
 		return re.JSON(http.StatusConflict, map[string]any{"error": "arcade location unavailable"})
 	}
 	distance := visitDistanceMeters(in.Lat, in.Lon, lat, lon)
-	if distance > visitRadiusMeters(re.App, re.Auth) {
+	if distance > access.ExtendedVisitRadiusMeters {
 		return re.JSON(http.StatusForbidden, map[string]any{"error": "outside visit radius", "distance_meters": distance})
 	}
 	loc, err := time.LoadLocation(strings.TrimSpace(arcade.GetString("timezone")))
@@ -138,7 +124,18 @@ func VisitArcade(re *core.RequestEvent) error {
 	var granted bool
 	var firstVisit bool
 	var restrictionCode string
+	var outsideRadius bool
 	err = re.App.RunInTransaction(func(tx core.App) error {
+		if distance > access.DefaultVisitRadiusMeters {
+			radius, err := access.VisitRadiusMeters(tx, re.Auth)
+			if err != nil {
+				return err
+			}
+			if distance > float64(radius) {
+				outsideRadius = true
+				return nil
+			}
+		}
 		existing, err := tx.FindRecordsByFilter(CollectionArcadeVisit, "user={:user} && arcade={:arcade} && visit_day={:day}", "", 1, 0, dbx.Params{"user": re.Auth.Id, "arcade": in.Arcade, "day": visitDay})
 		if err != nil {
 			return err
@@ -203,6 +200,9 @@ func VisitArcade(re *core.RequestEvent) error {
 	})
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "visit verification failed", "details": err.Error()})
+	}
+	if outsideRadius {
+		return re.JSON(http.StatusForbidden, map[string]any{"error": "outside visit radius", "distance_meters": distance})
 	}
 	if restrictionCode != "" {
 		return re.JSON(http.StatusForbidden, map[string]any{"code": restrictionCode, "error": "visit verification restricted"})
@@ -311,7 +311,7 @@ func UpdateFavoriteVisibility(re *core.RequestEvent) error {
 	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 	}
-	v := favoriteVisibility(body.Visibility)
+	v := FavoriteVisibility(body.Visibility)
 	if strings.TrimSpace(body.Visibility) != v {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid favorite_visibility"})
 	}
@@ -356,7 +356,8 @@ func visitVisibility(v string) string {
 	}
 }
 
-func favoriteVisibility(v string) string {
+// FavoriteVisibility defaults missing or unknown preferences to private.
+func FavoriteVisibility(v string) string {
 	switch strings.TrimSpace(v) {
 	case "private", "public":
 		return strings.TrimSpace(v)
@@ -388,28 +389,6 @@ func projectVisitStats(p Passport, includeVisitDays bool) VisitStats {
 		stats.Arcades = append(stats.Arcades, item)
 	}
 	return stats
-}
-
-func visitArcadePhotoURL(app core.App, arcadeID, photoMoleculeID string) string {
-	if strings.TrimSpace(arcadeID) == "" || strings.TrimSpace(photoMoleculeID) == "" {
-		return ""
-	}
-	photoMolecule, err := app.FindRecordById("arcade_photo", photoMoleculeID)
-	if err != nil || photoMolecule.GetString("arcade") != arcadeID {
-		return ""
-	}
-	for _, rawAtomID := range photoMolecule.GetStringSlice("photos") {
-		atomID := strings.TrimSpace(rawAtomID)
-		if atomID == "" {
-			continue
-		}
-		atom, err := app.FindRecordById("arcade_photo_atoms", atomID)
-		if err != nil || atom.GetString("arcade") != arcadeID || !atom.GetBool("public") || strings.TrimSpace(atom.GetString("photo")) == "" {
-			continue
-		}
-		return "/arcade/photo/file?id=" + url.QueryEscape(atom.Id)
-	}
-	return ""
 }
 
 func LoadArcadeVisitStats(app core.App, arcadeID string) (map[string]any, error) {

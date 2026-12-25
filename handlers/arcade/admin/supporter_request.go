@@ -18,7 +18,7 @@ func CreateSupporterRequest(re *core.RequestEvent) error {
 		})
 	}
 
-	if awards.Launched(awards.Now()) {
+	if !awards.FoundingApplicationsOpen(awards.Now()) {
 		return re.JSON(http.StatusGone, map[string]any{
 			"error":   "founding supporter requests are closed",
 			"details": "season supporters are awarded automatically from 2027",

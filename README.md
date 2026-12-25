@@ -84,6 +84,6 @@ The health endpoint is available at `/hello`. API v2 uses documented custom rout
 
 ## Contribution model
 
-Submit reusable API, schema, documentation, and test changes here. Production-only integrations belong in a separate private operations repository. The core can format lifecycle events, but it ships with no Telegram/Discord transport or notification credentials. Keep secrets, user data, venue-source exports, caches, and notification destinations out of issues, pull requests, commits, and test fixtures.
+Submit reusable API, schema, documentation, and test changes here. Production-only integrations belong in a separate private operations repository. Core exposes committed record events through PocketBase. The deployment application formats operational messages and owns delivery. Keep secrets, user data, venue-source exports, caches, and notification destinations out of issues, pull requests, commits, and test fixtures.
 
 See `CONTRIBUTING.md` for the pull-request requirements and `SECURITY.md` for private vulnerability reporting.

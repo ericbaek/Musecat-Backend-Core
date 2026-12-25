@@ -13,12 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativeFlagArcade(t *testing.T, app *tests.TestApp, owner string) (string, string) {
@@ -239,10 +241,7 @@ func TestCanonicalNativeFlagsKeepPrivateExternalAndWithdrawalWindowPolicy(t *tes
 	if privateCreated["xp_feedback"].(map[string]any)["diff_exp"] != float64(0) {
 		t.Fatal("private report unexpectedly awarded public XP")
 	}
-	other.Set("tags", []string{"moderator"})
-	if err := app.Save(other); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, other, "moderator")
 	nativeFlagRequest(t, app, "/arcade/flag", otherCredentials.AccessToken, body, 200)
 	// Staff do not gain author-only withdrawal of another account's report.
 	nativeFlagRequest(t, app, "/arcade/flag/delete", otherCredentials.AccessToken, map[string]any{"flag": privateCreated["flag"]}, 400)

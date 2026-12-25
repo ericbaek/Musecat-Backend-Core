@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"github.com/pocketbase/dbx"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,9 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 var managedAccountPaths = []string{"/moderation/user/test-account", "/moderation/user/arcade-account"}
@@ -55,14 +57,14 @@ func managedAccountProof(t *testing.T, app *tests.TestApp, v, result map[string]
 	}
 	if official {
 		arcade := strings.TrimSpace(v["arcadeId"].(string))
-		if !reflect.DeepEqual(u.GetStringSlice("tags"), []string{"arcade_owner"}) || !reflect.DeepEqual(u.GetStringSlice("owns"), []string{arcade}) || result["arcadeId"] != arcade {
+		if accessfixture.ActiveRows(t, app, u, "staff_role") != 0 || !reflect.DeepEqual(accessfixture.Access(t, app, u).OwnedArcades, []string{arcade}) || result["arcadeId"] != arcade {
 			t.Fatal("official fixed role/ownership changed")
 		}
 		rows, err := app.FindRecordsByFilter(usernotification.Inbox, "user={:user} && event_key={:event}", "", 0, 0, map[string]any{"user": id, "event": usernotification.ArcadeSetupEvent})
 		if err != nil || len(rows) != 1 {
 			t.Fatal("official setup notification missing")
 		}
-	} else if len(u.GetStringSlice("tags")) != 0 || len(u.GetStringSlice("owns")) != 0 || result["arcadeId"] != nil {
+	} else if accessfixture.ActiveRows(t, app, u, "staff_role") != 0 || accessfixture.ActiveRows(t, app, u, "arcade_member") != 0 || result["arcadeId"] != nil {
 		t.Fatal("ordinary account escalated")
 	}
 	if !reflect.DeepEqual(nativeBanFamilies(t, app, id), []int{0, 0}) {
@@ -90,7 +92,7 @@ func managedAccountProof(t *testing.T, app *tests.TestApp, v, result map[string]
 }
 func TestCanonicalNativeManagedAccountsActualWebInterop(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, actor := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, actor := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, actor)
 	arcade, _ := seedArcade(t, app, actor.Id, arcadeSeed{Name: "Provisioning QA", Address: "Synthetic road", Location: location{Lat: 37.56, Lon: 126.97}})
 	setArcadeVisibility(t, app, arcade, true, true)
@@ -117,17 +119,18 @@ func TestCanonicalNativeManagedAccountsActualWebInterop(t *testing.T) {
 	}
 }
 func TestCanonicalNativeManagedAccountRolesAndVisibility(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	_, owner := createAuthUser(t, app)
 	arcade, _ := seedArcade(t, app, owner.Id, arcadeSeed{Name: "Role QA", Address: "Synthetic road", Location: location{Lat: 37.56, Lon: 126.97}})
 	setArcadeVisibility(t, app, arcade, true, false)
-	for _, tags := range [][]string{nil, {"supporter"}, {"founding_supporter"}, {"arcade_owner"}, {"designer"}, {"developer"}, {"moderator"}} {
-		web, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"founding_supporter"}, {"owner"}, {"designer"}, {"admin"}, {"moderator"}} {
+		web, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		for _, token := range []string{web, s.AccessToken} {
 			for i, path := range managedAccountPaths {
 				want := 403
-				if len(tags) > 0 && (tags[0] == "developer" || tags[0] == "moderator" || i == 1 && tags[0] == "designer") {
+				if len(tags) > 0 && (tags[0] == "admin" || tags[0] == "moderator" || i == 1 && tags[0] == "designer") {
 					want = 201
 				}
 				target := ""
@@ -138,7 +141,7 @@ func TestCanonicalNativeManagedAccountRolesAndVisibility(t *testing.T) {
 			}
 		}
 	}
-	web, staff := createAuthUserWithTags(t, app, []string{"developer"})
+	web, staff := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, staff)
 	for _, token := range []string{web, s.AccessToken} {
 		managedAccountRequest(t, app, managedAccountPaths[1], token, "", managedAccountInput(""), 400)
@@ -151,7 +154,7 @@ func TestCanonicalNativeManagedAccountAtomicProfileFailure(t *testing.T) {
 	for i, path := range managedAccountPaths {
 		t.Run(path, func(t *testing.T) {
 			app := nativeNearbyApp(t, true)
-			_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+			_, staff := createAuthUserWithGrants(t, app, "moderator")
 			_, s := nativeNearbySession(t, app, staff)
 			target := ""
 			if i == 1 {
@@ -176,7 +179,7 @@ func TestCanonicalNativeManagedAccountLifetimesAndScope(t *testing.T) {
 	for _, mode := range []string{"disabled", "revoked", "expired", "family-expired", "removed-client", "account-key", "withdrawn", "ban"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, u := createAuthUserWithTags(t, app, []string{"moderator"})
+			web, u := createAuthUserWithGrants(t, app, "moderator")
 			service, s := nativeNearbySession(t, app, u)
 			if actor, err := service.Authenticate(app, s.AccessToken); err != nil || actor.Id != u.Id {
 				t.Fatal("fixture Native credential invalid")
@@ -222,7 +225,7 @@ func TestCanonicalNativeManagedAccountLifetimesAndScope(t *testing.T) {
 		})
 	}
 	app := nativeNearbyApp(t, true)
-	web, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	before := nativeGrantStatusState(t, app)
 	for _, path := range managedAccountPaths {
@@ -240,7 +243,7 @@ func TestCanonicalNativeManagedAccountLifetimesAndScope(t *testing.T) {
 }
 func TestCanonicalNativeManagedAccountBodyRateAndNotificationRollback(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	before := nativeGrantStatusState(t, app)
 	for _, path := range managedAccountPaths {
@@ -266,7 +269,7 @@ func TestCanonicalNativeManagedAccountBodyRateAndNotificationRollback(t *testing
 		t.Fatal("rejected body/quota changed accounts")
 	}
 	isolated := nativeNearbyApp(t, true)
-	_, staff := createAuthUserWithTags(t, isolated, []string{"designer"})
+	_, staff := createAuthUserWithGrants(t, isolated, "designer")
 	_, session := nativeNearbySession(t, isolated, staff)
 	arcade, _ := seedArcade(t, isolated, staff.Id, arcadeSeed{Name: "Notification rollback QA", Address: "Synthetic road", Location: location{Lat: 37.56, Lon: 126.97}})
 	setArcadeVisibility(t, isolated, arcade, true, false)

@@ -690,3 +690,107 @@ func TestCommunityPost_RejectTextOnlyAchievementUpdate(t *testing.T) {
 		t.Fatalf("rejected update changed post: %v", err)
 	}
 }
+
+func TestAchievementTitleOnlyTranslationKeepsCaptionEmpty(t *testing.T) {
+	t.Setenv("MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED", "true")
+	t.Setenv("MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC", "true")
+	app := newCommunityTestApp(t)
+	token, _ := createCommunityUser(t, app)
+	fields := map[string]string{"flair": "achievement", "game_series": achievementSeries(t, app).Id, "title": "첫 클리어"}
+	response := achievementRequest(t, app, "POST", "", token, fields, 1)
+	data := decodeBody(t, response)
+	if response.StatusCode != 201 || data["translation_status"] != "pending" || data["body"] != "" {
+		t.Fatalf("create: %d %#v", response.StatusCode, data)
+	}
+	id := data["id"].(string)
+	requests := 0
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		var payload struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil || len(payload.Messages) != 2 {
+			t.Fatalf("invalid provider request: %v", err)
+		}
+		var input struct {
+			Content community.SourceContent `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(payload.Messages[1].Content), &input); err != nil || input.Content.Title != fields["title"] || input.Content.Body != "" {
+			t.Fatalf("provider input: %#v, %v", input, err)
+		}
+		// Ignore any caption invented for a source without one.
+		result := `{"en-US":{"title":"First clear","body":""},"ja-JP":{"title":"初クリア","body":"unrequested"}}`
+		raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": result}}}})
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	})}
+	translator, err := community.NewConfiguredTranslator(community.TranslationConfig{APIKey: "test"}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(6 * time.Minute)
+	for i := 0; i < 2; i++ {
+		if _, err = community.RunDueTranslations(context.Background(), app, translator, now.Add(time.Duration(i)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if requests != 1 {
+		t.Fatalf("provider requests=%d, want 1", requests)
+	}
+	for locale, title := range map[string]string{"en-US": "First clear", "ja-JP": "初クリア"} {
+		got := decodeBody(t, communityRequest(t, app, "GET", "/community/post?id="+id+"&locale="+locale, "", ""))
+		if got["translation_status"] != "ready" || got["title"] != title || got["body"] != "" || got["translated"] != true {
+			t.Fatalf("title-only response: %#v", got)
+		}
+	}
+}
+
+func TestCommunityTranslationExpiresFinalLeaseWithoutSixthCall(t *testing.T) {
+	app := newCommunityTestApp(t)
+	token, _ := createCommunityUser(t, app)
+	post := socialPost(t, app, token)
+	comment := socialCreate(t, app, token, post, "", "", "댓글")["id"].(string)
+	rows := map[string]string{community.CollectionPost: post, community.CollectionComment: comment}
+	started := time.Now().UTC().Truncate(time.Millisecond)
+	for collection, id := range rows {
+		r, err := app.FindRecordById(collection, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Set("translation_status", "processing")
+		r.Set("translation_started_at", started)
+		r.Set("translation_attempts", 5)
+		r.Set("translate_after", started.Add(-time.Minute))
+		if err = app.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	provider := &fakeTranslator{}
+	for _, tc := range []struct {
+		elapsed   time.Duration
+		status    string
+		processed int
+	}{
+		{10*time.Minute - time.Millisecond, "processing", 0},
+		{10 * time.Minute, "failed", 2},
+		{24 * time.Hour, "failed", 0},
+	} {
+		n, err := community.RunDueTranslations(context.Background(), app, provider, started.Add(tc.elapsed))
+		if err != nil || n != tc.processed || provider.calls != 0 {
+			t.Fatalf("after %s: processed=%d calls=%d error=%v", tc.elapsed, n, provider.calls, err)
+		}
+		for collection, id := range rows {
+			r, err := app.FindRecordById(collection, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.GetString("translation_status") != tc.status || r.GetInt("translation_attempts") != 5 {
+				t.Fatalf("%s after %s: status=%s attempts=%d", collection, tc.elapsed, r.GetString("translation_status"), r.GetInt("translation_attempts"))
+			}
+			if tc.status == "failed" && (!r.GetDateTime("translation_started_at").IsZero() || r.GetString("translation_error") == "") {
+				t.Fatal("expired lease lacks a terminal failure")
+			}
+		}
+	}
+}

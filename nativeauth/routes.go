@@ -39,7 +39,7 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client) *router.RouterGroup[*
 		}
 		code, err := s.IssueCode(e.App, e.Auth, in.Client, in.Callback, in.Challenge)
 		if err != nil {
-			return e.BadRequestError("Invalid authorization request", nil)
+			return sessionError(e, err, e.BadRequestError("Invalid authorization request", nil))
 		}
 		return e.JSON(200, map[string]string{"code": code})
 	}).Bind(apis.RequireAuth("user"), user.RequireActiveUser())
@@ -54,10 +54,14 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client) *router.RouterGroup[*
 			return e.BadRequestError("Invalid exchange", nil)
 		}
 		out, err := s.Exchange(e.App, in.Code, in.Verifier, in.Client, in.Callback)
-		if err != nil {
-			return e.UnauthorizedError("Invalid or expired authorization", nil)
+		var restricted *RestrictedError
+		if errors.As(err, &restricted) {
+			return e.JSON(http.StatusForbidden, restricted.response)
 		}
-		return activeCredentials(e, s, out)
+		if err != nil {
+			return sessionError(e, err, e.UnauthorizedError("Invalid or expired authorization", nil))
+		}
+		return e.JSON(http.StatusOK, out)
 	})
 	g.POST("/session/refresh", func(e *core.RequestEvent) error {
 		var in struct {
@@ -72,9 +76,9 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client) *router.RouterGroup[*
 			return restricted.Err
 		}
 		if err != nil {
-			return e.UnauthorizedError("Session expired", nil)
+			return sessionError(e, err, e.UnauthorizedError("Session expired", nil))
 		}
-		return activeCredentials(e, s, out)
+		return e.JSON(http.StatusOK, out)
 	})
 	g.POST("/session/revoke", func(e *core.RequestEvent) error {
 		var in struct {
@@ -84,7 +88,7 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client) *router.RouterGroup[*
 			return e.BadRequestError("Invalid revoke", nil)
 		}
 		if err := s.Revoke(e.App, in.Refresh); err != nil {
-			return e.BadRequestError("Invalid revoke", nil)
+			return sessionError(e, err, e.BadRequestError("Invalid revoke", nil))
 		}
 		return e.NoContent(204)
 	})
@@ -98,17 +102,12 @@ func RegisterRoutes(se *core.ServeEvent, clients []Client) *router.RouterGroup[*
 	secured.GET("/user/me", user.GetMe)
 	return secured
 }
-func activeCredentials(e *core.RequestEvent, s Service, out Credentials) error {
-	u, err := s.Authenticate(e.App, out.AccessToken)
-	if err != nil {
-		return e.UnauthorizedError("Invalid session", nil)
+
+func sessionError(e *core.RequestEvent, err, invalid error) error {
+	if errors.Is(err, ErrInvalid) {
+		return invalid
 	}
-	e.Auth = u
-	// Reuse the same account-ban/withdrawal guard before returning any credentials.
-	guard := user.RequireActiveUser()
-	h := hook.Hook[*core.RequestEvent]{}
-	h.Bind(guard)
-	return h.Trigger(e, func(e *core.RequestEvent) error { return e.JSON(http.StatusOK, out) })
+	return e.InternalServerError("Could not process native session", err)
 }
 
 // FirstPartyAuthentication is bound only to explicitly selected canonical routes.
@@ -165,7 +164,7 @@ func authenticateNativeRecord(e *core.RequestEvent, service Service) error {
 	}
 	record, session, err := service.AuthenticateSession(e.App, strings.TrimPrefix(header, "Bearer "))
 	if err != nil {
-		return e.UnauthorizedError("Native session required", nil)
+		return sessionError(e, err, e.UnauthorizedError("Native session required", nil))
 	}
 	e.Auth = record
 	e.Set(SessionContextKey, session)

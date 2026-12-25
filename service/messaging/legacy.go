@@ -2,12 +2,13 @@ package messaging
 
 import (
 	"encoding/json"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"net/url"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
-	"net/url"
-	"slices"
+
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 )
 
 func LegacyMessage(m Message) map[string]any {
@@ -15,7 +16,7 @@ func LegacyMessage(m Message) map[string]any {
 	for _, p := range m.Photos {
 		names = append(names, p.Name)
 	}
-	staff := slices.Contains(m.Sender.RoleTags, "staff") || slices.Contains(m.Sender.RoleTags, "moderator") || slices.Contains(m.Sender.RoleTags, "developer")
+	staff := m.Sender.staff
 	return map[string]any{"id": m.ID, "message": m.Text, "author": m.SenderUserID, "staff": staff, "official": !staff && m.ActingAs.Type == "arcade", "created": m.CreatedAt, "photos": names}
 }
 func LegacyItem(app core.App, s Summary) (map[string]any, error) {
@@ -25,7 +26,11 @@ func LegacyItem(app core.App, s Summary) (map[string]any, error) {
 	}
 	item := legacyItem(s, first)
 	if s.Inbox != nil && s.Inbox.Type == "arcade" {
-		item["arcadeHasOfficial"] = supportfeedback.HasOfficialAccount(app, s.Inbox.ID)
+		managed, err := supportfeedback.HasOfficialAccount(app, s.Inbox.ID)
+		if err != nil {
+			return nil, err
+		}
+		item["arcadeHasOfficial"] = managed
 	}
 	return item, nil
 }

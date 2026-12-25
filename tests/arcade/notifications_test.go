@@ -1,26 +1,35 @@
 package arcade_test
 
 import (
+	"context"
 	"crypto/elliptic"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestUnifiedNotificationsLifecycleAndIsolation(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	authorToken, author := createAuthUserWithTags(t, app, []string{})
-	actorToken, _ := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	authorToken, author := createAuthUser(t, app)
+	actorToken, _ := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, author.Id, arcadeSeed{Name: "Notification arcade", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcadeID})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcadeID)
 	game := seedGameAtomForFlag(t, app, arcadeID)
 	headers := func(token string) map[string]string { return map[string]string{"Authorization": "Bearer " + token} }
 	call := func(method, path, body, token string, want int) map[string]any {
@@ -121,5 +130,92 @@ func TestUnifiedNotificationsLifecycleAndIsolation(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatal("anonymous inbox access")
+	}
+}
+
+func TestMarkAllNotificationsReadUsesOneScopedWriteAndCommittedInvalidation(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, user := createAuthUser(t, app)
+	_, other := createAuthUser(t, app)
+	_, err := app.DB().NewQuery(`WITH RECURSIVE idx(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM idx WHERE n<=1000)
+		INSERT INTO user_notification(id,user,event_key,kind,created)
+		SELECT printf('event%010d',n),CASE WHEN n=1001 THEN {:other} ELSE {:user} END,printf('test:%d',n),'app_beta_level','2026-10-01 00:00:00.000Z' FROM idx`).Bind(dbx.Params{"user": user.Id, "other": other.Id}).Execute()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := messaging.Events(app)
+	one, two, unrelated := hub.Subscribe(user.Id), hub.Subscribe(user.Id), hub.Subscribe(other.Id)
+	for _, sub := range []*messaging.Subscription{one, two, unrelated} {
+		defer hub.Unsubscribe(sub)
+	}
+	check := func(want int) {
+		t.Helper()
+		for _, sub := range []*messaging.Subscription{one, two} {
+			if len(sub.Events) != want || len(sub.Overflow) != 0 {
+				t.Fatalf("events=%d overflow=%d", len(sub.Events), len(sub.Overflow))
+			}
+			if want > 0 {
+				event := <-sub.Events
+				if event.Name != "notifications.changed" || event.UserID != user.Id {
+					t.Fatalf("unexpected event: %+v", event)
+				}
+			}
+		}
+		if len(unrelated.Events) > 0 {
+			t.Fatal("foreign inbox invalidated")
+		}
+	}
+	count := func(id string, expected int64) {
+		t.Helper()
+		n, err := app.CountRecords(usernotification.Inbox, dbx.HashExp{"user": id, "read": false})
+		if err != nil || n != expected {
+			t.Fatalf("unread=%d want=%d err=%v", n, expected, err)
+		}
+	}
+	rollback := errors.New("rollback")
+	err = app.RunInTransaction(func(tx core.App) error {
+		if err := usernotification.MarkReadTx(tx, user.Id, "", true); err != nil {
+			return err
+		}
+		check(0)
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	count(user.Id, 1000)
+	check(0)
+	mark := func(body string) {
+		t.Helper()
+		res := executeJSONRequest(t, app, "POST", "/user/notifications/read", body, map[string]string{"Authorization": "Bearer " + token})
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("read response %d", res.StatusCode)
+		}
+	}
+	mark(`{"id":"event0000001001"}`)
+	check(0)
+	count(other.Id, 1)
+	var updates atomic.Int32
+	db := app.NonconcurrentDB().(*dbx.DB)
+	old := db.ExecLogFunc
+	db.ExecLogFunc = func(_ context.Context, _ time.Duration, q string, _ sql.Result, _ error) {
+		if strings.HasPrefix(strings.ToUpper(q), "UPDATE ") && strings.Contains(q, usernotification.Inbox) {
+			updates.Add(1)
+		}
+	}
+	defer func() { db.ExecLogFunc = old }()
+	mark(`{"all":true}`)
+	if updates.Load() != 1 {
+		t.Fatalf("inbox updates=%d want=1", updates.Load())
+	}
+	check(1)
+	count(user.Id, 0)
+	count(other.Id, 1)
+	mark(`{"all":true}`)
+	check(0)
+	var timestamps int
+	if err = app.DB().NewQuery("SELECT COUNT(*) FROM user_notification WHERE created='2026-10-01 00:00:00.000Z'").Row(&timestamps); err != nil || timestamps != 1001 {
+		t.Fatalf("inbox history changed: %d %v", timestamps, err)
 	}
 }

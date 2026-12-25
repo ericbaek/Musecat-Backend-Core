@@ -207,12 +207,40 @@ func ArcadeGameEditExp(changedEntries int) int {
 	return 10
 }
 
+const (
+	photoSubmissionPrefix = "xp:arcade-photo-submission:"
+	photoGrantPrefix      = "xp:arcade-photo:"
+)
+
 func ArcadePhotoSubmissionKind(arcadeID string) string {
-	return "xp:arcade-photo-submission:" + strings.TrimSpace(arcadeID)
+	return photoSubmissionPrefix + strings.TrimSpace(arcadeID)
 }
 
 func ArcadePhotoGrantKind(arcadeID, atomID string) string {
-	return "xp:arcade-photo:" + strings.TrimSpace(arcadeID) + ":" + strings.TrimSpace(atomID)
+	return photoGrantPrefix + strings.TrimSpace(arcadeID) + ":" + strings.TrimSpace(atomID)
+}
+
+// ParseArcadePhotoGrant identifies current per-atom grants and legacy one-time
+// submissions. Historical arcade-edit:photo entries keep their edit grant key.
+// Consumers decide how each ledger delta affects their own totals.
+func ParseArcadePhotoGrant(kind string) (arcadeID, atomID string, ok bool) {
+	kind = strings.TrimSpace(kind)
+	if rest, found := strings.CutPrefix(kind, photoGrantPrefix); found {
+		arcadeID, atomID, ok = strings.Cut(rest, ":")
+		atomID = strings.TrimSpace(atomID)
+		if !ok || atomID == "" || strings.Contains(atomID, ":") {
+			return "", "", false
+		}
+	} else if rest, found := strings.CutPrefix(kind, photoSubmissionPrefix); found {
+		arcadeID = rest
+	} else {
+		return "", "", false
+	}
+	arcadeID = strings.TrimSpace(arcadeID)
+	if arcadeID == "" || strings.Contains(arcadeID, ":") {
+		return "", "", false
+	}
+	return arcadeID, atomID, true
 }
 
 func ArcadeVisitKind(visitID string) string {
@@ -557,7 +585,7 @@ func AwardArcadePhotoExpTx(txApp core.App, userID, arcadeID string, atomIDs []st
 		capExp, photoExp = 20, 4
 	}
 	cutoff := now.Add(-7 * 24 * time.Hour)
-	prefix := "xp:arcade-photo:" + arcadeID + ":%"
+	prefix := ArcadePhotoGrantKind(arcadeID, "%")
 	rows, err := txApp.DB().NewQuery(`
 SELECT COALESCE(diff_exp, 0) AS diff_exp, COALESCE(created, '') AS created
 FROM user_level_log

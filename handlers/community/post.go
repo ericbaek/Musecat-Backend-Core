@@ -180,16 +180,8 @@ func CreatePost(re *core.RequestEvent) error {
 	record.Set("status", "active")
 	record.Set("editable_until", editableUntil)
 	record.Set("translate_after", editableUntil)
-	record.Set("translation_status", "pending")
-	record.Set("translation_attempts", 0)
-	record.Set("original_hash", contentHash(input.Title, input.Body))
-	record.Set("translations", map[string]any{})
+	resetTranslation(record, SourceContent{Title: input.Title, Body: input.Body}, now)
 	record.Set("photos", input.Photos)
-
-	if input.Title == "" && input.Body == "" {
-		record.Set("translation_status", "ready")
-		record.Set("translated_at", now)
-	}
 	var feedback *xp.ExpFeedback
 	if err := re.App.RunInTransaction(func(tx core.App) error {
 		if err := tx.Save(record); err != nil {
@@ -263,17 +255,7 @@ func UpdatePost(re *core.RequestEvent) error {
 		record.Set("flair", input.Flair)
 		record.Set("photos", photos)
 
-		record.Set("translation_status", "pending")
-		record.Set("translation_attempts", 0)
-		record.Set("translation_started_at", "")
-		record.Set("translated_at", "")
-		record.Set("translation_error", "")
-		record.Set("translations", map[string]any{})
-		record.Set("original_hash", contentHash(input.Title, input.Body))
-		if input.Title == "" && input.Body == "" {
-			record.Set("translation_status", "ready")
-			record.Set("translated_at", now)
-		}
+		resetTranslation(record, SourceContent{Title: input.Title, Body: input.Body}, now)
 		if err := tx.Save(record); err != nil {
 			return err
 		}

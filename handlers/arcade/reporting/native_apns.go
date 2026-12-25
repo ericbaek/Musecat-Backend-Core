@@ -3,10 +3,12 @@ package reporting
 import (
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
 type nativeDevicePreference struct {
@@ -50,7 +52,7 @@ func UpdateNativeAPNSSubscription(e *core.RequestEvent) error {
 				return e.NotFoundError("arcade not found", nil)
 			}
 			user, err := tx.FindRecordById("user", e.Auth.Id)
-			if err != nil || !arcadereport.CanManage(user, arcade) {
+			if err != nil || !access.CanManageArcade(tx, user, arcade) {
 				return e.ForbiddenError("arcade management is not permitted", nil)
 			}
 		}

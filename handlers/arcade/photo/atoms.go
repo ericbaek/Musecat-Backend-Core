@@ -10,6 +10,7 @@ import (
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	photoread "github.com/ericbaek/musecat-backend-core/handlers/arcade/photo/read"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 var (
@@ -25,14 +26,14 @@ var arcadePhotoThumbnailSizes = map[string]struct{}{
 
 // ListArcadePhotoAtoms replaces the raw PocketBase atom list. A public arcade
 // is editable by authenticated contributors; a private draft is visible only
-// to its creator or a developer/moderator.
+// to its creator or an admin/moderator.
 func ListArcadePhotoAtoms(re *core.RequestEvent) error {
 	arcadeID := strings.TrimSpace(re.Request.URL.Query().Get("arcade"))
 	if arcadeID == "" {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "arcade is required"})
 	}
 	arcade, err := re.App.FindRecordById(arcadeinternal.CollectionArcade, arcadeID)
-	if err != nil || !photoread.CanAccessAtoms(re.Auth, arcade) {
+	if err != nil || !photoread.CanAccessAtoms(re.App, re.Auth, arcade) {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
 	}
 
@@ -72,13 +73,13 @@ func DeleteArcadePhotoAtom(re *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		if !photoread.CanAccessAtoms(re.Auth, arcade) {
+		if !photoread.CanAccessAtoms(txApp, re.Auth, arcade) {
 			return errPhotoAtomForbidden
 		}
 		if atom.GetBool("public") {
 			return errPhotoAtomPublished
 		}
-		if atom.GetString("createdBy") != re.Auth.Id && !photoread.HasStrictReviewerTag(re.Auth) {
+		if atom.GetString("createdBy") != re.Auth.Id && !access.IsStaff(txApp, re.Auth) {
 			return errPhotoAtomForbidden
 		}
 		return txApp.Delete(atom)
@@ -113,7 +114,14 @@ func DownloadArcadePhotoAtom(re *core.RequestEvent) error {
 	if err != nil {
 		return re.NotFoundError("photo atom not found", nil)
 	}
-	if !photoread.CanReadAtom(re.Auth, arcade, atom) {
+	viewer := re.Auth
+	if !arcade.GetBool("public") || !atom.GetBool("public") {
+		viewer, err = access.OptionalViewer(re)
+		if err != nil {
+			return err
+		}
+	}
+	if !photoread.CanReadAtom(re.App, viewer, arcade, atom) {
 		return re.NotFoundError("photo atom not found", nil)
 	}
 	filename := atom.GetString("photo")

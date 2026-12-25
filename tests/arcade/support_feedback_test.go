@@ -2,7 +2,6 @@ package arcade_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -10,32 +9,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/security"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 func TestCreateSupportFeedback_Success(t *testing.T) {
-	var sentTelegramMessage string
-	var sentDiscordMessage string
-
-	restoreTelegram := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, message string) error {
-		sentTelegramMessage = message
-		return nil
-	})
-	t.Cleanup(restoreTelegram)
-
-	restoreDiscord := arcadeadmin.SetDiscordSenderForTest(func(_ context.Context, message string) error {
-		sentDiscordMessage = message
-		return nil
-	})
-	t.Cleanup(restoreDiscord)
+	var created committedCreates
 
 	scenario := tests.ApiScenario{
-		Name:           "POST /support_feedback creates feedback with waiting status and sends notifications",
+		Name:           "POST /support_feedback creates feedback with waiting status once",
 		Method:         http.MethodPost,
 		URL:            "/support_feedback",
 		Body:           strings.NewReader(`{"message":"arcade detail page fails to load after update"}`),
@@ -45,7 +30,9 @@ func TestCreateSupportFeedback_Success(t *testing.T) {
 			`"message":"arcade detail page fails to load after update"`,
 		},
 		TestAppFactory: func(tb testing.TB) *tests.TestApp {
-			return newArcadeTestApp(tb)
+			app := newArcadeTestApp(tb)
+			created.observe(app, messaging.Inquiries)
+			return app
 		},
 	}
 
@@ -76,10 +63,7 @@ func TestCreateSupportFeedback_Success(t *testing.T) {
 		if _, err := app.FindCollectionByNameOrId("support_feedback"); err == nil {
 			tb.Fatal("legacy collection exists in fresh Core")
 		}
-		if sentTelegramMessage != "" || sentDiscordMessage != "" {
-			tb.Fatal("guest inquiry triggered legacy feedback broadcast")
-		}
-
+		created.expect(tb, rec.Id)
 	}
 
 	scenario.Test(t)
@@ -178,7 +162,7 @@ func TestListSupportFeedback_All(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -233,7 +217,7 @@ func TestListSupportFeedback_FilterByCreatedByAndStatus(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, _ := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -285,9 +269,9 @@ func TestListSupportFeedback_RequiresStrictReviewer(t *testing.T) {
 			expectedContent: []string{`"status":401`},
 		},
 		"contributor": {
-			tags:            []string{"supporter"},
+			tags:            []string{"season_supporter"},
 			expectedStatus:  http.StatusForbidden,
-			expectedContent: []string{`"error":"developer or moderator access required"`},
+			expectedContent: []string{`"error":"admin or moderator access required"`},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -306,7 +290,7 @@ func TestListSupportFeedback_RequiresStrictReviewer(t *testing.T) {
 
 			if tc.tags != nil {
 				scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-					token, _ := createAuthUserWithTags(tb, app, tc.tags)
+					token, _ := createAuthUserWithGrants(tb, app, tc.tags...)
 					headers["Authorization"] = "Bearer " + token
 				}
 			}
@@ -404,7 +388,7 @@ func TestReviewSupportFeedback(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		headers["Content-Type"] = "application/json"
 		_, userA := createAuthUser(tb, app)

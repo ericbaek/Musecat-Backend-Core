@@ -1,39 +1,35 @@
 package messaging
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"time"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
-	"strings"
-	"time"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 // ActiveUser refreshes identity for transactions, streams and protected files;
 // HTTP entry points additionally use the existing RequireActiveUser middleware.
 func ActiveUser(app core.App, id string) (*core.Record, error) {
 	u, err := app.FindRecordById("user", id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	if err != nil || u.GetBool("withdrawn") {
 		return nil, apis.NewForbiddenError("Account is restricted.", nil)
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(u.Email()))))
-	hash := hex.EncodeToString(sum[:])
-	rows, err := app.FindRecordsByFilter("user_ban", "id={:id} || hashed_email={:hash}", "", 0, 0, dbx.Params{"id": id, "hash": hash})
+	ban, err := access.ActiveBan(app, u, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range rows {
-		until := strings.TrimSpace(b.GetString("until"))
-		dt, e := types.ParseDateTime(until)
-		if until == "" || (e == nil && !dt.IsZero() && dt.Time().After(time.Now().UTC())) {
-			return nil, apis.NewForbiddenError("Account is restricted.", nil)
-		}
+	if ban != nil {
+		return nil, apis.NewForbiddenError("Account is restricted.", nil)
 	}
 	return u, nil
 }
@@ -58,25 +54,20 @@ func mentionedConversations(app core.App, ids []string) (map[string]bool, error)
 	return out, err
 }
 
-func Responder(app core.App, u, c *core.Record) bool {
-	if supportfeedback.IsStaff(u) {
-		return true
-	}
-	if c.GetString("inbox_type") != "arcade" {
-		return false
-	}
-	f := core.NewRecord(&core.Collection{})
-	f.Set("arcade", c.GetString("inbox_id"))
-	return supportfeedback.IsOfficial(app, u, f)
+func (p *participant) responds(q *core.Record) bool {
+	return responds(p.grants, q)
+}
+func responds(a roles.Assignments, q *core.Record) bool {
+	return a.Staff() || (q.GetString("inbox_type") == "arcade" && a.Owns(q.GetString("inbox_id")))
 }
 func Access(app core.App, userID, id string) (*core.Record, *core.Record, error) {
-	c, p, err := access(app, Principal{UserID: userID}, id)
+	c, p, err := openConversation(app, Principal{UserID: userID}, id)
 	if err != nil {
 		return nil, nil, err
 	}
 	return c, p.User, nil
 }
-func access(app core.App, viewer Principal, id string) (*core.Record, *participant, error) {
+func openConversation(app core.App, viewer Principal, id string) (*core.Record, *participant, error) {
 	p, err := viewer.resolve(app)
 	if err != nil {
 		return nil, nil, err
@@ -91,19 +82,12 @@ func access(app core.App, viewer Principal, id string) (*core.Record, *participa
 		allowed = err == nil
 	} else if c.GetString("kind") == "inquiry" {
 		q, e := inquiry(app, id)
-		allowed = e == nil && (p.requests(q) || Responder(app, p.User, q))
+		allowed = e == nil && (p.requests(q) || p.responds(q))
 	}
 	if !allowed {
 		return nil, nil, apis.NewNotFoundError("Conversation not found.", nil)
 	}
 	return c, p, nil
-}
-func Receive(app core.App, userID string) string {
-	row, err := app.FindFirstRecordByFilter(Preferences, "user={:u}", dbx.Params{"u": userID})
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.GetString("receive") == "everyone") {
-		return "everyone"
-	}
-	return "nobody"
 }
 func CanDM(app core.App, from, to string) bool {
 	if from == to || Receive(app, to) != "everyone" {
@@ -138,7 +122,7 @@ func actor(app core.App, u *participant, c *core.Record, requested *Identity) (I
 	if err != nil {
 		return own, err
 	}
-	permissions := inquiryPolicy(u, q, Responder(app, u.User, q))
+	permissions := inquiryPolicy(u, q, u.responds(q))
 	if requested == nil {
 		if len(permissions.identities) > 1 {
 			return own, apis.NewBadRequestError("Choose the sender identity.", nil)

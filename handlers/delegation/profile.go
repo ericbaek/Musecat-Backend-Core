@@ -1,12 +1,19 @@
 package delegation
 
 import (
+	"database/sql"
+	"errors"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/ericbaek/musecat-backend-core/delegation"
 	"github.com/ericbaek/musecat-backend-core/handlers/user"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/service/displayname"
 )
 
 // Connected apps read the account's own data after explicit consent, regardless of
@@ -58,58 +65,125 @@ type visits struct {
 	Arcades         []visitedArcade `json:"arcades"`
 }
 
-// ownProfile loads the account's full merged profile. Withdrawn accounts never reach
-// here: an active grant requires an active account.
-func ownProfile(app core.App, u *core.Record) (*user.Profile, error) {
-	return user.BuildProfileFromAuth(app, u)
+// Consent previews and resource reads use the same allow-listed projections.
+// A resource passes only its own scope even when a token carries several.
+type sharedData struct {
+	profile         profileClaims
+	games           []game
+	favorites       []favorite
+	visits          visits
+	gamesPublic     bool
+	favoritesPublic bool
+	visitsPublic    bool
 }
 
-func projectProfile(app core.App, m *delegation.Manager, u *core.Record, p *user.Profile) profileClaims {
-	out := profileClaims{Username: p.Username, Nickname: p.Nickname, Level: p.Level, Country: p.PrimaryCountry}
-	if info, err := app.FindRecordById("user_info", u.Id); err == nil {
-		out.Picture = m.ProfilePicture(info, p.Username)
+func projectAccount(app core.App, m *delegation.Manager, u *core.Record, scopes []string, preview bool) (sharedData, error) {
+	var data sharedData
+	has := func(scope string) bool { return slices.Contains(scopes, scope) }
+	var info *core.Record
+	previewVisibility := preview && (has(delegation.FavoritesRead) || has(delegation.VisitsRead))
+	if has(delegation.Profile) || has(delegation.GamesRead) || previewVisibility {
+		row, err := app.FindRecordById("user_info", u.Id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return data, err
+		}
+		if err == nil {
+			info = row
+			data.gamesPublic = info.GetBool("series_public")
+			data.favoritesPublic = user.FavoriteVisibility(info.GetString("favorite_visibility")) == "public"
+			data.visitsPublic = user.VisitVisibility(info.GetString("visit_visibility")) == user.VisitVisibilityPublic
+		}
 	}
-	if origin := m.ConsentOrigin(); origin != "" && strings.TrimSpace(p.Username) != "" {
-		out.Profile = origin + "/p/" + url.PathEscape(p.Username)
+	if has(delegation.Profile) {
+		exp, err := user.LoadCurrentExp(app, u.Id)
+		if err != nil {
+			return data, err
+		}
+		name := displayname.FromProfile(u, info)
+		data.profile = profileClaims{
+			Username: name.Username, Nickname: name.Nickname,
+			Level: user.LevelFromExp(exp), Country: user.SelfPrimaryCountry(info),
+			Picture: m.ProfilePicture(info, name.Username),
+		}
+		if origin := m.ConsentOrigin(); origin != "" && name.Username != "" {
+			data.profile.Profile = origin + "/p/" + url.PathEscape(name.Username)
+		}
 	}
-	return out
+	if has(delegation.GamesRead) {
+		series, err := user.LoadProfileSeries(app, info)
+		if err != nil {
+			return data, err
+		}
+		data.games = make([]game, 0, len(series))
+		for _, s := range series {
+			data.games = append(data.games, game{ID: s.ID, Name: firstNonEmpty(s.En, s.Kr, s.Jp), Short: firstNonEmpty(s.EnShort, s.KrShort, s.JpShort)})
+		}
+	}
+	if has(delegation.FavoritesRead) {
+		items, err := user.LoadFavoriteArcades(app, u.Id)
+		if err != nil {
+			return data, err
+		}
+		data.favorites = make([]favorite, 0, len(items))
+		for _, f := range items {
+			data.favorites = append(data.favorites, favorite{ID: f.ID, Name: f.Name, Address: f.Address, Country: f.Country, Closed: f.Closed})
+		}
+	}
+	if has(delegation.VisitsRead) {
+		v, err := readVisitCounts(app, u.Id)
+		if err != nil {
+			return data, err
+		}
+		data.visits = v
+	}
+	return data, nil
 }
 
-func projectGames(p *user.Profile) []game {
-	out := []game{}
-	for _, s := range p.Series {
-		out = append(out, game{ID: s.ID, Name: firstNonEmpty(s.En, s.Kr, s.Jp), Short: firstNonEmpty(s.EnShort, s.KrShort, s.JpShort)})
-	}
-	return out
-}
-
-func projectFavorites(p *user.Profile) []favorite {
-	out := []favorite{}
-	if p.FavoriteArcades == nil {
-		return out
-	}
-	for _, f := range *p.FavoriteArcades {
-		out = append(out, favorite{ID: f.ID, Name: f.Name, Address: f.Address, Country: f.Country, Closed: f.Closed})
-	}
-	return out
-}
-
-// projectVisits returns per-arcade counts and the latest visit day only; individual
-// visit days and timestamps stay owner-only (decision 3).
-func projectVisits(p *user.Profile) visits {
+// Mirror the all-time public-arcade totals and tie breaks of the passport.
+// Aggregate in SQLite so this scope never reads a visit timeline or photos.
+func readVisitCounts(app core.App, userID string) (visits, error) {
 	out := visits{Countries: []visitCountry{}, Arcades: []visitedArcade{}}
-	if p.VisitStats == nil {
-		return out
+	rows, err := app.DB().NewQuery(`SELECT a.id,COALESCE(b.name,''),a.country,COUNT(*),MAX(v.visit_day)
+		FROM arcade_visit v JOIN arcade a ON a.id=v.arcade
+		LEFT JOIN arcade_basic b ON b.id=a.basic
+		WHERE v.user={:user} AND a.public=true
+		GROUP BY a.id
+		ORDER BY COUNT(*) DESC, MAX(v.visited_at) DESC, a.id ASC`).Bind(dbx.Params{"user": userID}).Rows()
+	if err != nil {
+		return out, err
 	}
-	s := p.VisitStats
-	out.TotalVisits, out.DistinctArcades = s.TotalVisits, s.DistinctArcades
-	for _, c := range s.Countries {
-		out.Countries = append(out.Countries, visitCountry{Country: c.Country, ArcadeCount: c.ArcadeCount, VisitCount: c.VisitCount})
+	defer rows.Close()
+	countries := map[string]*visitCountry{}
+	for rows.Next() {
+		var a visitedArcade
+		if err := rows.Scan(&a.ID, &a.Name, &a.Country, &a.VisitCount, &a.LastVisitDay); err != nil {
+			return visits{}, err
+		}
+		out.TotalVisits += a.VisitCount
+		out.Arcades = append(out.Arcades, a)
+		if a.Country != "" {
+			if countries[a.Country] == nil {
+				countries[a.Country] = &visitCountry{Country: a.Country}
+			}
+			countries[a.Country].ArcadeCount++
+			countries[a.Country].VisitCount += a.VisitCount
+		}
 	}
-	for _, a := range s.Arcades {
-		out.Arcades = append(out.Arcades, visitedArcade{ID: a.Arcade, Name: a.Name, Country: a.Country, VisitCount: a.VisitCount, LastVisitDay: a.LastVisitDay})
+	if err := rows.Err(); err != nil {
+		return visits{}, err
 	}
-	return out
+	out.DistinctArcades = len(out.Arcades)
+	for _, c := range countries {
+		out.Countries = append(out.Countries, *c)
+	}
+	sort.Slice(out.Countries, func(i, j int) bool {
+		a, b := out.Countries[i], out.Countries[j]
+		if a.ArcadeCount != b.ArcadeCount {
+			return a.ArcadeCount > b.ArcadeCount
+		}
+		return a.Country < b.Country
+	})
+	return out, nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -142,18 +216,11 @@ type previewVisits struct {
 
 func buildPreview(app core.App, m *delegation.Manager, u *core.Record, scopes []string) (consentPreview, error) {
 	out := consentPreview{}
-	p, err := ownProfile(app, u)
+	p, err := projectAccount(app, m, u, scopes, true)
 	if err != nil {
 		return out, err
 	}
-	has := func(s string) bool {
-		for _, v := range scopes {
-			if v == s {
-				return true
-			}
-		}
-		return false
-	}
+	has := func(s string) bool { return slices.Contains(scopes, s) }
 	names := func(values []string) []string {
 		if len(values) > 3 {
 			return values[:3]
@@ -161,26 +228,25 @@ func buildPreview(app core.App, m *delegation.Manager, u *core.Record, scopes []
 		return values
 	}
 	if has(delegation.Profile) {
-		claims := projectProfile(app, m, u, p)
-		out.Profile = &claims
+		out.Profile = &p.profile
 	}
 	if has(delegation.GamesRead) {
 		list := []string{}
-		for _, g := range projectGames(p) {
+		for _, g := range p.games {
 			list = append(list, firstNonEmpty(g.Short, g.Name))
 		}
-		out.Games = &previewList{Count: len(list), Names: names(list), Private: !p.SeriesPublic}
+		out.Games = &previewList{Count: len(list), Names: names(list), Private: !p.gamesPublic}
 	}
 	if has(delegation.FavoritesRead) {
 		list := []string{}
-		for _, f := range projectFavorites(p) {
+		for _, f := range p.favorites {
 			list = append(list, f.Name)
 		}
-		out.Favorites = &previewList{Count: len(list), Names: names(list), Private: p.FavoriteVisibility != "public"}
+		out.Favorites = &previewList{Count: len(list), Names: names(list), Private: !p.favoritesPublic}
 	}
 	if has(delegation.VisitsRead) {
-		v := projectVisits(p)
-		out.Visits = &previewVisits{DistinctArcades: v.DistinctArcades, TotalVisits: v.TotalVisits, Private: p.VisitVisibility != "public"}
+		v := p.visits
+		out.Visits = &previewVisits{DistinctArcades: v.DistinctArcades, TotalVisits: v.TotalVisits, Private: !p.visitsPublic}
 	}
 	return out, nil
 }

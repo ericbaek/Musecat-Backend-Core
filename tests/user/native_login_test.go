@@ -199,7 +199,12 @@ func TestNativeRefreshDuringBanKeepsRefreshTokenUsable(t *testing.T) {
 	app := nativeLoginApp(t, true)
 	web, account := createAuthUser(t, app, true)
 	creds := nativeLoginIssue(t, app, web)
+	code, verifier := nativeLoginCode(t, app, web)
 	seedUserBanForUserTest(t, app, account.Id, hashNormalizedEmailForUserTest(account.Email()), "native_refresh_ban", time.Now().Add(time.Hour))
+	denied := nativeLoginRequest(t, app, "POST", "/native/session/exchange", "", nativeLoginExchangeBody(code, verifier), 403)
+	if body := decodeJSON(t, denied); body["code"] != "ACCOUNT_BANNED" || body["reason"] != "native_refresh_ban" {
+		t.Fatal("exchange lost the account restriction response")
+	}
 	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", map[string]string{"refresh_token": creds.RefreshToken}, 403)
 	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", map[string]string{"refresh_token": creds.RefreshToken}, 403)
 	ban, err := app.FindRecordById("user_ban", account.Id)
@@ -210,6 +215,53 @@ func TestNativeRefreshDuringBanKeepsRefreshTokenUsable(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The rejected refreshes did not consume the token or revoke the device family.
+	nativeLoginRequest(t, app, "POST", "/native/session/exchange", "", nativeLoginExchangeBody(code, verifier), 200)
 	refreshed := nativeLoginCredentials(t, nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", map[string]string{"refresh_token": creds.RefreshToken}, 200))
 	nativeLoginRequest(t, app, "GET", "/native/user/me", refreshed.AccessToken, nil, 200)
+}
+
+func TestNativeSessionStorageFailuresPreserveCredentials(t *testing.T) {
+	app := nativeLoginApp(t, true)
+	web, _ := createAuthUser(t, app, true)
+	credentials := nativeLoginIssue(t, app, web)
+	code, verifier := nativeLoginCode(t, app, web)
+	exchange := nativeLoginExchangeBody(code, verifier)
+	refresh := map[string]string{"refresh_token": credentials.RefreshToken}
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := app.DB().NewQuery(statement).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A lookup failure is not an unknown code, token or account restriction.
+	exec("ALTER TABLE native_auth_code RENAME TO unavailable_code")
+	nativeLoginRequest(t, app, "POST", "/native/session/exchange", "", exchange, 500)
+	exec("ALTER TABLE unavailable_code RENAME TO native_auth_code")
+	exec("ALTER TABLE native_auth_refresh RENAME TO unavailable_refresh")
+	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 500)
+	nativeLoginRequest(t, app, "POST", "/native/session/revoke", "", refresh, 500)
+	exec("ALTER TABLE unavailable_refresh RENAME TO native_auth_refresh")
+	exec("ALTER TABLE native_auth_session RENAME TO unavailable_session")
+	nativeLoginRequest(t, app, "GET", "/native/user/me", credentials.AccessToken, nil, 500)
+	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 500)
+	exec("ALTER TABLE unavailable_session RENAME TO native_auth_session")
+
+	// Abort only after the old code/token has been marked consumed.
+	exec(`CREATE TRIGGER fail_rotation BEFORE INSERT ON native_auth_refresh
+		BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
+	nativeLoginRequest(t, app, "POST", "/native/session/exchange", "", exchange, 500)
+	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 500)
+	exec("DROP TRIGGER fail_rotation")
+	nativeLoginRequest(t, app, "GET", "/native/user/me", credentials.AccessToken, nil, 200)
+	nativeLoginRequest(t, app, "POST", "/native/session/exchange", "", exchange, 200)
+	rotated := nativeLoginCredentials(t, nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 200))
+
+	// Failure to persist a replay revocation must not masquerade as success.
+	exec(`CREATE TRIGGER fail_revocation BEFORE UPDATE OF revoked ON native_auth_session
+		BEGIN SELECT RAISE(ABORT, 'injected revoke failure'); END`)
+	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 500)
+	exec("DROP TRIGGER fail_revocation")
+	nativeLoginRequest(t, app, "POST", "/native/session/refresh", "", refresh, 401)
+	nativeLoginRequest(t, app, "GET", "/native/user/me", rotated.AccessToken, nil, 401)
 }

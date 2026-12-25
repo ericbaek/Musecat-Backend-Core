@@ -2,15 +2,18 @@ package community
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 )
 
 const (
@@ -38,162 +41,205 @@ func RegisterTranslationCron(app core.App, translator Translator) {
 		return
 	}
 	if err := app.Cron().Add(TranslationCronJobID, TranslationCronExprUTC, func() {
-		processed, runErr := RunDueTranslations(context.Background(), app, translator, time.Now().UTC())
+		stats, runErr := runDueTranslations(context.Background(), app, translator, time.Now)
 		if runErr != nil {
 			app.Logger().Error("community translation cron failed", slog.String("error", runErr.Error()))
 			return
 		}
-		if processed > 0 {
-			app.Logger().Info("community translation cron completed", slog.Int("processed", processed))
+		if stats.processed > 0 {
+			app.Logger().Info("community translation cron completed", slog.Int("processed", stats.processed), slog.Int("providerFailures", stats.failures), slog.Int("expired", stats.expired))
 		}
 	}); err != nil {
 		app.Logger().Error("failed to register community translation cron", slog.String("error", err.Error()))
 	}
 }
 
-// RunDueTranslations claims due posts in a short transaction, performs the
-// external translation call outside the transaction, and then atomically saves
-// the result. It is exported so tests and operators can run the same worker.
-func RunDueTranslations(ctx context.Context, app core.App, translator Translator, now time.Time) (int, error) {
-	if translator == nil {
-		return 0, fmt.Errorf("translator is required")
+// resetTranslation preserves the original edit deadline on both posts and comments.
+func resetTranslation(record *core.Record, source SourceContent, now time.Time) {
+	record.Set("translation_status", "pending")
+	record.Set("translation_attempts", 0)
+	record.Set("translation_started_at", "")
+	record.Set("translated_at", "")
+	record.Set("translation_error", "")
+	record.Set("translations", TranslationResult{})
+	record.Set("original_hash", contentHash(source.Title, source.Body))
+	if source.empty() {
+		record.Set("translation_status", "ready")
+		record.Set("translated_at", now)
 	}
-	posts, postErr := runDueCollectionTranslations(ctx, app, translator, now, CollectionPost)
-	comments, commentErr := runDueCollectionTranslations(ctx, app, translator, now, CollectionComment)
-	return posts + comments, errors.Join(postErr, commentErr)
 }
 
-func runDueCollectionTranslations(ctx context.Context, app core.App, translator Translator, now time.Time, collection string) (int, error) {
-	records, err := dueTranslations(app, collection, now.UTC(), translationBatchSize)
+type translationStats struct {
+	processed int
+	failures  int
+	expired   int
+}
+
+// RunDueTranslations runs one batch at a supplied time for manual runs and tests.
+// Scheduled runs read the clock for each claim and completion so slow provider
+// calls do not age the leases of jobs still waiting in the same batch.
+func RunDueTranslations(ctx context.Context, app core.App, translator Translator, now time.Time) (int, error) {
+	stats, err := runDueTranslations(ctx, app, translator, func() time.Time { return now })
+	return stats.processed, err
+}
+
+func runDueTranslations(ctx context.Context, app core.App, translator Translator, clock func() time.Time) (translationStats, error) {
+	var stats translationStats
+	if translator == nil {
+		return stats, fmt.Errorf("translator is required")
+	}
+	posts := runDueCollectionTranslations(ctx, app, translator, clock, CollectionPost, &stats)
+	comments := runDueCollectionTranslations(ctx, app, translator, clock, CollectionComment, &stats)
+	return stats, errors.Join(posts, comments)
+}
+
+func runDueCollectionTranslations(ctx context.Context, app core.App, translator Translator, clock func() time.Time, collection string, stats *translationStats) error {
+	records, err := dueTranslations(app, collection, clock().UTC(), translationBatchSize)
 	if err != nil {
-		return 0, fmt.Errorf("list due community translations: %w", err)
+		return fmt.Errorf("list due community translations: %w", err)
 	}
 
-	processed := 0
 	var runErrors []error
 	for _, candidate := range records {
-		claimed, source, sourceHash, attempt, err := claimTranslation(app, collection, candidate.Id, now)
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(runErrors, err)...)
+		}
+		claim, err := claimTranslation(app, collection, candidate.Id, clock)
 		if err != nil {
 			runErrors = append(runErrors, err)
 			continue
 		}
-		if !claimed {
+		if claim == nil {
+			continue
+		}
+		if claim.expired {
+			stats.expired++
+			stats.processed++
 			continue
 		}
 
-		if strings.TrimSpace(source.Title) == "" && strings.TrimSpace(source.Body) == "" {
-			if err := completeTranslation(app, collection, candidate.Id, sourceHash, attempt, TranslationResult{}, now); err != nil {
-				runErrors = append(runErrors, err)
-			} else {
-				processed++
-			}
-			continue
+		result := TranslationResult{}
+		if !claim.source.empty() {
+			callCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+			result, err = translator.Translate(callCtx, claim.source)
+			cancel()
 		}
-		callCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-		result, callErr := translator.Translate(callCtx, source)
-		cancel()
-		if callErr != nil {
-			if err := failTranslation(app, collection, candidate.Id, sourceHash, attempt, now, callErr); err != nil {
-				runErrors = append(runErrors, err)
-			} else {
-				processed++
-			}
-			continue
+		if err != nil {
+			stats.failures++
+			err = failTranslation(app, collection, candidate.Id, claim.hash, claim.attempt, clock().UTC(), err)
+		} else {
+			err = completeTranslation(app, collection, candidate.Id, claim.hash, claim.attempt, result, clock().UTC())
 		}
-		if err := completeTranslation(app, collection, candidate.Id, sourceHash, attempt, result, now); err != nil {
+		if err != nil {
 			runErrors = append(runErrors, err)
 			continue
 		}
-		processed++
+		stats.processed++
 	}
-	return processed, errors.Join(runErrors...)
+	return errors.Join(runErrors...)
 }
 
-func claimTranslation(app core.App, collection, id string, now time.Time) (bool, SourceContent, string, int, error) {
-	var source SourceContent
-	var sourceHash string
-	attempt := 0
-	claimed := false
+// Return nil only for content that disappeared or is no longer active.
+func activeTranslationRecord(tx core.App, collection, id string) (*core.Record, error) {
+	record, err := tx.FindRecordById(collection, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && record.GetString("status") != "active") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if collection == CollectionComment {
+		post, err := activeTranslationRecord(tx, CollectionPost, record.GetString("post"))
+		if err != nil || post == nil {
+			return nil, err
+		}
+	}
+	return record, nil
+}
+
+func translationSource(record *core.Record) SourceContent {
+	body := record.GetString("body")
+	if record.Collection().Name == CollectionPost {
+		body = communitymention.Body(record)
+	}
+	source := SourceContent{Title: record.GetString("title"), Body: body}
+	if record.Collection().Name == CollectionPost {
+		source.locale = detectOriginal(source, communitymention.Read(record))
+	}
+	return source
+}
+
+type translationClaim struct {
+	mentions []communitymention.Mention
+	source   SourceContent
+	hash     string
+	attempt  int
+	expired  bool
+}
+
+func claimTranslation(app core.App, collection, id string, clock func() time.Time) (*translationClaim, error) {
+	var claim *translationClaim
 	err := app.RunInTransaction(func(tx core.App) error {
-		record, err := tx.FindRecordById(collection, id)
-		if err != nil {
+		record, err := activeTranslationRecord(tx, collection, id)
+		if err != nil || record == nil {
+			return err
+		}
+		if !inTranslationWindow(record) {
 			return nil
 		}
-		if collection == CollectionComment && activePost(tx, record.GetString("post")) != nil {
+		now := clock().UTC()
+		if record.GetDateTime("translate_after").Time().After(now) {
 			return nil
 		}
-		if !inTranslationWindow(record) || !translationClaimable(record, now) {
+		attempts := record.GetInt("translation_attempts")
+		switch record.GetString("translation_status") {
+		case "pending", "failed":
+			if attempts >= maxTranslationAttempts {
+				return nil
+			}
+		case "processing":
+			started := record.GetDateTime("translation_started_at").Time()
+			if started.IsZero() || started.After(now.Add(-translationLease)) {
+				return nil
+			}
+			if attempts >= maxTranslationAttempts {
+				claim = &translationClaim{expired: true}
+				return saveTranslationFailure(tx, record, now, "final translation lease expired")
+			}
+		default:
 			return nil
 		}
-		body := record.GetString("body")
+		source := translationSource(record)
+		claim = &translationClaim{source: source, hash: contentHash(source.Title, source.Body), attempt: attempts + 1}
 		if collection == CollectionPost {
-			body = communitymention.Body(record)
-		}
-		source = SourceContent{Title: record.GetString("title"), Body: body}
-		if collection == CollectionPost {
-			source.locale = detectOriginal(source, communitymention.Read(record))
-		}
-		sourceHash = contentHash(source.Title, source.Body)
-		attempt = record.GetInt("translation_attempts") + 1
-		if attempt > maxTranslationAttempts { // the last lease expired without a result
-			record.Set("translation_status", "failed")
-			record.Set("translation_started_at", "")
-			record.Set("translation_error", "translation lease expired")
-			return tx.Save(record)
+			claim.mentions = communitymention.Read(record)
 		}
 		record.Set("translation_status", "processing")
-		record.Set("translation_attempts", attempt)
+		record.Set("translation_attempts", claim.attempt)
 		record.Set("translation_started_at", now)
 		record.Set("translation_error", "")
-		record.Set("original_hash", sourceHash)
+		record.Set("original_hash", claim.hash)
 		if err := tx.Save(record); err != nil {
 			return fmt.Errorf("claim translation %s: %w", id, err)
 		}
-		claimed = true
 		return nil
 	})
-	return claimed, source, sourceHash, attempt, err
-}
-
-func translationClaimable(record *core.Record, now time.Time) bool {
-	if record == nil || record.GetString("status") != "active" || (record.GetInt("translation_attempts") >= maxTranslationAttempts && record.GetString("translation_status") != "processing") {
-		return false
-	}
-	if record.GetDateTime("translate_after").Time().UTC().After(now) {
-		return false
-	}
-	switch record.GetString("translation_status") {
-	case "pending", "failed":
-		return true
-	case "processing":
-		started := record.GetDateTime("translation_started_at").Time().UTC()
-		return !started.IsZero() && !started.After(now.Add(-translationLease))
-	default:
-		return false
-	}
+	return claim, err
 }
 
 func completeTranslation(app core.App, collection, id, sourceHash string, attempt int, result TranslationResult, now time.Time) error {
 	return app.RunInTransaction(func(tx core.App) error {
-		record, err := tx.FindRecordById(collection, id)
-		if err != nil {
-			return fmt.Errorf("reload translated post %s: %w", id, err)
+		record, err := activeTranslationRecord(tx, collection, id)
+		if err != nil || record == nil {
+			return err
 		}
-		if collection == CollectionComment && activePost(tx, record.GetString("post")) != nil {
+		if record.GetString("translation_status") != "processing" || record.GetInt("translation_attempts") != attempt || record.GetString("original_hash") != sourceHash {
 			return nil
 		}
-		if record.GetString("status") != "active" || record.GetString("translation_status") != "processing" || record.GetInt("translation_attempts") != attempt {
-			return nil
-		}
-		body := record.GetString("body")
-		if collection == CollectionPost {
-			body = communitymention.Body(record)
-		}
-		currentHash := contentHash(record.GetString("title"), body)
-		if currentHash != sourceHash || record.GetString("original_hash") != sourceHash {
-			record.Set("translation_status", "pending")
-			record.Set("translation_attempts", 0)
-			record.Set("translation_started_at", "")
+		source := translationSource(record)
+		currentHash := contentHash(source.Title, source.Body)
+		if currentHash != sourceHash {
+			resetTranslation(record, source, now)
 			record.Set("translation_error", "source changed while translating")
 			return tx.Save(record)
 		}
@@ -211,27 +257,28 @@ func completeTranslation(app core.App, collection, id, sourceHash string, attemp
 
 func failTranslation(app core.App, collection, id, sourceHash string, attempt int, now time.Time, cause error) error {
 	return app.RunInTransaction(func(tx core.App) error {
-		record, err := tx.FindRecordById(collection, id)
-		if err != nil {
-			return fmt.Errorf("reload failed translation %s: %w", id, err)
+		record, err := activeTranslationRecord(tx, collection, id)
+		if err != nil || record == nil {
+			return err
 		}
-		if collection == CollectionComment && activePost(tx, record.GetString("post")) != nil {
+		if record.GetString("translation_status") != "processing" || record.GetInt("translation_attempts") != attempt || record.GetString("original_hash") != sourceHash {
 			return nil
 		}
-		if record.GetString("status") != "active" || record.GetString("translation_status") != "processing" || record.GetInt("translation_attempts") != attempt || record.GetString("original_hash") != sourceHash {
-			return nil
-		}
-		record.Set("translation_status", "failed")
-		record.Set("translation_started_at", "")
-		record.Set("translation_error", truncate(strings.TrimSpace(cause.Error()), 2000))
-		if attempt < maxTranslationAttempts {
-			record.Set("translate_after", now.Add(retryDelay(attempt)))
-		}
-		if err := tx.Save(record); err != nil {
-			return fmt.Errorf("record translation failure %s: %w", id, err)
-		}
-		return nil
+		return saveTranslationFailure(tx, record, now, cause.Error())
 	})
+}
+
+func saveTranslationFailure(tx core.App, record *core.Record, now time.Time, message string) error {
+	record.Set("translation_status", "failed")
+	record.Set("translation_started_at", "")
+	record.Set("translation_error", truncate(strings.TrimSpace(message), 2000))
+	if attempt := record.GetInt("translation_attempts"); attempt < maxTranslationAttempts {
+		record.Set("translate_after", now.Add(retryDelay(attempt)))
+	}
+	if err := tx.Save(record); err != nil {
+		return fmt.Errorf("record translation failure %s: %w", record.Id, err)
+	}
+	return nil
 }
 
 func retryDelay(attempt int) time.Duration {
@@ -248,7 +295,7 @@ func retryDelay(attempt int) time.Duration {
 }
 
 func dueTranslations(app core.App, collection string, now time.Time, limit int) ([]*core.Record, error) {
-	filter := "status = 'active' && translate_after <= {:now} && ((translation_attempts < {:max_attempts} && (translation_status = 'pending' || translation_status = 'failed')) || (translation_status = 'processing' && translation_started_at <= {:stale_before}))"
+	filter := "status = 'active' && translate_after <= {:now} && ((translation_attempts < {:max_attempts} && (translation_status = 'pending' || translation_status = 'failed')) || (translation_status = 'processing' && translation_started_at != '' && translation_started_at <= {:stale_before}))"
 	if collection == CollectionComment {
 		filter += " && post.status = 'active'"
 	}
@@ -258,7 +305,7 @@ func dueTranslations(app core.App, collection string, now time.Time, limit int) 
 	if err != nil {
 		return nil, err
 	}
-	params := dbx.Params{"max_attempts": maxTranslationAttempts, "now": now, "stale_before": staleBefore}
+	params := dbx.Params{"max_attempts": maxTranslationAttempts, "now": now.Format(types.DefaultDateLayout), "stale_before": staleBefore.Format(types.DefaultDateLayout)}
 	if !start.IsZero() {
 		filter += " && created >= {:window_start} && created < {:window_end}"
 		const layout = "2006-01-02 15:04:05.000Z"
@@ -292,23 +339,21 @@ func nextTranslation(app core.App, now time.Time) (SourceContent, func(Translati
 		return SourceContent{}, nil, nil
 	}
 	id := record.Id
-	claimed, source, hash, attempt, err := claimTranslation(app, collection, id, now)
-	if err != nil || !claimed {
+	claim, err := claimTranslation(app, collection, id, func() time.Time { return now })
+	if err != nil || claim == nil || claim.expired {
 		return SourceContent{}, nil, err
 	}
+	source, hash, attempt := claim.source, claim.hash, claim.attempt
 	finish := func(result TranslationResult, cause error) error {
 		if cause != nil {
 			return failTranslation(app, collection, id, hash, attempt, time.Now().UTC(), cause)
 		}
 		return completeTranslation(app, collection, id, hash, attempt, result, time.Now().UTC())
 	}
-	if strings.TrimSpace(source.Title) == "" && strings.TrimSpace(source.Body) == "" {
+	if source.empty() {
 		return SourceContent{}, nil, finish(TranslationResult{}, nil)
 	}
-	var mentions []communitymention.Mention
-	if collection == CollectionPost {
-		mentions = communitymention.Read(record)
-	}
+	mentions := claim.mentions
 	title, err := maskField("T", source.Title, nil)
 	if err != nil {
 		return SourceContent{}, nil, finish(nil, err)

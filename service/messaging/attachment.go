@@ -1,10 +1,11 @@
 package messaging
 
 import (
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
 	"slices"
 	"strings"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 func AttachmentPath(app core.App, user, cid, mid, file string) (string, string, error) {
@@ -12,7 +13,7 @@ func AttachmentPath(app core.App, user, cid, mid, file string) (string, string, 
 }
 func AttachmentPathFor(app core.App, viewer Principal, cid, mid, file string) (string, string, error) {
 	deny := func() (string, string, error) { return "", "", apis.NewNotFoundError("Photo not found.", nil) }
-	if _, _, err := access(app, viewer, cid); err != nil {
+	if _, _, err := openConversation(app, viewer, cid); err != nil {
 		return "", "", err
 	}
 	m, err := app.FindRecordById(Messages, mid)

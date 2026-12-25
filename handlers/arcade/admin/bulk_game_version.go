@@ -11,6 +11,7 @@ import (
 
 	arcadegame "github.com/ericbaek/musecat-backend-core/handlers/arcade/game"
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 )
 
 // Bulk version updates use stable entry ids and emit one normal game timeline
@@ -40,9 +41,9 @@ func BulkUpdateArcadeGameVersion(re *core.RequestEvent) error {
 	updated := 0
 	bulkID := security.RandomString(15)
 	if err := re.App.RunInTransaction(func(tx core.App) error {
-		newVersion, err := tx.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, body.NewGameVersionSeries)
+		series, err := selection.Series(tx, body.NewGameVersionSeries, "")
 		if err != nil {
-			return fmt.Errorf("new_game_version_series not found")
+			return fmt.Errorf("new_game_version_series: %w", err)
 		}
 		byArcade := map[string]map[string]struct{}{}
 		for _, id := range body.GameIDs {
@@ -50,7 +51,7 @@ func BulkUpdateArcadeGameVersion(re *core.RequestEvent) error {
 			if findErr != nil {
 				return fmt.Errorf("game_id %s not found", id)
 			}
-			if entry.GetString("series") != newVersion.GetString("series") {
+			if entry.GetString("series") != series {
 				return fmt.Errorf("game_id %s cannot change series", id)
 			}
 			set := byArcade[entry.GetString("arcade")]
@@ -76,7 +77,12 @@ func BulkUpdateArcadeGameVersion(re *core.RequestEvent) error {
 					return fmt.Errorf("game_id %s does not match current_game_version_series", update.Games[i].ID)
 				}
 				update.Games[i].Game = body.NewGameVersionSeries
+				delete(selected, update.Games[i].ID)
 				updated++
+			}
+			// Durable entry ids outlive their installation in the selected batch.
+			if len(selected) != 0 {
+				return fmt.Errorf("one or more selected game_ids are no longer active")
 			}
 			if _, err := arcadegame.BulkUpdateArcadeGameTx(tx, update, re.Auth.Id, bulkID); err != nil {
 				return err

@@ -2,17 +2,18 @@ package arcade_test
 
 import (
 	"encoding/json"
-	"github.com/pocketbase/pocketbase/tests"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 )
 
 var nativeDMPolicyOps = []struct {
@@ -72,7 +73,7 @@ func TestCanonicalNativeDMPolicyWebInteropAndParticipantACL(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	web, a := createAuthUser(t, app)
 	peerWeb, b := createAuthUser(t, app)
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, a)
 	_, peer := nativeNearbySession(t, app, b)
 	_, outsider := nativeNearbySession(t, app, staff)
@@ -154,8 +155,8 @@ func TestCanonicalNativeDMPolicyRejectsBadInputAndRollsBackSave(t *testing.T) {
 		app.OnRecordCreate(name).Bind(&hook.Handler[*core.RecordEvent]{Id: "dm-policy-fail-" + name, Func: func(e *core.RecordEvent) error { return fmt.Errorf("synthetic save failure") }})
 		app.OnRecordUpdate(name).Bind(&hook.Handler[*core.RecordEvent]{Id: "dm-policy-fail-" + name, Func: func(e *core.RecordEvent) error { return fmt.Errorf("synthetic save failure") }})
 	}
-	nativeDMPolicyRequest(t, app, "PUT", "/user/messaging/preferences", s.AccessToken, map[string]any{"receive": "nobody"}, 400)
-	nativeDMPolicyRequest(t, app, "PUT", "/user/messaging/blocks/"+b.Id, s.AccessToken, nil, 400)
+	nativeDMPolicyRequest(t, app, "PUT", "/user/messaging/preferences", s.AccessToken, map[string]any{"receive": "nobody"}, 500)
+	nativeDMPolicyRequest(t, app, "PUT", "/user/messaging/blocks/"+b.Id, s.AccessToken, nil, 500)
 	if !reflect.DeepEqual(before, nativeDMPolicyState(t, app)) {
 		t.Fatal("failed save left policy state")
 	}

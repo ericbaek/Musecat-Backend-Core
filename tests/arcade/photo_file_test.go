@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
@@ -110,4 +111,28 @@ func seedSizedPhotoAtom(tb testing.TB, app *tests.TestApp, arcadeID, createdBy s
 		tb.Fatalf("failed to save photo fixture: %v", err)
 	}
 	return record.Id
+}
+
+func TestPrivateOptionalReadsRequireAnActiveViewer(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, owner := createAuthUserWithGrants(t, app, "admin")
+	id, _ := seedArcade(t, app, owner.Id, arcadeSeed{Name: "Private", Address: "Private Street", Location: location{Lat: 37.5, Lon: 127}})
+	photo := seedSizedPhotoAtom(t, app, id, owner.Id, false, 64, 64)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	check := func(expected int) {
+		t.Helper()
+		for _, path := range []string{"/arcade/photo/file?id=" + photo, "/arcade/memo?arcade=" + id} {
+			res := executeJSONRequest(t, app, http.MethodGet, path, "", headers)
+			res.Body.Close()
+			if res.StatusCode != expected {
+				t.Fatalf("%s status = %d, want %d", path, res.StatusCode, expected)
+			}
+			if expected == http.StatusOK && res.Header.Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("%s allowed shared caching", path)
+			}
+		}
+	}
+	check(http.StatusOK)
+	seedUserBan(t, app, owner.Id, "", "restricted", time.Time{})
+	check(http.StatusNotFound)
 }

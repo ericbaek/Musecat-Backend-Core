@@ -235,6 +235,24 @@ func TestRemovedDevelopmentClientCannotAuthenticateOrRefresh(t *testing.T) {
 	}
 }
 
+func TestBootstrapIndexesRefreshHistoryBySession(t *testing.T) {
+	app, _, _ := setup(t)
+	var plan []struct {
+		Detail string `db:"detail"`
+	}
+	err := app.DB().NewQuery(`EXPLAIN QUERY PLAN DELETE FROM native_auth_refresh
+		WHERE session_id IN (SELECT id FROM native_auth_session WHERE expires <= 0 OR revoked != 0)`).All(&plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range plan {
+		if strings.Contains(step.Detail, "SEARCH native_auth_refresh") && strings.Contains(step.Detail, "idx_native_refresh_session") {
+			return
+		}
+	}
+	t.Fatalf("session pruning did not seek by session_id: %v", plan)
+}
+
 func TestPruneRemovesExpiredAndRevokedRowsOnly(t *testing.T) {
 	app, u, s := setup(t)
 	base := time.Now()

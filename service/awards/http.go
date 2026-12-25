@@ -72,32 +72,27 @@ func awardViews(recs []*core.Record) []AwardView {
 	return out
 }
 
-// awardIDs selects user_award ids with plain SQL, since PocketBase filters do
-// not match empty date values reliably.
-func awardIDs(app core.App, where string, params dbx.Params) ([]string, error) {
-	var ids []string
-	err := app.DB().NewQuery("SELECT id FROM " + CollectionUserAward + " WHERE " + where + " ORDER BY earned_at DESC LIMIT 500").
-		Bind(params).Column(&ids)
-	return ids, err
-}
-
-func listAwards(app core.App, userID string, includeRevoked bool) ([]*core.Record, error) {
-	where := "user = {:user}"
-	if !includeRevoked {
-		where += " AND (revoked_at = '' OR revoked_at IS NULL)"
-	}
-	ids, err := awardIDs(app, where, dbx.Params{"user": userID})
-	if err != nil || len(ids) == 0 {
-		return nil, err
-	}
-	recs, err := app.FindRecordsByIds(CollectionUserAward, ids)
+// Query real date columns directly. PocketBase filters do not reliably match
+// empty dates. A full history is required for permanent badges and name picks.
+func awardRecords(app core.App, userID string, includeRevoked, unseenOnly bool) ([]*core.Record, error) {
+	col, err := app.FindCollectionByNameOrId(CollectionUserAward)
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(recs, func(i, j int) bool {
-		return recs[i].GetDateTime("earned_at").Time().After(recs[j].GetDateTime("earned_at").Time())
-	})
-	return recs, nil
+	query := app.RecordQuery(col).AndWhere(dbx.HashExp{"user": userID})
+	if !includeRevoked {
+		query.AndWhere(dbx.NewExp("revoked_at='' OR revoked_at IS NULL"))
+	}
+	if unseenOnly {
+		query.AndWhere(dbx.NewExp("seen_at='' OR seen_at IS NULL"))
+	}
+	var rows []*core.Record
+	err = query.OrderBy("earned_at DESC", "id").All(&rows)
+	return rows, err
+}
+
+func listAwards(app core.App, userID string, includeRevoked bool) ([]*core.Record, error) {
+	return awardRecords(app, userID, includeRevoked, false)
 }
 
 // GetCatalog serves the season, criteria and award definitions. Clients render
@@ -163,7 +158,7 @@ func GetUserAwards(re *core.RequestEvent) error {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "user not found"})
 	}
 	out := []AwardView{}
-	if Open() || hasLegacySupporterTag(user) {
+	if Open() {
 		recs, err := listAwards(re.App, userID, false)
 		if err != nil {
 			return re.InternalServerError("Failed to load awards.", err)
@@ -237,11 +232,7 @@ func MarkAwardsSeen(re *core.RequestEvent) error {
 		IDs []string `json:"ids"`
 	}
 	_ = json.NewDecoder(re.Request.Body).Decode(&body)
-	ids, err := awardIDs(re.App, "user = {:user} AND (seen_at = '' OR seen_at IS NULL)", dbx.Params{"user": re.Auth.Id})
-	if err != nil {
-		return re.InternalServerError("Failed to load awards.", err)
-	}
-	recs, err := re.App.FindRecordsByIds(CollectionUserAward, ids)
+	recs, err := awardRecords(re.App, re.Auth.Id, true, true)
 	if err != nil {
 		return re.InternalServerError("Failed to load awards.", err)
 	}

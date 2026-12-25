@@ -111,7 +111,7 @@ var nativeSubwaySVG = []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 
 func TestCanonicalNativeSubwayActualLifecycleWebParityAndDownloads(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, u := createAuthUserWithTags(t, app, []string{"developer"})
+	web, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	old := nativeSubwayRequest(t, app, "POST", "/subway/map", web, "", map[string]string{"region": "center", "releaseDate": "2025-01-01"}, map[string][]byte{"lightSVG": nativeSubwaySVG}, 201)
 	nativeSubwayRequest(t, app, "POST", "/subway/map", web, "", map[string]string{"region": "busan", "releaseDate": "2026-01-01"}, map[string][]byte{"lightSVG": nativeSubwaySVG}, 201)
@@ -157,15 +157,15 @@ func TestCanonicalNativeSubwayActualLifecycleWebParityAndDownloads(t *testing.T)
 }
 func TestCanonicalNativeSubwayRolesAndRejectedRequestsDoNotMutate(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, admin := createAuthUserWithTags(t, app, []string{"developer"})
+	web, admin := createAuthUserWithGrants(t, app, "admin")
 	_, adminS := nativeNearbySession(t, app, admin)
 	row := nativeSubwayRequest(t, app, "POST", "/subway/map", web, "", map[string]string{"region": "center", "releaseDate": "2026-01-01"}, map[string][]byte{"lightSVG": nativeSubwaySVG}, 201)
 	id := row["id"].(string)
-	for _, tags := range [][]string{nil, {"supporter"}, {"designer"}, {"moderator"}, {"developer"}} {
-		w, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"designer"}, {"moderator"}, {"admin"}} {
+		w, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		want := 403
-		if len(tags) > 0 && (tags[0] == "moderator" || tags[0] == "developer") {
+		if len(tags) > 0 && (tags[0] == "moderator" || tags[0] == "admin") {
 			want = 200
 		}
 		for _, token := range []string{w, s.AccessToken} {
@@ -201,7 +201,7 @@ func TestCanonicalNativeSubwayAccountLifetimeAndDisabledRuntime(t *testing.T) {
 	for _, mode := range []string{"disabled", "revoked", "withdrawn", "expired", "removed-client", "ban"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, u := createAuthUserWithTags(t, app, []string{"developer"})
+			web, u := createAuthUserWithGrants(t, app, "admin")
 			service, s := nativeNearbySession(t, app, u)
 			if owner, err := service.Authenticate(app, s.AccessToken); err != nil || owner.Id != u.Id {
 				t.Fatal("fixture session invalid")
@@ -246,7 +246,7 @@ func TestCanonicalNativeSubwayAccountLifetimeAndDisabledRuntime(t *testing.T) {
 }
 func TestCanonicalNativeSubwayExactRequestLimit(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, u := createAuthUserWithTags(t, app, []string{"developer"})
+	_, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	before := nativeSubwayState(t, app)
 	for _, method := range []string{"POST", "PUT"} {
@@ -274,7 +274,7 @@ func TestCanonicalNativeSubwayExactRequestLimit(t *testing.T) {
 
 func TestCanonicalNativeSubwayFileLimitAndDeniedUpdatePreserveAssets(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	exact := append(append([]byte{}, nativeSubwaySVG...), bytes.Repeat([]byte(" "), (5<<20)-len(nativeSubwaySVG))...)
 	created := nativeSubwayRequest(t, app, "POST", "/subway/map", s.AccessToken, "", map[string]string{"region": "center", "releaseDate": "2026-01-01"}, map[string][]byte{"lightSVG": exact}, 201)

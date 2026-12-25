@@ -10,7 +10,11 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-const userReportWaitingStatus = "waiting"
+const (
+	collectionUser          = "user"
+	collectionUserReport    = "user_report"
+	userReportWaitingStatus = "waiting"
+)
 
 type CreateUserReportBody struct {
 	User   string `json:"user"`

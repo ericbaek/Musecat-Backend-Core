@@ -86,7 +86,7 @@ components:
       required: [kind, id]
       properties:
         kind: {type: string, description: Server-verified contribution origin. Bot API writes use bot.}
-        id: {type: string, description: Credential identifier, never its secret.}
+        id: {type: string, description: "Credential identifier, never its secret."}
         name: {type: string, description: Immutable bot name at the time of the change. Only returned to the issuing account; omitted for every other viewer.}
     BotKeyMetadata:
       type: object
@@ -280,7 +280,7 @@ components:
         body:
           type: string
           maxLength: 10000
-          description: Optional for achievements; other flairs require nonblank text. Legacy body input is converted into the canonical body_document; the response derives an empty string for an omitted achievement description.
+          description: Optional for achievements. Other flairs require nonblank text. Legacy body input is converted into the canonical body_document. A title-only achievement keeps an empty body in every locale.
         flair:
           type: string
           enum: [achievement, question, tip, news, event, art, chitchat]
@@ -342,7 +342,7 @@ components:
         translated:
           type: boolean
           description: True only when a cached translation is served.
-        translation_status: {type: string, enum: [pending, processing, ready, failed]}
+        translation_status: {type: string, enum: [pending, processing, ready, failed], description: Five attempts maximum. A final processing lease expires to failed after ten minutes.}
         editable_until: {type: string, format: date-time}
         translated_at:
           oneOf:
@@ -388,7 +388,7 @@ components:
             locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
             source_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
             translated: {type: boolean}
-            translation_status: {type: string, enum: [pending, processing, ready, failed]}
+            translation_status: {type: string, enum: [pending, processing, ready, failed], description: Five attempts maximum. A final processing lease expires to failed after ten minutes.}
             reply_count: {type: integer, minimum: 0}
     CommunityCommentsPage:
       type: object
@@ -893,9 +893,21 @@ components:
       properties:
         reportSettings:
           $ref: '#/components/schemas/ArcadeReportSettings'
+        canModerate:
+          type: boolean
+          description: Current viewer is an admin or moderator.
+        isDraftCreator:
+          type: boolean
+          description: Current viewer created this private draft.
+        canWriteNotice:
+          type: boolean
+          description: Current viewer may create a notice on this arcade.
+        canManageStatus:
+          type: boolean
+          description: Staff may manage all settings. Eligible non-staff may change flags only for open public arcades.
         canManageReports:
           type: boolean
-          description: Active developer/moderator, or an official account owning this arcade.
+          description: Active admin/moderator, or an official account owning this arcade.
 
         id:
           type: string
@@ -912,7 +924,7 @@ components:
         officialAccountIds:
           type: array
           items: {type: string}
-          description: Non-withdrawn arcade_owner accounts whose owns relation includes this arcade. Ordered by creation date and ID.
+          description: Non-withdrawn users with an active owner membership for this arcade. Ordered by creation date and ID.
         created:
           type: string
         updated:
@@ -1465,26 +1477,26 @@ components:
           description: All immutable changelog rows for the arcade.
         page_views_by_source:
           type: array
-          description: Returned to an official arcade owner or developer/moderator, or a level-15+ user when page_views exceeds 1000.
+          description: Returned to an official arcade owner or admin/moderator, or a level-15+ user when page_views exceeds 1000.
           items:
             $ref: '#/components/schemas/ArcadeAnalyticsCount'
         series_filter_entries:
           type: array
-          description: Returned to an official arcade owner or developer/moderator, or a level-15+ user when page_views exceeds 1000.
+          description: Returned to an official arcade owner or admin/moderator, or a level-15+ user when page_views exceeds 1000.
           items:
             $ref: '#/components/schemas/ArcadeAnalyticsCount'
         direction_clicks:
           type: integer
           format: int64
-          description: Returned only to an official arcade owner or developer/moderator.
+          description: Returned only to an official arcade owner or admin/moderator.
         visit_verifications:
           type: integer
           format: int64
-          description: Returned only to an official arcade owner or developer/moderator.
+          description: Returned only to an official arcade owner or admin/moderator.
         distinct_visitors:
           type: integer
           format: int64
-          description: Returned only to an official arcade owner or developer/moderator.
+          description: Returned only to an official arcade owner or admin/moderator.
     ArcadeAnalyticsEventRequest:
       type: object
       required: [arcade, event_type]
@@ -1643,6 +1655,27 @@ components:
             - type: object
               additionalProperties: true
             - type: 'null'
+    AccountCapabilities:
+      type: object
+      description: Private action flags for the active self profile. Missing flags grant no access. Refresh at expiry. Every operation rechecks live grants.
+      required: [admin, moderator, designer, official_account, official_arcade_ids, moderate, view_arcade_analytics, create_arcade_account, game_tools, issue_bot_key, inspect_bot_keys, visit_radius_meters, supporter, founding_supporter, founding_applications_open]
+      properties:
+        admin: {type: boolean}
+        moderator: {type: boolean}
+        designer: {type: boolean}
+        official_account: {type: boolean, description: At least one live owner membership. Scope is limited to official_arcade_ids.}
+        official_arcade_ids: {type: array, items: {type: string}, uniqueItems: true, description: Live owner memberships for the current account.}
+        moderate: {type: boolean, description: Active admin or moderator.}
+        view_arcade_analytics: {type: boolean, description: Staff or level 15+. Individual arcade access also depends on ownership and view count.}
+        create_arcade_account: {type: boolean}
+        game_tools: {type: boolean}
+        issue_bot_key: {type: boolean}
+        inspect_bot_keys: {type: boolean, description: Admin-only inspection of another account.}
+        visit_radius_meters: {type: integer, enum: [100, 300]}
+        supporter: {type: boolean, description: Current supporter benefits from the award ledger.}
+        supporter_until: {type: string, format: date-time, description: Exclusive expiry. Omitted when inactive or permanent.}
+        founding_supporter: {type: boolean, description: A currently effective founding benefit.}
+        founding_applications_open: {type: boolean}
     UserProfile:
       type: object
       required:
@@ -1699,18 +1732,21 @@ components:
               type: integer
               enum: [0, 90, 180, 270]
               default: 0
+        capabilities:
+          $ref: '#/components/schemas/AccountCapabilities'
         tag:
           type: array
+          description: Display compatibility only. Use capabilities for access.
           items:
             type: string
         owns:
           type: array
-          description: Authenticated user's managed arcade IDs. Included only by GET /user/me.
+          description: Owned arcade IDs for the self profile only. Other users never receive raw IDs.
           items:
             type: string
         owned_arcades:
           type: array
-          description: Public arcade summaries for users tagged arcade_owner. Includes public closed arcades but omits private or missing arcades.
+          description: Public arcade summaries for official accounts. Includes public closed arcades but omits private or missing arcades.
           items:
             type: object
             required: [id, name, address, country, closed]
@@ -1791,7 +1827,7 @@ components:
       required: [id, name, names, country, admin1, estimated, location, arcade_count, visit_count]
       properties:
         id: {type: string, description: Admin-area city key such as KR-11/서울특별시 or JP-14/横浜市.}
-        name: {type: string, description: English name, else the local name.}
+        name: {type: string, description: "English name, else the local name."}
         names:
           type: object
           description: Display names by key local, en, ko and ja; keys may be absent.
@@ -1967,7 +2003,7 @@ components:
           type: number
           minimum: 0
           maximum: 150
-          description: GPS accuracy in meters; must be at most 150. The measured point must be within 100 m of the arcade (300 m for supporter, founding_supporter, moderator and developer roles).
+          description: GPS accuracy in meters; must be at most 150. The measured point must be within 100 m of the arcade (300 m for staff and users with active supporter benefits).
     CampaignCheckRequest:
       type: object
       required: [campaign, arcade, game_id, result]
@@ -2036,6 +2072,7 @@ components:
         id: {type: string}
     CampaignMutationRequest:
       type: object
+      description: New or changed selections and status transitions require active non-alias versions from the same active series. Each listed cabinet must be active and compatible with both versions.
       required: [from_version, to_version, cabinet_scope, cabinets, country_scope, countries, reward_exp, status, start_at, end_at]
       properties:
         id: {type: string, description: Required for PUT; omitted for POST.}
@@ -2378,11 +2415,15 @@ components:
             properties:
               user: {type: string}
               name: {type: string}
-              avatar_url: {type: string, description: Relative file URL, or empty when the user has no avatar.}
+              avatar_url: {type: string, description: "Relative file URL, or empty when the user has no avatar."}
         next_cursor: {type: string, description: Opaque; empty on the last page.}
     SupporterLedgerDetail:
       type: object
       additionalProperties: true
+      properties:
+        atom_id:
+          type: string
+          description: Published photo atom for a per-photo XP grant.
     SupporterLedgerEntry:
       type: object
       required: [id, kind, source, action, exp, previous_exp, new_exp, created]
@@ -2397,8 +2438,10 @@ components:
           enum: [arcade, visit, flag, flag_reaction, attendance, other]
         action:
           type: string
+          description: Per-photo grants and legacy one-time submissions use photo_submission. Historical photo edits keep the photo action.
         exp:
           type: integer
+          description: Signed XP delta at the time of the grant or correction.
         previous_exp:
           type: integer
         new_exp:
@@ -2462,7 +2505,7 @@ components:
           type: string
     SupporterScoreResponse:
       type: object
-      required: [total_exp, attendance_exp, qualified, threshold, can_request, entries]
+      required: [total_exp, attendance_exp, qualified, threshold, can_request, closed, entries]
       properties:
         total_exp:
           type: integer
@@ -2474,6 +2517,9 @@ components:
           type: integer
         can_request:
           type: boolean
+        closed:
+          type: boolean
+          description: Founding applications have ended.
         entries:
           type: array
           items:
@@ -3081,8 +3127,11 @@ components:
           type: string
     ArcadeNotice:
       type: object
-      required: [id, arcade, createdBy, title, display_mode, type, document, priority, created, updated]
+      required: [id, arcade, createdBy, title, display_mode, type, document, priority, created, updated, canEdit]
       properties:
+        canEdit:
+          type: boolean
+          description: Current viewer may update or delete this specific notice. Anonymous reads return false.
         id:
           type: string
         arcade:
@@ -3345,6 +3394,10 @@ components:
       type: object
       required: [game, location, quantity, price, tag]
       properties:
+        restore_id:
+          type: string
+          minLength: 1
+          description: Optional for add only. Reserves an inactive entry of this arcade and series even for an unverified cabinet. A missing, active, foreign or repeated identity returns 400. Explicit reservations precede automatic reuse.
         game:
           type: string
         id:
@@ -3421,6 +3474,12 @@ components:
           items:
             type: string
           description: Active `arcade_game_id` values to remove from the next state. The durable entries remain in history.
+        remove_reasons:
+          type: object
+          description: Optional map from an ID in remove to its history annotation. Invalid reasons or keys outside remove return 400.
+          additionalProperties:
+            type: string
+            enum: [gone, wrong, other]
     CreateArcadeFlagRequest:
       type: object
       required: [arcade, game_id, disruption, message]
@@ -3770,10 +3829,10 @@ components:
         sub: {type: string, description: App-specific stable subject.}
         preferred_username: {type: string, description: Musecat username; also part of the profile link.}
         nickname: {type: string}
-        picture: {type: string, format: uri, description: Absolute public avatar URL, omitted when no avatar is set.}
+        picture: {type: string, format: uri, description: "Absolute public avatar URL, omitted when no avatar is set."}
         profile: {type: string, format: uri, description: Public Musecat profile page.}
         musecat_level: {type: integer}
-        musecat_country: {type: string, description: Primary profile country (ISO 3166-1 alpha-2), omitted when unset.}
+        musecat_country: {type: string, description: "Primary profile country (ISO 3166-1 alpha-2), omitted when unset."}
 paths:
   /community/post/view:
     put:
@@ -3835,7 +3894,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CommunityCommentsPage'}
-        '400': {description: Invalid parent, cursor or locale}
+        '400': {description: "Invalid parent, cursor or locale"}
         '404': {description: Post not found}
   /community/comment:
     get:
@@ -3928,7 +3987,7 @@ paths:
               schema: {$ref: '#/components/schemas/CommunityPostLikerList'}
         '400': {description: Invalid cursor}
         '401': {description: Sign-in required}
-        '403': {description: Not the post's author, or inactive account}
+        '403': {description: "Not the post's author, or inactive account"}
         '404': {description: Post not active}
   /community/post/like:
     put:
@@ -4056,7 +4115,7 @@ paths:
       summary: /arcade
       description: |
         Returns only a public arcade (open or closed) and relation ids by default.
-        Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or developer/moderator draft read.
+        Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or admin/moderator draft read.
         Only game-expanded responses (`expand=game` or `expand=all`) invoke the deployment game-detail quota; basic/location-only and relation-ID reads retain request-rate limits without consuming that quota.
         When `expand=game`, each `game.items[]` entry includes `version`, `series`, `updated`, and the editable game fields.
         Unauthenticated callers receive redacted sensitive data: `tag` is null, `location` and `updated` are empty strings, `price` retains only representative items with `hasHiddenPrices=true` and `accept=null`, and `expand=hour` returns only today's schedule for the arcade timezone.
@@ -4218,8 +4277,8 @@ paths:
         when `page_views` exceeds 1000. These breakdowns remain available to privileged users.
         `direction_clicks`,
         `visit_verifications`, and `distinct_visitors` are omitted unless the bearer
-        user has both the `arcade_owner` tag and the arcade ID in `owns`, or has the
-        `developer` or `moderator` tag. The `createdBy` relation alone is insufficient.
+        user has a current owner membership for this arcade or an active
+        `admin` or `moderator` assignment. The `createdBy` relation alone is insufficient.
       security:
         - bearerAuth: []
         - {}
@@ -4304,7 +4363,7 @@ paths:
     get:
       tags: [Arcades]
       summary: /arcade/draft
-      description: Reads a private draft only for its creator or a `developer|moderator`. Public records are intentionally rejected; clients use `/arcade` for public reads.
+      description: Reads a private draft only for its creator or a `admin|moderator`. Public records are intentionally rejected; clients use `/arcade` for public reads.
       security:
         - bearerAuth: []
       parameters:
@@ -4392,7 +4451,7 @@ paths:
     get:
       tags: [Arcades]
       summary: /arcade/memo
-      description: Returns the current immutable memo revision. Public arcades are anonymously readable; private arcades require the creator or a developer/moderator bearer token.
+      description: Returns the current immutable memo revision. Public arcades are anonymously readable; private arcades require the creator or an admin/moderator bearer token.
       parameters:
         - name: arcade
           in: query
@@ -4462,7 +4521,7 @@ paths:
     get:
       tags: [Arcades]
       summary: /arcade/changelog
-      description: Detailed changelog requires an active authenticated user, including for public open/closed arcades. Private history is available only to the creator or a developer/moderator.
+      description: Detailed changelog requires an active authenticated user, including for public open/closed arcades. Private history is available only to the creator or an admin/moderator.
       security:
         - bearerAuth: []
       parameters:
@@ -4539,7 +4598,10 @@ paths:
     get:
       tags: [Arcades]
       summary: /arcades
-      description: Returns operating public arcades only. Public closed arcades are deliberately excluded and remain available through detail/search. `game_series` and `game` are member-only, matching `/arcades/nearby`; guests receive neither unless the deployment vouches for the request as a trusted server reader (Full uses the sitemap secret).
+      security:
+        - bearerAuth: []
+        - {}
+      description: Returns operating public arcades only. Public closed arcades are deliberately excluded and remain available through detail/search. `game_series` and `game` are for active accounts, matching `/arcades/nearby`. Guests and restricted accounts receive neither unless the deployment vouches for the request as a trusted server reader (Full uses the sitemap secret).
       parameters:
         - name: public
           in: query
@@ -4621,7 +4683,7 @@ paths:
       summary: Authenticated recent change history
       security:
         - bearerAuth: []
-      description: Historical public open arcade activity, excluding passport verifications before block grouping and pagination. Requires a user session.
+      description: Historical public open arcade activity, excluding passport verifications before block grouping and pagination. Requires an active user session.
       parameters:
         - $ref: '#/components/parameters/LimitQuery'
         - $ref: '#/components/parameters/CountryQuery'
@@ -4652,6 +4714,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: User authentication required.
+        '403':
+          description: Account is restricted.
         '502':
           description: Failed to build update list.
           content:
@@ -4662,9 +4726,12 @@ paths:
     get:
       tags: [Arcades]
       summary: /arcades/nearby
+      security:
+        - bearerAuth: []
+        - {}
       description: |
-        Guests receive venue summaries without game_series or game fields.
-        expand=true exposes game details only to authenticated users.
+        Guests and restricted accounts receive venue summaries without game_series or game fields.
+        expand=true exposes game details only to active authenticated users.
         Guest campaign summaries are empty because they contain game version bundles.
         Deployment read policies may reject an entire expanded page with 429.
       parameters:
@@ -4764,12 +4831,17 @@ paths:
             expanded items contain only revisions matching the requested series
             and, when supplied, its selected cabinet. Separate grouped series
             remain required. Legacy positional series/cabinet pairs retain
-            their compatibility behavior.
+            their compatibility behavior. For authenticated expansion, each
+            matching machine subtracts 3 km from the ranking distance before
+            pagination. Ties use actual distance and then candidate order.
+            Returned distances, distance limits and nearest-arcade summaries
+            use actual distance. Flags include the viewer's own vote, latest
+            report state and withdrawal eligibility as in GET /arcade.
           schema:
             type: boolean
       responses:
         '200':
-          description: Distance-sorted paginated nearby results. The response also marks campaign-target arcades and includes campaigns that have pending targets in the current page.
+          description: Nearby results ranked before pagination, with campaign summaries for pending targets on this page.
           content:
             application/json:
               schema:
@@ -5034,7 +5106,7 @@ paths:
     get:
       tags: [Users]
       summary: /user
-      description: Public profile by ID or username. Active developers and moderators receive owner-level fields with private, no-store caching. Restricted staff receive the public projection.
+      description: Public profile by ID or username. Active admins and moderators receive owner-level fields with private, no-store caching. Restricted staff receive the public projection.
       parameters:
         - $ref: '#/components/parameters/UserIdQuery'
         - $ref: '#/components/parameters/UsernameQuery'
@@ -5086,7 +5158,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Full profile for the authenticated user.
+          description: Private no-store self profile. Only active accounts receive capabilities.
           content:
             application/json:
               schema:
@@ -5427,10 +5499,10 @@ paths:
       tags: [Users]
       summary: /user/changelog
       description: |
-        Returns the user's edits in reverse chronological order. Anonymous callers
-        receive only arcade and changed-category summaries from public
-        arcades only. An authenticated caller may additionally receive rows
-        from private arcades they own; `developer` and `moderator` callers may
+        Returns the user's edits in reverse chronological order. Guests and restricted
+        accounts receive only arcade and category summaries from public arcades.
+        Active users may additionally receive rows from private arcades they
+        created. `admin` and `moderator` callers may
         audit private rows. The endpoint never exposes flags, visits, or legacy
         tickets; those remain activity aggregates rather than changelog rows.
         Authenticated user accounts receive revision detail only for rows allowed
@@ -5458,7 +5530,7 @@ paths:
             enum: [basic, game, hour, sns, gtk, photo, memo]
         - name: bot
           in: query
-          description: The authenticated owner or a developer may filter the target account by all bots (all) or a key owned by that target, including revoked keys. Names remain owner-only. Applied before pagination.
+          description: The authenticated owner or an admin may filter the target account by all bots (all) or a key owned by that target, including revoked keys. Names remain owner-only. Applied before pagination.
           schema: {type: string}
       responses:
         '200':
@@ -5477,7 +5549,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '403':
-          description: Bot history filtering requires the authenticated owner or a developer.
+          description: Bot history filtering requires the authenticated owner or an admin.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -5670,7 +5742,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Current supporter XP ledger timeline.
+          description: Current supporter XP ledger timeline. Photo submissions include the related arcade and preserve each recorded XP delta.
           content:
             application/json:
               schema:
@@ -5681,6 +5753,7 @@ paths:
                 qualified: true
                 threshold: 300
                 can_request: true
+                closed: false
                 entries:
                   - id: log_124
                     kind: xp:attendance:service:2026-04-30
@@ -5752,6 +5825,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: Founding applications are closed.
         '502':
           description: Failed to create supporter request.
           content:
@@ -5762,7 +5837,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: /arcade/hour
-      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or a developer/moderator.
+      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or an admin/moderator.
       security:
         - bearerAuth: []
       requestBody:
@@ -5835,7 +5910,7 @@ paths:
     get:
       tags: [Arcade Mutations]
       summary: /arcade/photo/atoms
-      description: Lists photo atoms through the custom API. Use each `file_url` for file delivery. Public arcades are available to active contributors; private drafts require creator or developer/moderator access.
+      description: Lists photo atoms through the custom API. Use each `file_url` for file delivery. Public arcades are available to active contributors; private drafts require creator or admin/moderator access.
       security:
         - bearerAuth: []
       parameters:
@@ -5863,7 +5938,7 @@ paths:
     delete:
       tags: [Arcade Mutations]
       summary: /arcade/photo/atom
-      description: Deletes a pending photo atom only for its uploader or developer/moderator. Published atoms are immutable and return `409`.
+      description: Deletes a pending photo atom only for its uploader or admin/moderator. Published atoms are immutable and return `409`.
       security:
         - bearerAuth: []
       parameters:
@@ -5901,7 +5976,7 @@ paths:
     post:
       tags: [Arcade Mutations]
       summary: /arcade/photo/upload
-      description: Uploads pending photo atoms. Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+      description: Uploads pending photo atoms. Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       security:
         - bearerAuth: []
       requestBody:
@@ -6044,7 +6119,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: /arcade/photo
-      description: Pending atoms receive 4 XP each for campaign targets (double the normal 2 XP) when first published, up to 20 XP per campaign target or 10 XP per other public arcade in a rolling seven-day window. Uploading alone, reordering, removing, or reusing a previously published atom awards no XP. Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+      description: Pending atoms receive 4 XP each for campaign targets (double the normal 2 XP) when first published, up to 20 XP per campaign target or 10 XP per other public arcade in a rolling seven-day window. Uploading alone, reordering, removing, or reusing a previously published atom awards no XP. Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       security:
         - bearerAuth: []
       requestBody:
@@ -6301,7 +6376,7 @@ paths:
       tags: [Moderator]
       summary: /arcade/games
       description: &gameToolsAccessDescription |
-        Requires an authenticated user with `developer` or `moderator` access, or a `supporter` or `founding_supporter` role at level 30 or above.
+        Requires an authenticated user with `admin` or `moderator` access, or active supporter benefits at level 30 or above.
       security:
         - bearerAuth: []
       parameters:
@@ -6389,7 +6464,7 @@ paths:
     get:
       tags: [Arcades]
       summary: Localized game/version/cabinet catalog
-      description: Omits historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only explicitly supported cabinets for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
+      description: Omits archived rows and historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only active, explicitly supported cabinets of the same series for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
       parameters:
         - name: locale
           in: query
@@ -6449,7 +6524,7 @@ paths:
     get:
       tags: [Moderator]
       summary: Read protected game catalog management data
-      description: Active developer or moderator, or an active supporter or founding supporter at level 30 or above. Historical version aliases (non-empty alias_of) are omitted from the versions list without deleting their records or historical references. Cabinets are ordered by the earliest release date among active compatible versions, newest first.
+      description: Active admin or moderator, or active supporter benefits at level 30 or above. Historical version aliases (non-empty alias_of) are omitted from the versions list without deleting their records or historical references. Cabinets are ordered by the earliest release date among active compatible versions, newest first.
       security:
         - bearerAuth: []
       parameters:
@@ -6459,9 +6534,17 @@ paths:
           schema:
             type: string
             enum: [en-US, ko-KR, ja-JP]
+        - name: entity
+          in: query
+          description: Supply together with id for blocking_references counts.
+          schema: {type: string, enum: [series, version, cabinet, compatibility, manufacturer]}
+        - name: id
+          in: query
+          description: Catalog item to check for archive dependencies.
+          schema: {type: string}
       responses:
         '200':
-          description: Full catalog management view.
+          description: Full catalog management view. Counts include current installations at private and closed arcades and non-ended campaigns within the selected version and cabinet scope.
           content:
             application/json:
               schema:
@@ -6470,6 +6553,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Create a catalog item
+      description: A new compatibility requires an active non-alias version and active cabinet in the same active series.
       security:
         - bearerAuth: []
       requestBody:
@@ -6508,6 +6592,7 @@ paths:
     delete:
       tags: [Moderator]
       summary: Archive a catalog item
+      description: Current installations include private and closed venues. Earlier batches are ignored. Non-ended campaigns with all cabinets cover their own series only.
       security:
         - bearerAuth: []
       requestBody:
@@ -6528,6 +6613,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Restore an archived catalog item
+      description: Restoring a compatibility requires an active non-alias version and active cabinet in the same active series.
       security:
         - bearerAuth: []
       requestBody:
@@ -6547,7 +6633,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Atomically replace a version's compatible cabinet set
-      description: Reconciles creates, restores, and archives in one transaction. The expected active revisions reject stale checklist submissions.
+      description: Reconciles creates, restores, and archives in one transaction for an active, non-alias version in an active series. The expected active revisions reject stale checklist submissions.
       security:
         - bearerAuth: []
       requestBody:
@@ -6563,7 +6649,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GameCatalogCompatibilityMutationResponse'
-        '409': { description: Stale checklist, incompatible cabinet, or a link referenced by active data. }
+        '409': { description: "Stale checklist, incompatible cabinet, or a link referenced by active data." }
   /moderation/game/catalog/changes:
     get:
       tags: [Moderator]
@@ -6641,7 +6727,7 @@ paths:
     get:
       tags: [Support]
       summary: /support_feedback
-      description: Strict support review queue. Requires an active `developer` or `moderator`; supporter tags are insufficient.
+      description: Strict support review queue. Requires an active `admin` or `moderator`; supporter benefits are insufficient.
       security:
         - bearerAuth: []
       parameters:
@@ -6667,7 +6753,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: Active developer or moderator access required.
+          description: Active admin or moderator access required.
           content:
             application/json:
               schema:
@@ -6726,7 +6812,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '401': {description: LOGIN_REQUIRED for a scoped inquiry requiring sign-in, or inactive account.}
+        '401': {description: "LOGIN_REQUIRED for a scoped inquiry requiring sign-in, or inactive account."}
         '404': {description: Missing or inaccessible arcade.}
         '409': {description: INQUIRY_DISABLED for OFF or unconfigured official arcades; INQUIRY_EXTERNAL for official arcades using external contact.}
         '413':
@@ -6744,7 +6830,7 @@ paths:
     put:
       tags: [Support]
       summary: Review a support feedback record
-      description: Strict support review queue. Requires an active developer or moderator.
+      description: Strict support review queue. Requires an active admin or moderator.
       security:
         - bearerAuth: []
       requestBody:
@@ -6775,7 +6861,7 @@ paths:
                   photos: {type: array, items: {type: string}}
         '400': {description: Validation failed.}
         '401': {description: Missing or invalid user token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '404': {description: Support feedback was not found.}
         '502':
           description: Update failure.
@@ -6944,7 +7030,7 @@ paths:
   /moderation/supporter/requests:
     get:
       tags: [Support]
-      summary: List supporter applications (active developer or moderator only)
+      summary: List supporter applications (active admin or moderator only)
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -6959,7 +7045,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/SupporterReviewRequest'}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
   /moderation/supporter/request:
     get:
       tags: [Support]
@@ -6977,12 +7063,12 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SupporterReviewDetail'}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
         '404': {description: Application or applicant not found}
     put:
       tags: [Support]
       summary: Approve or reject a pending supporter application
-      description: Approval atomically appends founding_supporter to user.tags without removing existing tags. Rejection does not change tags. Already decided applications return 409.
+      description: Approval records a founding_supporter award and the decision atomically. Rejection leaves grants unchanged. Revoked awards cannot be reissued through review.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -7003,10 +7089,11 @@ paths:
               schema: {$ref: '#/components/schemas/SupporterReviewRequest'}
         '400': {description: Invalid input}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
         '404': {description: Application not found}
-        '409': {description: Already reviewed or applicant withdrawn or missing}
-        '502': {description: Save failed; application and tags are both unchanged}
+        '409': {description: Already reviewed or applicant withdrawn or missing or award revoked}
+        '410': {description: Founding approvals are closed}
+        '502': {description: Save failed. Application and award are both unchanged.}
   /moderation/arcade/requests:
     get:
       tags: [Support]
@@ -7024,7 +7111,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/ArcadeModerationRequest'}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
   /moderation/arcade/request:
     put:
       tags: [Support]
@@ -7043,13 +7130,13 @@ paths:
               schema: {$ref: '#/components/schemas/ArcadeModerationRequest'}
         '400': {description: Invalid input}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
         '404': {description: Request not found}
         '409': {description: Already resolved}
   /moderation/arcade/status:
     get:
       tags: [Arcade]
-      summary: Read arcade admin settings (staff, or notice managers for this arcade)
+      summary: Read status for staff or eligible notice managers of an open public arcade
       security: [{bearerAuth: []}]
       parameters:
         - name: arcade
@@ -7075,7 +7162,7 @@ paths:
         '404': {description: Arcade not found}
     put:
       tags: [Arcade]
-      summary: Set arcade admin settings (staff, or notice managers for this arcade; no XP)
+      summary: Change status flags on open public arcades. Only staff may edit country or timezone and manage private or closed arcades.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -7134,7 +7221,7 @@ paths:
                     items: {$ref: '#/components/schemas/ArcadeArea'}
         '400': {description: Unknown status}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
         '503': {description: Admin-area catalog unavailable}
   /admin/arcade/area:
     put:
@@ -7160,16 +7247,16 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ArcadeArea'}
-        '400': {description: Invalid input, foreign city or admin-1}
+        '400': {description: "Invalid input, foreign city or admin-1"}
         '401': {description: Authentication required}
-        '403': {description: Active developer or moderator required}
+        '403': {description: Active admin or moderator required}
         '404': {description: Arcade not found}
         '503': {description: Admin-area catalog unavailable}
   /moderation/arcade/edit-reports:
     get:
       tags: [Moderator]
       summary: /moderation/arcade/edit-reports
-      description: Strict manual review queue. Requires `developer` or `moderator`; supporter tags are insufficient.
+      description: Strict manual review queue. Requires `admin` or `moderator`; supporter benefits are insufficient.
       security:
         - bearerAuth: []
       parameters:
@@ -7195,7 +7282,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
         '403':
-          description: Developer or moderator access required.
+          description: Admin or moderator access required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -7228,7 +7315,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PocketBaseAuthError'}
         '403':
-          description: Developer or moderator access required.
+          description: Admin or moderator access required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -7275,7 +7362,7 @@ paths:
                         updated: {type: string}
                   total: {type: integer}
         '401': {description: Missing or invalid bearer token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '502': {description: Lookup failed.}
   /moderation/user/report:
     put:
@@ -7310,7 +7397,7 @@ paths:
                   updated: {type: string}
         '400': {description: Validation failed.}
         '401': {description: Missing or invalid bearer token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '404': {description: User report not found.}
         '502': {description: Update failed.}
   /moderation/user/bans:
@@ -7343,7 +7430,7 @@ paths:
                         updated: {type: string}
                   total: {type: integer}
         '401': {description: Missing or invalid bearer token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '502': {description: Lookup failed.}
   /moderation/user/ban:
     post:
@@ -7380,7 +7467,7 @@ paths:
                   updated: {type: string}
         '400': {description: Validation failed.}
         '401': {description: Missing or invalid bearer token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '404': {description: User not found.}
         '502': {description: Save failed.}
     delete:
@@ -7405,13 +7492,16 @@ paths:
                   deleted: {type: boolean}
         '400': {description: Validation failed.}
         '401': {description: Missing or invalid bearer token.}
-        '403': {description: Developer or moderator access required.}
+        '403': {description: Admin or moderator access required.}
         '404': {description: Ban not found.}
         '502': {description: Delete failed.}
   /arcade/notice:
     get:
       tags: [Arcades]
       summary: /arcade/notice
+      security:
+        - bearerAuth: []
+        - {}
       parameters:
         - name: arcade
           in: query
@@ -7447,7 +7537,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Requires `developer`, `moderator`, or `arcade_owner` in `tag` or `tags`, or a `supporter`/`founding_supporter` at level 30 or above. Developers and moderators may create on any arcade. Official accounts may create only on their own `owns` arcades. Level-30+ supporters may create unless another official account manages the target through `owns`. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may post on any arcade. Current official owners may post on their assigned arcade. Users with active supporter benefits at level 30 or above may post if no official account manages the target. Private drafts additionally require the draft creator or staff.
       security:
         - bearerAuth: []
       x-upload-limits: {maxPhotos: 3, maxPhotoBytes: 5242880, maxBodyBytes: 16777216}
@@ -7518,7 +7608,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Developers and moderators may update every notice. Official account authors may update their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may update their own notices. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may update every notice. Official account authors may update their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may update their own notices. Private drafts additionally require the draft creator or an admin/moderator.
       security:
         - bearerAuth: []
       x-upload-limits: {maxPhotos: 3, maxPhotoBytes: 5242880, maxBodyBytes: 16777216}
@@ -7556,7 +7646,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: The caller lacks the required notice author role and level, or is neither the notice author nor a developer or moderator.
+          description: The caller lacks the required notice author role and level, or is neither the notice author nor an admin or moderator.
           content:
             application/json:
               schema:
@@ -7589,7 +7679,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Developers and moderators may delete every notice. Official account authors may delete their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may delete their own notices. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may delete every notice. Official account authors may delete their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may delete their own notices. Private drafts additionally require the draft creator or an admin/moderator.
       security:
         - bearerAuth: []
       requestBody:
@@ -7624,7 +7714,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: The caller lacks the required notice author role and level, or is neither the notice author nor a developer or moderator.
+          description: The caller lacks the required notice author role and level, or is neither the notice author nor an admin or moderator.
           content:
             application/json:
               schema:
@@ -7645,7 +7735,7 @@ paths:
     post:
       tags: [Support]
       summary: /arcade/rollback
-      description: Applies an immediate rollback. With `report=true`, it atomically creates a `rollback_report` linked to the cited changelog; it never auto-bans the cited editor. Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+      description: Applies an immediate rollback. With `report=true`, it atomically creates a `rollback_report` linked to the cited changelog; it never auto-bans the cited editor. Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       security:
         - bearerAuth: []
       requestBody:
@@ -7691,7 +7781,7 @@ paths:
       tags: [Moderator]
       summary: /arcade/game/bulk_version
       description: |
-        Requires an authenticated user with `developer` or `moderator` access. The selected stable game entries may span multiple arcades. Each affected arcade receives an immutable game-state batch and its own `changed=game` changelog row. This administrative version swap records only the resulting game-state change.
+        Requires an authenticated user with `admin` or `moderator` access. The selected stable game entries may span multiple arcades. Each affected arcade receives an immutable game-state batch and its own `changed=game` changelog row. The destination must be an active non-alias version in the same active series, with active compatibility for every known cabinet. Historical source versions may be replaced.
       security:
         - bearerAuth: []
       requestBody:
@@ -7719,7 +7809,7 @@ paths:
                     type: string
                     description: Always `game`.
         '400':
-          description: Invalid JSON or validation failure.
+          description: Invalid request, inactive selection, or source version mismatch. The entire selection is rejected across all arcades.
           content:
             application/json:
               schema:
@@ -7731,7 +7821,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: Developer or moderator access required.
+          description: Admin or moderator access required.
           content:
             application/json:
               schema:
@@ -7746,7 +7836,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: /arcade/basic
-      description: Active authenticated users may edit public arcades without a level threshold; private drafts require the creator or a developer/moderator. Location changes are limited by the editor's level below 10 (at most 1 km), 10-14 (at most 5 km), 15-29 (at most 10 km), and 30 or above (any distance within the current country). Policy denials return a machine-readable code.
+      description: Active authenticated users may edit public arcades without a level threshold; private drafts require the creator or an admin/moderator. Location changes are limited by the editor's level below 10 (at most 1 km), 10-14 (at most 5 km), 15-29 (at most 10 km), and 30 or above (any distance within the current country). Policy denials return a machine-readable code.
       security:
         - bearerAuth: []
       requestBody:
@@ -7790,6 +7880,12 @@ paths:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
           description: Withdrawn or banned user, or a location move denied by the level policy. Location policy codes are location_move_distance_exceeded, location_move_country_changed, and location_move_origin_missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The supplied base_basic_id is stale or the basic revision changed during the request. Reload before retrying.
           content:
             application/json:
               schema:
@@ -7970,7 +8066,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: /arcade/gtk
-      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or a developer/moderator.
+      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or an admin/moderator.
       security:
         - bearerAuth: []
       requestBody:
@@ -8024,7 +8120,7 @@ paths:
       description: |
         Creates a new `arcade_sns` molecule and writes the atoms under it.
         The success response returns the same expanded SNS shape used by `GET /arcade?expand=sns`.
-        Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+        Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       security:
         - bearerAuth: []
       requestBody:
@@ -8080,16 +8176,22 @@ paths:
         updates only `arcade.game_v2`. All three arrays are required. `modify`
         objects are complete replacements, not partial patches. Existing item ids
         are durable entries; a deleted entry may be reused when the same arcade,
-        series, and verified cabinet match historical state. Cabinet ids must be
+        series, and verified cabinet match historical state. An explicit
+        add[].restore_id reserves an inactive entry of this arcade and series
+        before automatic matches, including for an unverified cabinet.
+        remove_reasons annotates removed entries in the changelog. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
-        Fields and catalog references are validated only for submitted add/modify
-        items; untouched revisions are preserved. The resulting list still requires
+        New selections require an active series, active non-alias version and,
+        for a known cabinet, an active matching cabinet and compatibility link.
+        A submitted unchanged pair may retain archived or aliased records if
+        the references still exist. Untouched revisions are preserved.
+        The resulting list still requires
         unique entry ids and version/cabinet pairs. Public game edits use a rolling
         seven-day distinct-entry XP window with target `min(10, 2*n)`;
         private edits do not award normal edit XP, and administrative bulk
         updates do not award it either.
-        Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+        Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       security:
         - bearerAuth: []
       requestBody:
@@ -8100,7 +8202,7 @@ paths:
               $ref: '#/components/schemas/UpdateArcadeGameRequest'
       responses:
         '200':
-          description: Game relation updated.
+          description: Game relation updated with the expanded saved items.
           content:
             application/json:
               schema:
@@ -8135,7 +8237,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '502':
-          description: Transaction failure.
+          description: A write or response expansion failed. The game revision, history and XP were rolled back.
           content:
             application/json:
               schema:
@@ -8144,7 +8246,7 @@ paths:
     get:
       tags: [Arcade Mutations]
       summary: GET /arcade/report-settings
-      description: Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE).
+      description: Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade.
       security: [{bearerAuth: []}]
       parameters:
         - in: query
@@ -8166,7 +8268,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: PUT /arcade/report-settings
-      description: Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE).
+      description: Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade. The request body limit is 64 KiB.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -8268,7 +8370,7 @@ paths:
                   items: {type: string, format: binary}
                   description: Images (content-sniffed, matching initial inquiry uploads); at most 15,000,000 bytes per file. Text or at least one photo is required.
       responses:
-        '201': {description: Persisted reply with server-derived author, staff/official role, and photos filename array. Reply photo bytes require the private thread/photo endpoint.}
+        '201': {description: "Persisted reply with server-derived author, staff/official role, and photos filename array. Reply photo bytes require the private thread/photo endpoint."}
         '400': {description: Invalid reply}
         '401': {description: Authentication required}
         '404': {description: Missing or inaccessible inquiry}
@@ -8314,7 +8416,7 @@ paths:
       security: [{bearerAuth: []}, {nativeSession: []}]
       parameters:
         - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: "Language for community titles and messages including group counts, announcement copy and audience filter, message team names and photo-only previews."}
-        - {name: before, in: query, schema: {type: string}, description: Last notification id from the previous page.}
+        - {name: before, in: query, schema: {type: string}, description: ID of the last entry on the previous page. A missing or foreign cursor returns an empty page and the current account's unread count.}
       responses:
         '200':
           description: "Inbox page and unread count. Message events are grouped by conversation before pagination; the latest received message represents each conversation and contributes at most one unread notification. Title identifies the sending user or acting arcade/team; message contains a plain-text preview up to 160 Unicode characters plus an ellipsis, or a localized photo label."
@@ -8359,11 +8461,12 @@ paths:
                 id: {type: string}
                 all: {type: boolean}
       responses:
-        '200': {description: 'Own notifications marked read. A message notification acknowledges earlier events in that conversation through its message sequence only; newer arrivals remain unread. Community group reads acknowledge only events through the selected event; newer arrivals remain unread. A foreign id cannot modify another account.'}
+        '200': {description: 'Own notifications marked read. A message notification acknowledges earlier events in that conversation through its message sequence only; newer arrivals remain unread. Community group reads acknowledge only events through the selected event; newer arrivals remain unread. A foreign id cannot modify another account. A changed inbox receives one notifications.changed event after commit. No change sends no event.'}
         '400': {description: Notification id or all=true required.}
         '401': {description: Authentication required.}
         '403': {description: Active account required.}
         '413': {description: Request exceeds 4 KiB.}
+        '500': {description: Could not persist the read state.}
   /user/notifications/device:
     post:
       summary: Read whether the current account registered this device
@@ -8446,7 +8549,7 @@ paths:
                 endpoint: {type: string, maxLength: 2048}
                 locale: {type: string, enum: [ko, en, ja]}
       responses:
-        '200': {description: Existing-device enabled status. Never registers, enables or transfers an endpoint.}
+        '200': {description: "Existing-device enabled status. Never registers, enables or transfers an endpoint."}
         '400': {description: Invalid endpoint or locale}
         '401': {description: Authentication required}
   /user/notifications/test:
@@ -8534,7 +8637,7 @@ paths:
     put:
       tags: [Arcade Mutations]
       summary: PUT /arcade/report-subscription
-      description: "Compatibility entry that upserts one canonical device and enables its per-arcade preference. Credentials are not duplicated per arcade. Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE)."
+      description: "Compatibility entry that upserts one canonical device and enables its per-arcade preference. Credentials are not duplicated per arcade. Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE)."
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -8565,7 +8668,7 @@ paths:
     delete:
       tags: [Arcade Mutations]
       summary: DELETE /arcade/report-subscription
-      description: "Stores an explicit per-arcade opt-out and cancels pending report pushes for this arcade and device. The canonical device remains enabled for personal activity and other arcades. Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE)."
+      description: "Stores an explicit per-arcade opt-out and cancels pending report pushes for this arcade and device. The canonical device remains enabled for personal activity and other arcades. Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE)."
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -8596,7 +8699,7 @@ paths:
     post:
       tags: [Arcade Mutations]
       summary: /arcade/flag
-      description: Private drafts require the creator or a developer/moderator. Public arcades have no editor level threshold. Accepts at most 3 images, 15000000 bytes each, within a 46048576-byte encoded request body.
+      description: Private drafts require the creator or an admin/moderator. Public arcades have no editor level threshold. Accepts at most 3 images, 15000000 bytes each, within a 46048576-byte encoded request body.
       security:
         - bearerAuth: []
       requestBody:
@@ -8711,7 +8814,7 @@ paths:
     post:
       tags: [Arcade Mutations]
       summary: /arcade/flag/reaction
-      description: Private drafts require the creator or a developer/moderator. Public arcades have no editor level threshold. A fixed reaction by a developer, moderator, or the official owner assigned to this arcade resolves immediately regardless of level; other users retain resolution voting.
+      description: Private drafts require the creator or an admin/moderator. Public arcades have no editor level threshold. A fixed reaction by an admin, moderator, or the official owner assigned to this arcade resolves immediately regardless of level; other users retain resolution voting.
       security:
         - bearerAuth: []
       requestBody:
@@ -8773,7 +8876,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Create an ordinary test account and profile
-      description: Active developer or moderator only. Does not change collection-wide password authentication or verify email.
+      description: Active admin or moderator only. Does not change collection-wide password authentication or verify email.
       security:
         - bearerAuth: []
       requestBody:
@@ -8806,7 +8909,7 @@ paths:
         '401':
           description: Authentication required.
         '403':
-          description: Active developer or moderator required.
+          description: Active admin or moderator required.
         '409':
           description: Email or case-insensitive username exists (code duplicate_identity).
         '413':
@@ -8817,7 +8920,7 @@ paths:
     post:
       tags: [Moderator]
       summary: Create an official arcade account and linked profile
-      description: Active developer, moderator, or designer only. Atomically sets arcade_owner and owns for an existing public arcade. Does not verify email or replace the caller session.
+      description: Active admin, moderator, or designer only. Atomically creates the account and owner membership for an existing public arcade. Does not verify email or replace the caller session.
       security:
         - bearerAuth: []
       requestBody:
@@ -8852,7 +8955,7 @@ paths:
         '401':
           description: Authentication required.
         '403':
-          description: Active developer, moderator, or designer required.
+          description: Active admin, moderator, or designer required.
         '404':
           description: Public arcade not found (code arcade_not_found).
         '409':
@@ -9053,7 +9156,7 @@ paths:
                   level: {type: integer}
                   xp_feedback: {$ref: '#/components/schemas/XpFeedback'}
         '400': {description: Invalid coordinates or GPS accuracy greater than 150 m.}
-        '403': {description: Inactive user, ineligible arcade, outside the account’s visit radius, or a deployment-provided visit policy restriction.}
+        '403': {description: "Inactive user, ineligible arcade, outside the account’s visit radius, or a deployment-provided visit policy restriction."}
         '409': {description: Missing arcade coordinates or timezone.}
   /subway/map:
     get:
@@ -9184,7 +9287,7 @@ paths:
           required: true
           schema: {type: string, enum: [lightSVG, darkSVG, image, file]}
       responses:
-        '200': {description: The requested SVG, image, or PDF bytes.}
+        '200': {description: "The requested SVG, image, or PDF bytes."}
         '400': {description: Missing id or unsupported field.}
         '404': {description: Map or requested file was not found.}
   /campaign:
@@ -9475,7 +9578,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '409':
-          description: Campaign is inactive, target is outside scope, or game state is no longer eligible.
+          description: Campaign is inactive, target is outside scope, or the game state or target version and cabinet combination is no longer eligible.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -9587,7 +9690,7 @@ paths:
     put:
       tags: [Users]
       summary: /user/countries
-      description: Replaces the authenticated user's ordered profile country list and display mode. Empty is allowed. Accounts below level 15 may select zero or one country; accounts at level 15 or above may select up to three. Supporter and staff tags do not change this limit.
+      description: Replaces the authenticated user's ordered profile country list and display mode. Empty is allowed. Accounts below level 15 may select zero or one country; accounts at level 15 or above may select up to three. Supporter benefits and staff assignments do not change this limit.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -9614,7 +9717,7 @@ paths:
     put:
       tags: [Users]
       summary: Change the authenticated official arcade account email or password
-      description: Active arcade_owner accounts only. Requires the exact current password and at least one changed credential. Revokes every existing session on success; email changes clear email verification and visibility. Does not change username, roles, ownership, or arcade content.
+      description: Active accounts owning an existing arcade only. Requires the exact current password and at least one changed credential. Revokes every existing session on success; email changes clear email verification and visibility. Does not change username, roles, ownership, or arcade content.
       security:
         - bearerAuth: []
       requestBody:
@@ -9648,7 +9751,7 @@ paths:
     post:
       tags: [Users]
       summary: /user/withdraw
-      description: Official arcade accounts require their exact current password even when an OAuth provider is linked. Successful official withdrawal removes arcade_owner and clears owns so the arcade is no longer officially managed by the withdrawn account.
+      description: Official arcade accounts require their exact current password even when an OAuth provider is linked. Withdrawal revokes staff and owner assignments in the same transaction.
       security:
         - bearerAuth: []
       requestBody:
@@ -9779,7 +9882,7 @@ paths:
     get:
       tags: [User]
       summary: Owner or shared passport
-      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active developers and moderators receive full visit dates. No shared caching or raw verification metadata.
+      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active admins and moderators receive full visit dates. No shared caching or raw verification metadata.
       security: [{bearerAuth: []}, {}]
       parameters:
         - in: query
@@ -9798,13 +9901,13 @@ paths:
         '400': {description: Invalid filter or pagination.}
         '401': {description: Missing or invalid authentication.}
         '403': {description: Inactive account.}
-        '404': {description: Private, missing or withdrawn target profile.}
+        '404': {description: "Private, missing or withdrawn target profile."}
         '502': {description: Failed to load passport.}
   /user/passport/stamps:
     get:
       tags: [User]
       summary: Owner or shared passport
-      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active developers and moderators receive full visit dates. No shared caching or raw verification metadata.
+      description: Current public venues including closed ones. Omit user for authenticated owner. An explicit user ID allows anonymous access only when the owner answered public (visit dates and visit order included); pending, private and withdrawn profiles return 404, except that active admins and moderators receive full visit dates. No shared caching or raw verification metadata.
       security: [{bearerAuth: []}, {}]
       parameters:
         - in: query
@@ -9838,14 +9941,14 @@ paths:
         '400': {description: Invalid filter or pagination.}
         '401': {description: Missing or invalid authentication.}
         '403': {description: Inactive account.}
-        '404': {description: Private, missing or withdrawn target profile.}
+        '404': {description: "Private, missing or withdrawn target profile."}
         '502': {description: Failed to load passport.}
 
   /user/arcade-inquiry-onboarding:
     get:
       tags: [Users, Arcade]
       summary: List current official owner's inquiry settings
-      description: Active authenticated users only; reloads current exact arcade_owner role and owns relations. All currently owned arcades are returned, including configured arcades, including scoped private names. Staff-only and ordinary accounts receive empty items. Missing arcade relations are skipped; missing basic relations yield an empty name. Private no-store response.
+      description: Active authenticated users only; loads current owner memberships. All currently owned arcades are returned, including configured arcades, including scoped private names. Staff-only and ordinary accounts receive empty items. Missing arcade relations are skipped; missing basic relations yield an empty name. Private no-store response.
       security:
         - bearerAuth: []
       responses:
@@ -9881,7 +9984,7 @@ paths:
     put:
       tags: [Arcade]
       summary: Configure arcade inquiry destination
-      description: Current official owners assigned to this arcade and strict developer/moderator accounts only. Independent of fault-report settings. External mode requires an HTTP(S) URL or phone. Missing/invalid saved mode defaults to disabled with configured false. Explicit modes return derived configured true; client configured is ignored and never persisted. Disabled requires no contact. Existing conversations remain readable and replyable. No XP or arcade changelog.
+      description: Current official owners assigned to this arcade and strict admin/moderator accounts only. Independent of fault-report settings. External mode requires an HTTP(S) URL or phone. Missing/invalid saved mode defaults to disabled with configured false. Explicit modes return derived configured true; client configured is ignored and never persisted. Disabled requires no contact. Existing conversations remain readable and replyable. No XP or arcade changelog.
       security:
         - bearerAuth: []
       requestBody:
@@ -9987,13 +10090,13 @@ paths:
       summary: "Read DM receive preference"
       description: "Active user only. Current conversation permissions are checked on every request. Responses are private, no-store."
       security: [{"bearerAuth": []}]
-      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"receive": {"type": "string", "enum": ["everyone", "nobody"]}}, "required": ["receive"]}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
+      responses: {"500": {"description": "DM settings storage failed."}, "200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"receive": {"type": "string", "enum": ["everyone", "nobody"]}}, "required": ["receive"]}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
     put:
       tags: ["Messaging"]
       summary: "Set DM receive preference"
-      description: "Active user only. Current conversation permissions are checked on every request. Responses are private, no-store."
+      description: "Defaults to everyone. A change resyncs this account and existing DM peers after commit. Repeating the effective value does not send an event."
       security: [{"bearerAuth": []}]
-      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"receive": {"type": "string", "enum": ["everyone", "nobody"]}}, "required": ["receive"]}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
+      responses: {"500": {"description": "DM settings storage failed."}, "200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"receive": {"type": "string", "enum": ["everyone", "nobody"]}}, "required": ["receive"]}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
       requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"receive": {"type": "string", "enum": ["everyone", "nobody"]}}, "required": ["receive"]}}}}
 
   /user/messaging/blocks:
@@ -10002,22 +10105,22 @@ paths:
       summary: "List this user's blocked users"
       description: "Active user only. Current conversation permissions are checked on every request. Responses are private, no-store."
       security: [{"bearerAuth": []}]
-      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/MessagingParty"}}}}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
+      responses: {"500": {"description": "DM settings storage failed."}, "200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/MessagingParty"}}}}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
 
   /user/messaging/blocks/{userId}:
     put:
       tags: ["Messaging"]
       summary: "Block or unblock personal DM"
-      description: "Either side's block prevents new DM messages in both directions. Existing history stays accessible. Does not affect arcade/team inquiries; limit 100 directed blocks."
+      description: "Either side's block prevents new DM messages in both directions. Existing history stays accessible. Does not affect arcade/team inquiries. Limit 100 directed blocks. Repeating an existing state returns 204 without sending an event."
       security: [{"bearerAuth": []}]
-      responses: {"204": {"description": "Success"}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
+      responses: {"500": {"description": "DM settings storage failed."}, "204": {"description": "Success"}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
       parameters: [{"name": "userId", "in": "path", "required": true, "schema": {"type": "string"}}]
     delete:
       tags: ["Messaging"]
       summary: "Block or unblock personal DM"
-      description: "Either side's block prevents new DM messages in both directions. Existing history stays accessible. Does not affect arcade/team inquiries; limit 100 directed blocks."
+      description: "Either side's block prevents new DM messages in both directions. Existing history stays accessible. Does not affect arcade/team inquiries. Limit 100 directed blocks. Repeating an existing state returns 204 without sending an event."
       security: [{"bearerAuth": []}]
-      responses: {"204": {"description": "Success"}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
+      responses: {"500": {"description": "DM settings storage failed."}, "204": {"description": "Success"}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
       parameters: [{"name": "userId", "in": "path", "required": true, "schema": {"type": "string"}}]
 
   /user/messaging/recipients:
@@ -10043,7 +10146,7 @@ paths:
     get:
       tags: ["Messaging"]
       summary: "Subscribe to one authenticated shared event stream"
-      description: "SSE ready, conversation.changed {id,latestSequence,reason} (reason: message, created, status, read; read invalidates the DM counterpart summary), conversation.read {id,lastReadSequence} (reader account only), notifications.changed, resync, session.expired. No private message payload. Auth/account and conversation ACL rechecked before delivery. 15s heartbeat, 25-minute connection lifetime, 4 streams/user and 1024/process, queue32. Slow consumers receive resync then close. Reconnect must fetch database snapshots/deltas; Last-Event-ID has no durable replay contract."
+      description: "SSE ready, conversation.changed {id,latestSequence,reason} (reason: message, created, status, read; read invalidates the DM counterpart summary), conversation.read {id,lastReadSequence} (reader account only), notifications.changed, resync, session.expired. No private message payload. Auth/account and conversation ACL rechecked before delivery. 15s heartbeat, 25-minute connection lifetime, 4 streams/user and 1024/process, queue32. Slow consumers receive resync then close. A native session storage error closes the stream without sending session.expired. DM settings resyncs target affected accounts once per transaction. Reconnect must fetch database snapshots/deltas; Last-Event-ID has no durable replay contract."
       security: [{"bearerAuth": []}]
       responses: {"200": {"description": "private,no-store SSE with proxy buffering disabled.", "content": {"text/event-stream": {"schema": {"type": "string"}}}}, "400": {"description": "Invalid input."}, "401": {"description": "Authentication required."}, "403": {"description": "Restricted account or unavailable recipient."}, "404": {"description": "Missing or inaccessible conversation/message."}, "409": {"description": "Idempotency key conflicts with stored payload or inbox is unavailable."}, "413": {"description": "Upload exceeds limits."}, "429": {"description": "Rate or stream limit. Retry-After supplies delay in seconds."}}
 
@@ -10051,7 +10154,7 @@ paths:
     get:
       tags: ["Messaging"]
       summary: "List reported message snapshots"
-      description: "Current active developer/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
+      description: "Current active admin/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
       security: [{"bearerAuth": []}]
       parameters: [{"name": "cursor", "in": "query", "schema": {"type": "string"}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 20, "minimum": 1, "maximum": 50}}]
       responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/MessagingReport"}}, "nextCursor": {"type": "string", "nullable": true}}}}}}, "400": {"description": "Invalid cursor or limit."}, "401": {"description": "Authentication required."}, "403": {"description": "Current active staff access required."}, "404": {"description": "Report or reported photo not found."}}
@@ -10060,7 +10163,7 @@ paths:
     get:
       tags: ["Messaging"]
       summary: "Read one reported message snapshot"
-      description: "Current active developer/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
+      description: "Current active admin/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
       security: [{"bearerAuth": []}]
       parameters: [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}]
       responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MessagingReport"}}}}, "400": {"description": "Invalid cursor or limit."}, "401": {"description": "Authentication required."}, "403": {"description": "Current active staff access required."}, "404": {"description": "Report or reported photo not found."}}
@@ -10069,7 +10172,7 @@ paths:
     get:
       tags: ["Messaging"]
       summary: "Read one photo included in a reported message snapshot"
-      description: "Current active developer/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
+      description: "Current active admin/moderator only. Access is limited to reported evidence; it grants no private DM history access. Photos are private and no-store."
       security: [{"bearerAuth": []}]
       parameters: [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "file", "in": "path", "required": true, "schema": {"type": "string"}}]
       responses: {"200": {"description": "Success", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}, "400": {"description": "Invalid cursor or limit."}, "401": {"description": "Authentication required."}, "403": {"description": "Current active staff access required."}, "404": {"description": "Report or reported photo not found."}}
@@ -10111,7 +10214,7 @@ paths:
       summary: Read an announcement story
       parameters:
         - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}}
-      description: Published content is public only when its selected audience includes the requested locale; mismatches return 404 with no fallback. Draft and archived content is visible only to developer or moderator accounts. Private no-store.
+      description: Published content is public only when its selected audience includes the requested locale; mismatches return 404 with no fallback. Draft and archived content is visible only to admin or moderator accounts. Private no-store.
       responses:
         '200': {description: Story metadata., content: {application/json: {schema: {$ref: '#/components/schemas/Announcement'}}}}
         '404': {description: Missing or inaccessible story.}
@@ -10123,7 +10226,7 @@ paths:
       summary: Read a story image through current publication visibility
       description: Raw file REST access is protected. This route verifies current story visibility and image membership, including after archive or draft removal. Unselected locale images remain private to active staff even when other languages are published. Private no-store.
       responses:
-        '200': {description: PNG, JPEG or WebP bytes.}
+        '200': {description: "PNG, JPEG or WebP bytes."}
         '404': {description: Missing or inaccessible image.}
   /announcements/{id}/view:
     parameters:
@@ -10146,7 +10249,7 @@ paths:
         '200': {description: 'Newest-created first, 20 items.', content: {application/json: {schema: {$ref: '#/components/schemas/AnnouncementPage'}}}}
         '400': {description: Invalid cursor.}
         '401': {description: Authentication required.}
-        '403': {description: Active developer or moderator required.}
+        '403': {description: Active admin or moderator required.}
     post:
       summary: Create an announcement draft
       description: No notification is created before publication. Maximum 12 actual PNG/JPEG/WebP images per locale, 5 MiB and 40 megapixels per image; total body 181 MiB. Images containing text are supplied separately for ko, en and ja; no translation is inferred.
@@ -10161,15 +10264,15 @@ paths:
               type: object
               required: [localizations]
               properties:
-                localizations: {type: string, description: JSON encoding of AnnouncementInput.localizations. Complete replacement map; ordered slides specify retained fileName or upload:N and alt text.}
+                localizations: {type: string, description: "JSON encoding of AnnouncementInput.localizations. Complete replacement map; ordered slides specify retained fileName or upload:N and alt text."}
                 images_ko: {type: array, maxItems: 12, items: {type: string, format: binary}}
                 images_en: {type: array, maxItems: 12, items: {type: string, format: binary}}
                 images_ja: {type: array, maxItems: 12, items: {type: string, format: binary}}
       responses:
         '201': {description: Draft saved., content: {application/json: {schema: {$ref: '#/components/schemas/Announcement'}}}}
-        '400': {description: Invalid metadata, foreign file reference, or invalid image.}
+        '400': {description: "Invalid metadata, foreign file reference, or invalid image."}
         '401': {description: Authentication required.}
-        '403': {description: Active developer or moderator required.}
+        '403': {description: Active admin or moderator required.}
         '413': {description: Image or total request exceeds byte limit.}
   /moderation/announcements/{id}:
     parameters:
@@ -10183,7 +10286,7 @@ paths:
         '200': {description: Draft saved., content: {application/json: {schema: {$ref: '#/components/schemas/Announcement'}}}}
         '400': {description: Invalid input.}
         '401': {description: Authentication required.}
-        '403': {description: Active developer or moderator required.}
+        '403': {description: Active admin or moderator required.}
         '404': {description: Missing story.}
         '409': {description: Archived story cannot be edited.}
         '413': {description: Image or total request exceeds byte limit.}
@@ -10213,7 +10316,7 @@ paths:
         '200': {description: Published story., content: {application/json: {schema: {$ref: '#/components/schemas/Announcement'}}}}
         '400': {description: Invalid selection or one or more selected variants are incomplete.}
         '401': {description: Authentication required.}
-        '403': {description: Active developer or moderator required.}
+        '403': {description: Active admin or moderator required.}
         '404': {description: Missing story.}
         '409': {description: Archived story cannot be republished or selected locales differ from the original publication.}
   /moderation/announcements/{id}/archive:
@@ -10226,7 +10329,7 @@ paths:
       responses:
         '200': {description: Archived story., content: {application/json: {schema: {$ref: '#/components/schemas/Announcement'}}}}
         '401': {description: Authentication required.}
-        '403': {description: Active developer or moderator required.}
+        '403': {description: Active admin or moderator required.}
         '404': {description: Missing story.}
 
   /bot/v1/arcade/analytics:
@@ -10242,8 +10345,8 @@ paths:
         when `page_views` exceeds 1000. These breakdowns remain available to privileged users.
         `direction_clicks`,
         `visit_verifications`, and `distinct_visitors` are omitted unless the bearer
-        user has both the `arcade_owner` tag and the arcade ID in `owns`, or has the
-        `developer` or `moderator` tag. The `createdBy` relation alone is insufficient.
+        user has a current owner membership for this arcade or an active
+        `admin` or `moderator` assignment. The `createdBy` relation alone is insufficient.
       parameters:
         - name: arcade
           in: query
@@ -10272,7 +10375,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcades]
       summary: /arcade/memo
-      description: Returns the current immutable memo revision. Public arcades are anonymously readable; private arcades require the creator or a developer/moderator bearer token.
+      description: Returns the current immutable memo revision. Public arcades are anonymously readable; private arcades require the creator or an admin/moderator bearer token.
       parameters:
         - name: arcade
           in: query
@@ -10382,7 +10485,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Requires `developer`, `moderator`, or `arcade_owner` in `tag` or `tags`, or a `supporter`/`founding_supporter` at level 30 or above. Developers and moderators may create on any arcade. Official accounts may create only on their own `owns` arcades. Level-30+ supporters may create unless another official account manages the target through `owns`. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may post on any arcade. Current official owners may post on their assigned arcade. Users with active supporter benefits at level 30 or above may post if no official account manages the target. Private drafts additionally require the draft creator or staff.
       x-upload-limits: {maxPhotos: 3, maxPhotoBytes: 5242880, maxBodyBytes: 16777216}
       requestBody:
         required: true
@@ -10453,7 +10556,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Developers and moderators may update every notice. Official account authors may update their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may update their own notices. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may update every notice. Official account authors may update their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may update their own notices. Private drafts additionally require the draft creator or an admin/moderator.
       x-upload-limits: {maxPhotos: 3, maxPhotoBytes: 5242880, maxBodyBytes: 16777216}
       requestBody:
         required: true
@@ -10489,7 +10592,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: The caller lacks the required notice author role and level, or is neither the notice author nor a developer or moderator.
+          description: The caller lacks the required notice author role and level, or is neither the notice author nor an admin or moderator.
           content:
             application/json:
               schema:
@@ -10524,7 +10627,7 @@ paths:
       tags: [Arcade Mutations]
       summary: /arcade/notice
       description: |
-        Developers and moderators may delete every notice. Official account authors may delete their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may delete their own notices. Private drafts additionally require the draft creator or a developer/moderator.
+        Admins and moderators may delete every notice. Official account authors may delete their own notices and authorless legacy notices belonging to their own arcade. Level-30+ supporter authors may delete their own notices. Private drafts additionally require the draft creator or an admin/moderator.
       requestBody:
         required: true
         content:
@@ -10557,7 +10660,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '403':
-          description: The caller lacks the required notice author role and level, or is neither the notice author nor a developer or moderator.
+          description: The caller lacks the required notice author role and level, or is neither the notice author nor an admin or moderator.
           content:
             application/json:
               schema:
@@ -10581,7 +10684,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: GET /arcade/report-settings
-      description: Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE).
+      description: Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade.
       parameters:
         - in: query
           name: arcade
@@ -10604,7 +10707,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: PUT /arcade/report-settings
-      description: Active developer/moderator may manage any arcade including private/closed arcades. Official accounts require arcade_owner and the arcade in owns. Subscription deletion only removes the caller's device even after ownership loss. Requests are limited to 16 KiB (4 KiB for DELETE).
+      description: Active admin/moderator may manage any arcade including private/closed arcades. Official accounts need a live owner membership for this arcade. The request body limit is 64 KiB.
       requestBody:
         required: true
         content:
@@ -10635,7 +10738,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade]
       summary: Configure arcade inquiry destination
-      description: Current official owners assigned to this arcade and strict developer/moderator accounts only. Independent of fault-report settings. External mode requires an HTTP(S) URL or phone. Missing/invalid saved mode defaults to disabled with configured false. Explicit modes return derived configured true; client configured is ignored and never persisted. Disabled requires no contact. Existing conversations remain readable and replyable. No XP or arcade changelog.
+      description: Current official owners assigned to this arcade and strict admin/moderator accounts only. Independent of fault-report settings. External mode requires an HTTP(S) URL or phone. Missing/invalid saved mode defaults to disabled with configured false. Explicit modes return derived configured true; client configured is ignored and never persisted. Disabled requires no contact. Existing conversations remain readable and replyable. No XP or arcade changelog.
       requestBody:
         required: true
         content:
@@ -10668,7 +10771,7 @@ paths:
         - botKeyAuth: []
       tags: [Users, Arcade]
       summary: List current official owner's inquiry settings
-      description: Active authenticated users only; reloads current exact arcade_owner role and owns relations. All currently owned arcades are returned, including configured arcades, including scoped private names. Staff-only and ordinary accounts receive empty items. Missing arcade relations are skipped; missing basic relations yield an empty name. Private no-store response.
+      description: Active authenticated users only; loads current owner memberships. All currently owned arcades are returned, including configured arcades, including scoped private names. Staff-only and ordinary accounts receive empty items. Missing arcade relations are skipped; missing basic relations yield an empty name. Private no-store response.
       responses:
         '200':
           description: Unconfigured currently owned arcades.
@@ -10705,7 +10808,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/flag/reaction
-      description: Private drafts require the creator or a developer/moderator. Public arcades have no editor level threshold. A fixed reaction by a developer, moderator, or the official owner assigned to this arcade resolves immediately regardless of level; other users retain resolution voting.
+      description: Private drafts require the creator or an admin/moderator. Public arcades have no editor level threshold. A fixed reaction by an admin, moderator, or the official owner assigned to this arcade resolves immediately regardless of level; other users retain resolution voting.
       requestBody:
         required: true
         content:
@@ -11012,7 +11115,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcades]
       summary: Localized game/version/cabinet catalog
-      description: Omits historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only explicitly supported cabinets for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
+      description: Omits archived rows and historical version aliases (non-empty alias_of) while retaining their records for historical game reads. Returns only active, explicitly supported cabinets of the same series for each version and distinct cabinets for each series. Cabinet arrays are ordered by the earliest release date among active compatible versions, newest first; undated cabinets follow, then name and ID break ties. An unverified cabinet is represented by `null` only in arcade game entries and mutations, never as a catalog item.
       parameters:
         - name: locale
           in: query
@@ -11238,7 +11341,7 @@ paths:
       summary: /arcade
       description: |
         Returns only a public arcade (open or closed) and relation ids by default.
-        Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or developer/moderator draft read.
+        Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or admin/moderator draft read.
         When `expand=game`, each `game.items[]` entry includes `version`, `series`, `updated`, and the editable game fields.
         Unauthenticated callers receive redacted sensitive data: `tag` is null, `location` and `updated` are empty strings, `price` retains only representative items with `hasHiddenPrices=true` and `accept=null`, and `expand=hour` returns only today's schedule for the arcade timezone.
       parameters:
@@ -11397,7 +11500,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcades]
       summary: /arcade/draft
-      description: Reads a private draft only for its creator or a `developer|moderator`. Public records are intentionally rejected; clients use `/arcade` for public reads.
+      description: Reads a private draft only for its creator or a `admin|moderator`. Public records are intentionally rejected; clients use `/arcade` for public reads.
       parameters:
         - name: id
           in: query
@@ -11449,7 +11552,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcades]
       summary: /arcade/changelog
-      description: Detailed changelog requires an active authenticated user, including for public open/closed arcades. Private history is available only to the creator or a developer/moderator.
+      description: Detailed changelog requires an active authenticated user, including for public open/closed arcades. Private history is available only to the creator or an admin/moderator.
       parameters:
         - name: arcade
           in: query
@@ -11617,7 +11720,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/photo/atoms
-      description: Lists photo atoms through the custom API. Use each `file_url` for file delivery. Public arcades are available to active contributors; private drafts require creator or developer/moderator access.
+      description: Lists photo atoms through the custom API. Use each `file_url` for file delivery. Public arcades are available to active contributors; private drafts require creator or admin/moderator access.
       parameters:
         - name: arcade
           in: query
@@ -11742,7 +11845,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/basic
-      description: Active authenticated users may edit public arcades without a level threshold; private drafts require the creator or a developer/moderator. Location changes are limited by the editor's level below 10 (at most 1 km), 10-14 (at most 5 km), 15-29 (at most 10 km), and 30 or above (any distance within the current country). Policy denials return a machine-readable code.
+      description: Active authenticated users may edit public arcades without a level threshold; private drafts require the creator or an admin/moderator. Location changes are limited by the editor's level below 10 (at most 1 km), 10-14 (at most 5 km), 15-29 (at most 10 km), and 30 or above (any distance within the current country). Policy denials return a machine-readable code.
       requestBody:
         required: true
         content:
@@ -11790,6 +11893,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The supplied base_basic_id is stale or the basic revision changed during the request. Reload before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '502':
           description: Load or persistence failure.
           content:
@@ -11809,7 +11918,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/hour
-      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or a developer/moderator.
+      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or an admin/moderator.
       requestBody:
         required: true
         content:
@@ -11880,7 +11989,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/gtk
-      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or a developer/moderator.
+      description: Active authenticated users may edit public arcades without a level threshold. Private drafts require the creator or an admin/moderator.
       requestBody:
         required: true
         content:
@@ -11932,7 +12041,7 @@ paths:
       description: |
         Creates a new `arcade_sns` molecule and writes the atoms under it.
         The success response returns the same expanded SNS shape used by `GET /arcade?expand=sns`.
-        Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+        Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       requestBody:
         required: true
         content:
@@ -11986,13 +12095,19 @@ paths:
         updates only `arcade.game_v2`. All three arrays are required. `modify`
         objects are complete replacements, not partial patches. Existing item ids
         are durable entries; a deleted entry may be reused when the same arcade,
-        series, and verified cabinet match historical state. Cabinet ids must be
+        series, and verified cabinet match historical state. An explicit
+        add[].restore_id reserves an inactive entry of this arcade and series
+        before automatic matches, including for an unverified cabinet.
+        remove_reasons annotates removed entries in the changelog. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
-        Fields and catalog references are validated only for submitted add/modify
-        items; untouched revisions are preserved. The resulting list still requires
+        New selections require an active series, active non-alias version and,
+        for a known cabinet, an active matching cabinet and compatibility link.
+        A submitted unchanged pair may retain archived or aliased records if
+        the references still exist. Untouched revisions are preserved.
+        The resulting list still requires
         unique entry ids and version/cabinet pairs. Bot game edits award no XP, including deferred draft rewards.
-        Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+        Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       requestBody:
         required: true
         content:
@@ -12003,7 +12118,7 @@ paths:
         '429':
           description: Bot key or client IP rate limit exceeded; Retry-After is returned for the per-key limit.
         '200':
-          description: Game relation updated.
+          description: Game relation updated with the expanded saved items.
           content:
             application/json:
               schema:
@@ -12038,7 +12153,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PocketBaseAuthError'
         '502':
-          description: Transaction failure.
+          description: A write or response expansion failed. The game revision, history and XP were rolled back.
           content:
             application/json:
               schema:
@@ -12050,7 +12165,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/photo
-      description: Bot-uploaded photo atoms award no XP, including when later applied through the website. Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+      description: Bot-uploaded photo atoms award no XP, including when later applied through the website. Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       requestBody:
         required: true
         content:
@@ -12098,7 +12213,7 @@ paths:
         - botKeyAuth: []
       tags: [Arcade Mutations]
       summary: /arcade/photo/upload
-      description: Uploads pending photo atoms. Private drafts require the creator or a developer/moderator; public arcades have no editor level threshold.
+      description: Uploads pending photo atoms. Private drafts require the creator or an admin/moderator; public arcades have no editor level threshold.
       requestBody:
         required: true
         content:
@@ -12208,7 +12323,7 @@ paths:
   /user/bot-keys:
     get:
       summary: List bot key metadata without secrets
-      description: Defaults to the current account. Only developers may inspect another account; foreign metadata omits bot names. Issuance and revocation remain owner-only.
+      description: Defaults to the current account. Only admins may inspect another account; foreign metadata omits bot names. Issuance and revocation remain owner-only.
       parameters:
         - {name: user, in: query, required: false, schema: {type: string}, description: Account ID to inspect.}
       security: [{bearerAuth: []}]
@@ -12228,7 +12343,7 @@ paths:
         '403': {description: Inactive account.}
     post:
       summary: Issue a bot key owned by the authenticated account
-      description: A completed active profile with arcade_owner, founding_supporter, supporter, designer, moderator or developer is required. At most five unrevoked keys. Keys have no automatic expiry, including keys issued under the former expiry policy. The secret is returned once and only its SHA-256 hash is stored.
+      description: Requires a completed active profile with an owner membership, active supporter benefits, designer or staff access. At most five unrevoked keys. Keys have no automatic expiry, including keys issued under the former expiry policy. The secret is returned once and only its SHA-256 hash is stored.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -12251,7 +12366,7 @@ paths:
                 properties:
                   key: {$ref: '#/components/schemas/BotKeyMetadata'}
                   token: {type: string, pattern: '^musecat_bot_[A-Za-z0-9_-]{43}$'}
-        '400': {description: Invalid input, incomplete profile or five active keys already exist.}
+        '400': {description: "Invalid input, incomplete profile or five active keys already exist."}
         '401': {description: Web session required.}
         '403': {description: Inactive account or eligible API role missing.}
   /user/bot-keys/{id}:
@@ -12261,7 +12376,7 @@ paths:
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
       responses:
-        '204': {description: Revoked, including repeat revocation. Future requests fail; accepted in-flight requests may finish. History is retained.}
+        '204': {description: "Revoked, including repeat revocation. Future requests fail; accepted in-flight requests may finish. History is retained."}
         '401': {description: Web session required.}
         '403': {description: Inactive account.}
         '404': {description: Key missing or owned by another account.}
@@ -12296,12 +12411,13 @@ paths:
         '401': {description: Invalid or expired credential.}
         '403': {description: Account is inactive or banned.}
         '413': {description: Request body exceeds 4096 bytes.}
+        '500': {description: Session processing failed. This does not indicate credential expiry.}
 
   /native/session/exchange:
     post:
       tags: [Users]
       summary: Native session exchange
-      description: Atomically redeem the authorization code with PKCE S256. Reject consumed, expired, or mismatched code. Routes are disabled unless native clients are configured. All responses use no-store; request limit is 4096 bytes.
+      description: Check account restrictions and redeem the authorization code with PKCE S256 in one transaction. Reject consumed, expired, or mismatched code. Routes are disabled unless native clients are configured. All responses use no-store; request limit is 4096 bytes.
       security: []
       requestBody:
         required: true
@@ -12326,12 +12442,13 @@ paths:
         '401': {description: Invalid or expired credential.}
         '403': {description: Account is inactive or banned.}
         '413': {description: Request body exceeds 4096 bytes.}
+        '500': {description: Session processing failed. This does not indicate credential expiry.}
 
   /native/session/refresh:
     post:
       tags: [Users]
       summary: Native session refresh
-      description: Rotate access and refresh credentials. Reuse of any consumed refresh credential revokes only its device family. Routes are disabled unless native clients are configured. All responses use no-store; request limit is 4096 bytes.
+      description: Check account restrictions and rotate access and refresh credentials in one transaction. Reuse of any consumed refresh credential revokes only its device family. Routes are disabled unless native clients are configured. All responses use no-store; request limit is 4096 bytes.
       security: []
       requestBody:
         required: true
@@ -12353,6 +12470,7 @@ paths:
         '401': {description: Invalid or expired credential.}
         '403': {description: Account is inactive or banned.}
         '413': {description: Request body exceeds 4096 bytes.}
+        '500': {description: Session processing failed. This does not indicate credential expiry.}
 
   /native/session/revoke:
     post:
@@ -12375,6 +12493,7 @@ paths:
         '401': {description: Invalid or expired credential.}
         '403': {description: Account is inactive or banned.}
         '413': {description: Request body exceeds 4096 bytes.}
+        '500': {description: Session processing failed. This does not indicate credential expiry.}
 
   /native/user/notifications/apns:
     get:
@@ -12400,7 +12519,7 @@ paths:
               examples:
                 unavailable: {value: {available: false}}
                 available: {value: {available: true, environment: sandbox, topic: app.musecat.native}}
-        '401': {description: Missing, invalid, expired or revoked Native session; Web credentials are not accepted.}
+        '401': {description: "Missing, invalid, expired or revoked Native session; Web credentials are not accepted."}
         '403': {description: Account is inactive or banned.}
         '404': {description: Native client allowlist is disabled.}
     put:
@@ -12491,7 +12610,7 @@ paths:
         '400': {description: Missing device.}
         '401': {description: Native session required.}
         '403': {description: Account is inactive or banned.}
-        '404': {description: Device not registered to the caller, or APNs is not configured.}
+        '404': {description: "Device not registered to the caller, or APNs is not configured."}
         '410': {description: APNs reported the token invalid; the device was removed.}
         '502': {description: APNs rejected the notification.}
 
@@ -12524,7 +12643,7 @@ paths:
         '400': {description: Missing arcade or device.}
         '401': {description: Native session required.}
         '403': {description: Arcade management access required.}
-        '404': {description: Arcade or device not found for the caller, or APNs is not configured.}
+        '404': {description: "Arcade or device not found for the caller, or APNs is not configured."}
 
   /native/arcade/apns-subscription:
     put:
@@ -12555,7 +12674,7 @@ paths:
         '400': {description: Missing arcade or device.}
         '401': {description: Native session required.}
         '403': {description: Arcade management access required.}
-        '404': {description: Arcade or device not found for the caller, or APNs is not configured.}
+        '404': {description: "Arcade or device not found for the caller, or APNs is not configured."}
     delete:
       tags: [Arcade Mutations]
       summary: Opt an APNs device out of an arcade's report pushes
@@ -12583,7 +12702,7 @@ paths:
                   ok: {type: boolean}
         '400': {description: Missing arcade or device.}
         '401': {description: Native session required.}
-        '404': {description: Device not found for the caller, or APNs is not configured.}
+        '404': {description: "Device not found for the caller, or APNs is not configured."}
 
   /native/user/me:
     get:
@@ -12594,7 +12713,7 @@ paths:
         - nativeSession: []
       responses:
         '200':
-          description: Full profile for the authenticated user.
+          description: Private no-store self profile. Only active accounts receive capabilities.
           content:
             application/json:
               schema:
@@ -12631,6 +12750,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '500': {description: Session lookup failed.}
         '502':
           description: Failed to build profile.
           content:
@@ -12651,7 +12771,7 @@ paths:
       tags: [OAuth delegation]
       summary: Discover Sign in with Musecat endpoints and RS256 profile
       responses:
-        '200': {description: OIDC discovery with issuer, authorization/token/userinfo endpoints, jwks_uri, pairwise subjects and RS256. Cache-Control no-store., content: {application/json: {schema: {type: object}}}}
+        '200': {description: "OIDC discovery with issuer, authorization/token/userinfo endpoints, jwks_uri, pairwise subjects and RS256. Cache-Control no-store.", content: {application/json: {schema: {type: object}}}}
         '503': {description: OAuth or OIDC signing keys are not configured.}
   /oauth/jwks:
     get:
@@ -12669,7 +12789,7 @@ paths:
       responses:
         '200': {description: UserInfo, content: {application/json: {schema: {$ref: '#/components/schemas/DelegatedProfile'}}}}
         '400': {description: Invalid request.}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Missing explicit openid scope.}
     post:
       tags: [OAuth delegation]
@@ -13347,7 +13467,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DelegatedProfile'
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/games:
@@ -13379,7 +13499,7 @@ paths:
                         id: {type: string}
                         name: {type: string}
                         short_name: {type: string}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/favorites:
@@ -13413,7 +13533,7 @@ paths:
                         address: {type: string}
                         country: {type: string}
                         closed: {type: boolean}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/visits:
@@ -13459,7 +13579,7 @@ paths:
                         country: {type: string}
                         visit_count: {type: integer}
                         last_visit_day: {type: string, format: date}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/arcade:
@@ -13694,7 +13814,7 @@ paths:
 x-musecat-joint-connection:
   status: implemented
   public-endpoints-enabled: true
-  description: Active only for operator-approved registrations with both OAuth credentials and both server keys. See /developer/integration-spec.md.
+  description: Active only for operator-approved registrations with both OAuth credentials and both server keys. See /admin/integration-spec.md.
 
   /guest/feedback:
     get:

@@ -4,18 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"mime/multipart"
 	"os"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMessagingDMPhotosAndReportSnapshotScope(t *testing.T) {
 	app := newArcadeTestApp(t)
-	aToken, a := createAuthUserWithTags(t, app, []string{})
-	bToken, b := createAuthUserWithTags(t, app, []string{})
-	staffToken, staff := createAuthUserWithTags(t, app, []string{"moderator"})
-	otherToken, _ := createAuthUserWithTags(t, app, []string{})
+	aToken, a := createAuthUser(t, app)
+	bToken, b := createAuthUser(t, app)
+	staffToken, staff := createAuthUserWithGrants(t, app, "moderator")
+	otherToken, _ := createAuthUser(t, app)
 	_ = messaging.Preference(app, b.Id, "everyone")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
 	if err != nil {
@@ -94,7 +96,7 @@ func TestMessagingDMPhotosAndReportSnapshotScope(t *testing.T) {
 	if len(listed["items"].([]any)) != 1 {
 		t.Fatal(listed)
 	}
-	staff.Set("tags", []string{})
+	accessfixture.RevokeGrants(t, app, staff)
 	if err = app.Save(staff); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +104,8 @@ func TestMessagingDMPhotosAndReportSnapshotScope(t *testing.T) {
 }
 func TestMessagingMultipartFailureRemovesTemporaryFiles(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, a := createAuthUserWithTags(t, app, []string{})
-	_, b := createAuthUserWithTags(t, app, []string{})
+	token, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
 	_ = messaging.Preference(app, b.Id, "everyone")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
 	if err != nil {

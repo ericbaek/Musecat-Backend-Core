@@ -80,7 +80,15 @@ func TestGameStateV2_PointerChangelogAndConflict(t *testing.T) {
 	if len(changes) != 2 {
 		t.Fatalf("expected two game changelog rows, got %d", len(changes))
 	}
-	latest := changes[0]
+	// Two writes can share the same millisecond. The committed state pointer
+	// identifies the latest change even when the timestamp order ties.
+	latest, first := changes[0], changes[1]
+	if latest.GetString("to") != state2 {
+		latest, first = first, latest
+	}
+	if first.GetString("from") != "" || first.GetString("to") != state1 || first.GetString("by") != user.Id {
+		t.Fatal("unexpected initial changelog pointer/editor values")
+	}
 	if latest.GetString("from") != state1 || latest.GetString("to") != state2 || latest.GetString("by") != user.Id {
 		t.Fatalf("unexpected changelog pointer/editor values")
 	}

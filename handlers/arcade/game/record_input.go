@@ -22,22 +22,51 @@ func BuildUpdateBodyFromCurrentState(app core.App, arcadeID string) (UpdateArcad
 	if stateID == "" {
 		return UpdateArcadeGameBody{}, fmt.Errorf("arcade.game_v2 is empty")
 	}
-	revisions, err := app.FindRecordsByFilter(arcadeinternal.CollectionArcadeGameRevision, "batch={:batch}", "created", 0, 0, dbx.Params{"batch": stateID})
+	snapshot, err := loadGameSnapshot(app, arcade, stateID)
 	if err != nil {
 		return UpdateArcadeGameBody{}, err
 	}
-	body := UpdateArcadeGameBody{Arcade: arcadeID, BaseStateID: stateID, Games: make([]GameAtomInput, 0, len(revisions))}
-	for _, revision := range revisions {
+	return snapshot.updateBody(), nil
+}
+
+// gameSnapshot is local to one mutation. The same immutable rows supply
+// omitted values, unchanged entries, and the before side of the diff.
+type gameSnapshot struct {
+	arcadeID  string
+	stateID   string
+	revisions []*core.Record
+}
+
+func loadGameSnapshot(app core.App, arcade *core.Record, expected string) (gameSnapshot, error) {
+	stateID := strings.TrimSpace(arcade.GetString("game_v2"))
+	if strings.TrimSpace(expected) != stateID {
+		return gameSnapshot{}, ErrGameStateConflict
+	}
+	snapshot := gameSnapshot{arcadeID: arcade.Id, stateID: stateID}
+	if stateID == "" {
+		return snapshot, nil
+	}
+	rows, err := app.FindRecordsByFilter(arcadeinternal.CollectionArcadeGameRevision, "batch={:batch}", "created", 0, 0, dbx.Params{"batch": stateID})
+	if err != nil {
+		return gameSnapshot{}, err
+	}
+	snapshot.revisions = rows
+	return snapshot, nil
+}
+
+func (s gameSnapshot) updateBody() UpdateArcadeGameBody {
+	body := UpdateArcadeGameBody{Arcade: s.arcadeID, BaseStateID: s.stateID, Games: make([]GameAtomInput, 0, len(s.revisions))}
+	for _, revision := range s.revisions {
 		body.Games = append(body.Games, GameAtomInput{ID: revision.GetString("entry"), Game: revision.GetString("version"), Cabinet: revision.GetString("cabinet"), Location: revision.GetString("location"), Quantity: revision.GetInt("quantity"), RawPrice: revision.Get("price"), RawTag: revision.Get("tag")})
 	}
-	return body, nil
+	return body
 }
 
 // findReusableGameEntryID returns the most recently used inactive installation
 // identity for an arcade's series and verified cabinet. The entry collection
 // intentionally does not store cabinet, so the historical revision table is
 // the source of truth for this match. Unverified cabinets never participate in
-// identity reuse because an empty cabinet cannot identify a physical machine.
+// automatic identity reuse because an empty cabinet cannot identify a physical machine.
 func findReusableGameEntryID(app core.App, arcadeID, seriesID, cabinetID, currentState string, reserved map[string]struct{}) (string, error) {
 	if strings.TrimSpace(cabinetID) == "" {
 		return "", nil

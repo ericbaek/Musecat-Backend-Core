@@ -1,10 +1,12 @@
 package community
 
 import (
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 	"net/http"
 	"regexp"
 	"time"
@@ -54,7 +56,8 @@ func ViewPost(re *core.RequestEvent) error {
 			return err
 		}
 		// Acknowledge the complete history present at entry, including groups over 100 events.
-		if _, err := tx.DB().NewQuery("UPDATE user_notification SET read=true WHERE user={:user} AND community_post={:post} AND read=false AND created<={:now}").Bind(dbx.Params{"user": re.Auth.Id, "post": id, "now": now.Format("2006-01-02 15:04:05.000Z")}).Execute(); err != nil {
+		scope := dbx.NewExp("community_post={:post} AND created<={:now}", dbx.Params{"post": id, "now": now.Format(types.DefaultDateLayout)})
+		if err := messaging.MarkNotificationsReadTx(tx, re.Auth.Id, scope); err != nil {
 			return err
 		}
 		expired, err := tx.FindRecordsByFilter(usernotification.CommunityViews, "expires<={:now}", "expires", 100, 0, dbx.Params{"now": now})

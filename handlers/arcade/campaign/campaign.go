@@ -2,8 +2,10 @@ package campaign
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	arcadegame "github.com/ericbaek/musecat-backend-core/handlers/arcade/game"
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 )
 
@@ -338,64 +341,68 @@ func ListArcadeCampaignPresence(re *core.RequestEvent) error {
 	return re.JSON(http.StatusOK, map[string]any{"items": items})
 }
 
-func CreateCampaign(re *core.RequestEvent) error {
-	var body campaignMutationBody
-	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
-		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body", "details": err.Error()})
-	}
-	if err := normalizeAndValidateCampaignBody(re.App, &body, false); err != nil {
-		return re.JSON(http.StatusBadRequest, map[string]any{"error": "validation failed", "details": err.Error()})
-	}
+func CreateCampaign(re *core.RequestEvent) error { return saveCampaign(re, false) }
+func UpdateCampaign(re *core.RequestEvent) error { return saveCampaign(re, true) }
 
-	record, err := re.App.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeCampaign)
-	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to load campaign collection", "details": err.Error()})
-	}
-	campaign := core.NewRecord(record)
-	applyCampaignBody(campaign, body, re.Auth.Id)
-	if err := re.App.Save(campaign); err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to create campaign", "details": err.Error()})
-	}
-	config, err := loadCampaignConfig(campaign)
-	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to read created campaign", "details": err.Error()})
-	}
-	summary, err := buildCampaignSummary(re.App, config, 0)
-	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to build created campaign", "details": err.Error()})
-	}
-	return re.JSON(http.StatusCreated, map[string]any{"campaign": summary})
-}
-
-func UpdateCampaign(re *core.RequestEvent) error {
+func saveCampaign(re *core.RequestEvent, updating bool) error {
 	var body campaignMutationBody
 	if err := json.NewDecoder(re.Request.Body).Decode(&body); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body", "details": err.Error()})
 	}
 	body.ID = strings.TrimSpace(body.ID)
-	if body.ID == "" {
-		return re.JSON(http.StatusBadRequest, map[string]any{"error": "id is required"})
-	}
-	if err := normalizeAndValidateCampaignBody(re.App, &body, true); err != nil {
+	if err := normalizeAndValidateCampaignBody(&body, updating); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "validation failed", "details": err.Error()})
 	}
-	campaign, err := re.App.FindRecordById(arcadeinternal.CollectionArcadeCampaign, body.ID)
+
+	// Check catalog references in the same transaction as the campaign save.
+	// Concurrent archival must see either no campaign or the complete selection.
+	var campaign *core.Record
+	err := re.App.RunInTransaction(func(tx core.App) error {
+		createdBy := re.Auth.Id
+		if updating {
+			record, err := tx.FindRecordById(arcadeinternal.CollectionArcadeCampaign, body.ID)
+			if err != nil {
+				return httpError{status: http.StatusNotFound, message: "campaign not found"}
+			}
+			campaign = record
+			createdBy = record.GetString("created_by")
+		} else {
+			collection, err := tx.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeCampaign)
+			if err != nil {
+				return err
+			}
+			campaign = core.NewRecord(collection)
+		}
+		if !updating || !retainsCampaignSelection(campaign, body) {
+			if err := validateCampaignSelection(tx, body); err != nil {
+				return err
+			}
+		}
+		applyCampaignBody(campaign, body, createdBy)
+		return tx.Save(campaign)
+	})
 	if err != nil {
-		return re.JSON(http.StatusNotFound, map[string]any{"error": "campaign not found"})
-	}
-	applyCampaignBody(campaign, body, campaign.GetString("created_by"))
-	if err := re.App.Save(campaign); err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to update campaign", "details": err.Error()})
+		if apiErr, ok := err.(httpError); ok {
+			return re.JSON(apiErr.status, map[string]any{"error": apiErr.message})
+		}
+		if errors.Is(err, selection.ErrUnavailable) {
+			return re.JSON(http.StatusBadRequest, map[string]any{"error": "validation failed", "details": err.Error()})
+		}
+		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to save campaign", "details": err.Error()})
 	}
 	config, err := loadCampaignConfig(campaign)
 	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to read updated campaign", "details": err.Error()})
+		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to read campaign", "details": err.Error()})
 	}
 	summary, err := buildCampaignSummary(re.App, config, 0)
 	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to build updated campaign", "details": err.Error()})
+		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to build campaign", "details": err.Error()})
 	}
-	return re.JSON(http.StatusOK, map[string]any{"campaign": summary})
+	status := http.StatusCreated
+	if updating {
+		status = http.StatusOK
+	}
+	return re.JSON(status, map[string]any{"campaign": summary})
 }
 
 func EndCampaign(re *core.RequestEvent) error {
@@ -617,7 +624,7 @@ type httpError struct {
 
 func (e httpError) Error() string { return e.message }
 
-func normalizeAndValidateCampaignBody(app core.App, body *campaignMutationBody, requireID bool) error {
+func normalizeAndValidateCampaignBody(body *campaignMutationBody, requireID bool) error {
 	body.FromVersion = strings.TrimSpace(body.FromVersion)
 	body.ToVersion = strings.TrimSpace(body.ToVersion)
 	body.CabinetScope = strings.TrimSpace(body.CabinetScope)
@@ -644,6 +651,7 @@ func normalizeAndValidateCampaignBody(app core.App, body *campaignMutationBody, 
 	if body.CabinetScope != "all" && body.CabinetScope != "include" {
 		return fmt.Errorf("cabinet_scope must be all or include")
 	}
+	body.Cabinets = normalizeIDs(body.Cabinets)
 	if body.CabinetScope == "include" && len(body.Cabinets) == 0 {
 		return fmt.Errorf("cabinets is required for include cabinet scope")
 	}
@@ -669,7 +677,6 @@ func normalizeAndValidateCampaignBody(app core.App, body *campaignMutationBody, 
 	}
 	body.StartAt = startAt.UTC().Format(time.RFC3339)
 	body.EndAt = endAt.UTC().Format(time.RFC3339)
-	body.Cabinets = normalizeIDs(body.Cabinets)
 	body.Countries = normalizeCountries(body.Countries)
 	if body.CountryScope != "all" {
 		for _, country := range body.Countries {
@@ -678,25 +685,36 @@ func normalizeAndValidateCampaignBody(app core.App, body *campaignMutationBody, 
 			}
 		}
 	}
-	from, err := app.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, body.FromVersion)
-	if err != nil {
-		return fmt.Errorf("from_version not found")
+	return nil
+}
+
+// A status transition (especially reactivation) is a new selection. Metadata
+// edits on the same campaign can retain previously selected catalog ids.
+func retainsCampaignSelection(record *core.Record, body campaignMutationBody) bool {
+	return record.GetString("status") == body.Status &&
+		record.GetString("from_version") == body.FromVersion &&
+		record.GetString("to_version") == body.ToVersion &&
+		record.GetString("cabinet_scope") == body.CabinetScope &&
+		slices.Equal(normalizeIDs(record.GetStringSlice("cabinets")), body.Cabinets)
+}
+
+func validateCampaignSelection(app core.App, body campaignMutationBody) error {
+	cabinets := body.Cabinets
+	if len(cabinets) == 0 {
+		// An all-cabinet campaign still requires two selectable versions.
+		cabinets = []string{""}
 	}
-	to, err := app.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, body.ToVersion)
-	if err != nil {
-		return fmt.Errorf("to_version not found")
-	}
-	if strings.TrimSpace(from.GetString("series")) == "" || from.GetString("series") != to.GetString("series") {
-		return fmt.Errorf("from_version and to_version must belong to the same series")
-	}
-	for _, cabinetID := range body.Cabinets {
-		if _, err := app.FindRecordById(arcadeinternal.CollectionGameCabinet, cabinetID); err != nil {
-			return fmt.Errorf("cabinet %s not found", cabinetID)
+	for _, cabinet := range cabinets {
+		from, err := selection.Series(app, body.FromVersion, cabinet)
+		if err != nil {
+			return fmt.Errorf("from_version: %w", err)
 		}
-		for _, versionID := range []string{body.FromVersion, body.ToVersion} {
-			if _, err := app.FindFirstRecordByFilter(arcadeinternal.CollectionGameSeriesVersionCabinet, "version={:version} && cabinet={:cabinet}", dbx.Params{"version": versionID, "cabinet": cabinetID}); err != nil {
-				return fmt.Errorf("cabinet %s is not compatible with version %s", cabinetID, versionID)
-			}
+		to, err := selection.Series(app, body.ToVersion, cabinet)
+		if err != nil {
+			return fmt.Errorf("to_version: %w", err)
+		}
+		if from != to {
+			return httpError{status: http.StatusBadRequest, message: "from_version and to_version must belong to the same series"}
 		}
 	}
 	return nil
@@ -829,7 +847,7 @@ func loadCampaignRowsByVersion(app core.App, config campaignConfig, versionID st
 	params := dbx.Params{"version": versionID}
 	reviewProjection := ""
 	if requireTargetCompatibility {
-		clauses = append(clauses, "(TRIM(COALESCE(r.cabinet, '')) = '' OR EXISTS (SELECT 1 FROM game_series_version_cabinet target_support WHERE target_support.version = {:to_version} AND target_support.cabinet = r.cabinet))")
+		clauses = append(clauses, selection.PendingCampaignTargetSQL)
 		params["to_version"] = config.ToVersion
 	}
 	if arcadeID = strings.TrimSpace(arcadeID); arcadeID != "" {
@@ -1174,9 +1192,9 @@ func validateRevisionTarget(app core.App, config campaignConfig, revision *core.
 	if config.CabinetScope == "include" && !contains(config.Cabinets, strings.TrimSpace(revision.GetString("cabinet"))) {
 		return fmt.Errorf("game cabinet is outside campaign scope")
 	}
-	if revision.GetString("version") == config.FromVersion && strings.TrimSpace(revision.GetString("cabinet")) != "" {
-		if _, err := app.FindFirstRecordByFilter(arcadeinternal.CollectionGameSeriesVersionCabinet, "version={:version} && cabinet={:cabinet}", dbx.Params{"version": config.ToVersion, "cabinet": revision.GetString("cabinet")}); err != nil {
-			return fmt.Errorf("game cabinet is not compatible with campaign target version")
+	if revision.GetString("version") == config.FromVersion {
+		if _, err := selection.Series(app, config.ToVersion, revision.GetString("cabinet")); err != nil {
+			return err
 		}
 	}
 	return nil

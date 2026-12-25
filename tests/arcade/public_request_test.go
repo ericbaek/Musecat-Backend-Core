@@ -1,7 +1,6 @@
 package arcade_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,27 +11,15 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestRequestPublicArcade_Success(t *testing.T) {
 	headers := map[string]string{}
 	var arcadeID string
 	var userID string
-	var sentMessage string
-	var sentDiscordMessage string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, message string) error {
-		sentMessage = message
-		return nil
-	})
-	t.Cleanup(restore)
-	restoreDiscord := arcadeadmin.SetDiscordSenderForTest(func(_ context.Context, message string) error {
-		sentDiscordMessage = message
-		return nil
-	})
-	t.Cleanup(restoreDiscord)
+	var created committedCreates
 
 	scenario := tests.ApiScenario{
 		Name:           "PUT /arcade/public publishes arcade when requirements are met",
@@ -45,7 +32,9 @@ func TestRequestPublicArcade_Success(t *testing.T) {
 			`"public":true`,
 		},
 		TestAppFactory: func(tb testing.TB) *tests.TestApp {
-			return newArcadeTestApp(tb)
+			app := newArcadeTestApp(tb)
+			created.observe(app, "arcade_request_admin", "arcade_request_atom")
+			return app
 		},
 	}
 
@@ -141,20 +130,16 @@ func TestRequestPublicArcade_Success(t *testing.T) {
 		if !arcadeRec.GetBool("public") {
 			tb.Fatalf("expected arcade.public=true")
 		}
-		if sentMessage != "" {
-			tb.Fatalf("publishing an arcade must not send a Telegram notification, got %q", sentMessage)
-		}
-		if sentDiscordMessage != "" {
-			tb.Fatalf("publishing an arcade must not send a Discord notification, got %q", sentDiscordMessage)
-		}
+		created.expect(tb)
 	}
 
 	scenario.Test(t)
 }
 
 func TestRequestPublicArcade_SupporterCannotBypassPublishRequirements(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := newArcadeTestApp(t)
-	token, user := createAuthUserWithTags(t, app, []string{"supporter"})
+	token, user := createAuthUserWithGrants(t, app, "founding_supporter")
 	arcadeID, _ := seedArcade(t, app, user.Id, arcadeSeed{
 		Name:     "Supporter Draft",
 		Address:  "Supporter Street",

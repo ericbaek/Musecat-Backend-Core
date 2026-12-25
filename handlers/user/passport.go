@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/geo"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/geo"
 )
 
 // VisitTimelineEntry is an owner-only ordered verification at a current public
@@ -256,10 +257,12 @@ func loadPassport(app core.App, userID, year string, includeTimeline bool) (Pass
 	sort.Sort(sort.Reverse(sort.IntSlice(out.AvailableYears)))
 	for _, stamp := range stamps {
 		if stamp.VisitCount > 0 {
-			stamp.PhotoURL = visitArcadePhotoURL(app, stamp.Arcade, stamp.photoID)
 			sort.Sort(sort.Reverse(sort.StringSlice(stamp.days)))
 			out.Stamps = append(out.Stamps, *stamp)
 		}
+	}
+	if err := attachStampPhotos(app, out.Stamps); err != nil {
+		return out, err
 	}
 	sortPassportStamps(out.Stamps, "visits")
 	for i := 0; i < len(out.Stamps) && i < 5; i++ {

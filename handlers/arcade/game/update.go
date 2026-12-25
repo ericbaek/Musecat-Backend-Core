@@ -1,6 +1,7 @@
 package game
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
+	"github.com/ericbaek/musecat-backend-core/handlers/gamecatalog/selection"
 	"github.com/ericbaek/musecat-backend-core/service/xp"
 )
 
@@ -80,19 +81,24 @@ func (p *Price) UnmarshalJSON(data []byte) error {
 type GameAtomInput struct {
 	ID string `json:"id,omitempty"`
 	// idProvided distinguishes an omitted add id from an explicit null/empty id.
-	idProvided bool
+	idProvided      bool
+	restoreProvided bool
 	// preservePrice keeps the stored price when a modify omits it.
 	preservePrice bool
 	// PrevID is legacy internal-only log input. API v2 does not decode it.
-	PrevID   string    `json:"-"`
-	Game     string    `json:"game"`
-	Cabinet  string    `json:"cabinet,omitempty"`
-	Location string    `json:"location"`
-	Quantity int       `json:"quantity"`
-	Price    Price     `json:"price"`
-	Tag      []TagItem `json:"tag"`
-	RawPrice any       `json:"-"`
-	RawTag   any       `json:"-"`
+	PrevID string `json:"-"`
+	// RestoreID is add-only: it re-activates this arcade's inactive
+	// arcade_game_id (for example an undo right after a removal), so flags and
+	// history stay on the same identity even when the cabinet is unverified.
+	RestoreID string    `json:"restore_id,omitempty"`
+	Game      string    `json:"game"`
+	Cabinet   string    `json:"cabinet,omitempty"`
+	Location  string    `json:"location"`
+	Quantity  int       `json:"quantity"`
+	Price     Price     `json:"price"`
+	Tag       []TagItem `json:"tag"`
+	RawPrice  any       `json:"-"`
+	RawTag    any       `json:"-"`
 }
 
 func (g *GameAtomInput) UnmarshalJSON(data []byte) error {
@@ -107,6 +113,7 @@ func (g *GameAtomInput) UnmarshalJSON(data []byte) error {
 	}
 	*g = GameAtomInput(decoded)
 	_, g.idProvided = fields["id"]
+	_, g.restoreProvided = fields["restore_id"]
 	_, priceProvided := fields["price"]
 	g.preservePrice = !priceProvided
 	return nil
@@ -118,7 +125,13 @@ type UpdateArcadeGameBody struct {
 	Games       []GameAtomInput `json:"games"`
 	// Only delta materialization marks untouched revisions for preservation.
 	preservedEntries map[string]struct{}
+	// The request can annotate deleted entries in the immutable log.
+	removeReasons map[string]string
 }
+
+// Removal reasons a client may attach to `remove` ids. They are recorded in
+// the game changelog only and never change what is removed.
+var gameRemoveReasons = map[string]struct{}{"gone": {}, "wrong": {}, "other": {}}
 
 // UpdateArcadeGameDeltaBody is the public request contract. The internal
 // UpdateArcadeGameBody remains a complete-state representation for immutable
@@ -129,15 +142,18 @@ type UpdateArcadeGameDeltaBody struct {
 	Add         []GameAtomInput `json:"add"`
 	Modify      []GameAtomInput `json:"modify"`
 	Remove      []string        `json:"remove"`
+	// RemoveReasons optionally maps a `remove` id to one of gameRemoveReasons.
+	RemoveReasons map[string]string `json:"remove_reasons,omitempty"`
 }
 
 func parseUpdateGameBody(re *core.RequestEvent) (UpdateArcadeGameDeltaBody, error) {
 	var wire struct {
-		Arcade      string           `json:"arcade"`
-		BaseStateID string           `json:"base_state_id"`
-		Add         *[]GameAtomInput `json:"add"`
-		Modify      *[]GameAtomInput `json:"modify"`
-		Remove      *[]string        `json:"remove"`
+		Arcade        string            `json:"arcade"`
+		BaseStateID   string            `json:"base_state_id"`
+		Add           *[]GameAtomInput  `json:"add"`
+		Modify        *[]GameAtomInput  `json:"modify"`
+		Remove        *[]string         `json:"remove"`
+		RemoveReasons map[string]string `json:"remove_reasons"`
 	}
 	if err := json.NewDecoder(re.Request.Body).Decode(&wire); err != nil {
 		return UpdateArcadeGameDeltaBody{}, err
@@ -146,11 +162,12 @@ func parseUpdateGameBody(re *core.RequestEvent) (UpdateArcadeGameDeltaBody, erro
 		return UpdateArcadeGameDeltaBody{}, fmt.Errorf("add, modify, and remove are required arrays")
 	}
 	return UpdateArcadeGameDeltaBody{
-		Arcade:      wire.Arcade,
-		BaseStateID: wire.BaseStateID,
-		Add:         *wire.Add,
-		Modify:      *wire.Modify,
-		Remove:      *wire.Remove,
+		Arcade:        wire.Arcade,
+		BaseStateID:   wire.BaseStateID,
+		Add:           *wire.Add,
+		Modify:        *wire.Modify,
+		Remove:        *wire.Remove,
+		RemoveReasons: wire.RemoveReasons,
 	}, nil
 }
 
@@ -369,9 +386,19 @@ func validateUpdateGameDeltaBody(body *UpdateArcadeGameDeltaBody) error {
 		return fmt.Errorf("at least one add, modify, or remove item is required")
 	}
 
-	seenModify, seenRemove := map[string]struct{}{}, map[string]struct{}{}
+	seenModify, seenRemove, seenRestore := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
 	for i := range body.Add {
 		g := &body.Add[i]
+		g.RestoreID = strings.TrimSpace(g.RestoreID)
+		if g.restoreProvided && g.RestoreID == "" {
+			return fmt.Errorf("add[%d].restore_id cannot be empty", i)
+		}
+		if g.RestoreID != "" {
+			if _, exists := seenRestore[g.RestoreID]; exists {
+				return fmt.Errorf("add[%d].restore_id is duplicated", i)
+			}
+			seenRestore[g.RestoreID] = struct{}{}
+		}
 		if g.preservePrice {
 			return fmt.Errorf("add[%d].price is required", i)
 		}
@@ -387,6 +414,9 @@ func validateUpdateGameDeltaBody(body *UpdateArcadeGameDeltaBody) error {
 		g.ID = strings.TrimSpace(g.ID)
 		if g.ID == "" {
 			return fmt.Errorf("modify[%d].id is required", i)
+		}
+		if g.restoreProvided || g.RestoreID != "" {
+			return fmt.Errorf("modify[%d].restore_id must be omitted", i)
 		}
 		if _, exists := seenModify[g.ID]; exists {
 			return fmt.Errorf("modify[%d].id is duplicated", i)
@@ -409,6 +439,21 @@ func validateUpdateGameDeltaBody(body *UpdateArcadeGameDeltaBody) error {
 		}
 		seenRemove[body.Remove[i]] = struct{}{}
 	}
+	reasons := make(map[string]string, len(body.RemoveReasons))
+	for id, reason := range body.RemoveReasons {
+		id, reason = strings.TrimSpace(id), strings.TrimSpace(reason)
+		if _, removed := seenRemove[id]; !removed {
+			return fmt.Errorf("remove_reasons.%s is not in remove", id)
+		}
+		if _, known := gameRemoveReasons[reason]; !known {
+			return fmt.Errorf("remove_reasons.%s must be gone, wrong, or other", id)
+		}
+		if _, duplicate := reasons[id]; duplicate {
+			return fmt.Errorf("remove_reasons contains duplicate ids")
+		}
+		reasons[id] = reason
+	}
+	body.RemoveReasons = reasons
 	return nil
 }
 
@@ -418,86 +463,21 @@ type gameRequestValidationError struct {
 
 func (e *gameRequestValidationError) Error() string { return e.message }
 
-func materializeUpdateGameDelta(txApp core.App, delta UpdateArcadeGameDeltaBody) (UpdateArcadeGameBody, int, error) {
-	arcadeRec, err := txApp.FindRecordById(arcadeinternal.CollectionArcade, delta.Arcade)
-	if err != nil {
-		return UpdateArcadeGameBody{}, 0, fmt.Errorf("arcade not found: %w", err)
-	}
-	currentState := strings.TrimSpace(arcadeRec.GetString("game_v2"))
-	if strings.TrimSpace(delta.BaseStateID) != currentState {
-		return UpdateArcadeGameBody{}, 0, ErrGameStateConflict
-	}
-
-	full := UpdateArcadeGameBody{
-		Arcade:      delta.Arcade,
-		BaseStateID: currentState,
-		Games:       []GameAtomInput{},
-	}
-	if currentState != "" {
-		full, err = BuildUpdateBodyFromCurrentState(txApp, delta.Arcade)
-		if err != nil {
-			return UpdateArcadeGameBody{}, 0, err
-		}
-		full.BaseStateID = currentState
-	}
-
-	previousByEntry := map[string]*core.Record{}
-	if currentState != "" {
-		rows, findErr := txApp.FindRecordsByFilter(
-			arcadeinternal.CollectionArcadeGameRevision,
-			"batch={:batch}",
-			"",
-			0,
-			0,
-			dbx.Params{"batch": currentState},
-		)
-		if findErr != nil {
-			return UpdateArcadeGameBody{}, 0, findErr
-		}
-		for _, row := range rows {
-			previousByEntry[row.GetString("entry")] = row
-		}
-	}
-
+func (s gameSnapshot) materializeDelta(delta UpdateArcadeGameDeltaBody) (UpdateArcadeGameBody, error) {
+	full := s.updateBody()
 	indexByEntry := make(map[string]int, len(full.Games))
-	reserved := make(map[string]struct{}, len(full.Games))
-	for i := range full.Games {
-		id := strings.TrimSpace(full.Games[i].ID)
-		indexByEntry[id] = i
-		reserved[id] = struct{}{}
+	full.preservedEntries = make(map[string]struct{}, len(full.Games))
+	for i, g := range full.Games {
+		indexByEntry[g.ID] = i
+		full.preservedEntries[g.ID] = struct{}{}
 	}
-
-	full.preservedEntries = make(map[string]struct{}, len(indexByEntry))
-	for id := range indexByEntry {
-		full.preservedEntries[id] = struct{}{}
-	}
-	changedEntries := 0
-	for i := range delta.Modify {
-		g := delta.Modify[i]
+	for i, g := range delta.Modify {
 		entryIndex, ok := indexByEntry[g.ID]
 		if !ok {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].id is not active", i)}
-		}
-
-		seriesID, seriesErr := versionSeries(txApp, g.Game)
-		if seriesErr != nil || seriesID == "" {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].game not found", i)}
-		}
-		entry, entryErr := txApp.FindRecordById(arcadeinternal.CollectionArcadeGameEntry, g.ID)
-		if entryErr != nil {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].id not found", i)}
-		}
-		if entry.GetString("arcade") != delta.Arcade {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].id does not belong to arcade", i)}
-		}
-		if entry.GetString("series") != seriesID {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].game must remain in the entry series", i)}
+			return UpdateArcadeGameBody{}, &gameRequestValidationError{message: fmt.Sprintf("modify[%d].id is not active", i)}
 		}
 		if g.preservePrice {
-			g.RawPrice = previousByEntry[g.ID].Get("price")
-		}
-		if revisionChanged(previousByEntry[g.ID], g) {
-			changedEntries++
+			g.RawPrice = full.Games[entryIndex].RawPrice
 		}
 		delete(full.preservedEntries, g.ID)
 		full.Games[entryIndex] = g
@@ -506,74 +486,37 @@ func materializeUpdateGameDelta(txApp core.App, delta UpdateArcadeGameDeltaBody)
 	removeSet := make(map[string]struct{}, len(delta.Remove))
 	for i, id := range delta.Remove {
 		if _, ok := indexByEntry[id]; !ok {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("remove[%d] is not active", i)}
+			return UpdateArcadeGameBody{}, &gameRequestValidationError{message: fmt.Sprintf("remove[%d] is not active", i)}
 		}
 		removeSet[id] = struct{}{}
 	}
 	if len(removeSet) > 0 {
-		remaining := make([]GameAtomInput, 0, len(full.Games)-len(removeSet))
+		remaining := full.Games[:0]
 		for _, g := range full.Games {
-			if _, removed := removeSet[strings.TrimSpace(g.ID)]; removed {
-				continue
+			if _, removed := removeSet[g.ID]; !removed {
+				remaining = append(remaining, g)
 			}
-			remaining = append(remaining, g)
 		}
 		full.Games = remaining
-		changedEntries += len(removeSet)
 	}
-
-	for i := range delta.Add {
-		g := delta.Add[i]
-		seriesID, seriesErr := versionSeries(txApp, g.Game)
-		if seriesErr != nil || seriesID == "" {
-			return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: fmt.Sprintf("add[%d].game not found", i)}
+	// Inactive identities are selected once during persistence, with all
+	// currently installed ids still reserved even when removed by this delta.
+	full.removeReasons = delta.RemoveReasons
+	for i, g := range delta.Add {
+		if g.RestoreID != "" {
+			if _, active := indexByEntry[g.RestoreID]; active {
+				return UpdateArcadeGameBody{}, &gameRequestValidationError{message: fmt.Sprintf("add[%d].restore_id is already active", i)}
+			}
+			// Carry an explicit identity through the same arcade and series
+			// validation as other known entries, without marking it preserved.
+			g.ID = g.RestoreID
 		}
-		entryID, reuseErr := findReusableGameEntryID(txApp, delta.Arcade, seriesID, g.Cabinet, currentState, reserved)
-		if reuseErr != nil {
-			return UpdateArcadeGameBody{}, 0, reuseErr
-		}
-		g.ID = entryID
 		full.Games = append(full.Games, g)
-		if entryID != "" {
-			reserved[entryID] = struct{}{}
-		}
-		changedEntries++
 	}
-
 	if err := validateUpdateGameBody(&full); err != nil {
-		return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: err.Error()}
+		return UpdateArcadeGameBody{}, &gameRequestValidationError{message: err.Error()}
 	}
-	if err := validateGameAtomReferences(txApp, full); err != nil {
-		return UpdateArcadeGameBody{}, 0, &gameRequestValidationError{message: err.Error()}
-	}
-	return full, changedEntries, nil
-}
-
-func validateGameAtomReferences(app core.App, body UpdateArcadeGameBody) error {
-	for i := range body.Games {
-		g := body.Games[i]
-		if _, preserved := body.preservedEntries[g.ID]; preserved {
-			continue
-		}
-		seriesID, err := versionSeries(app, g.Game)
-		if err != nil || seriesID == "" {
-			return fmt.Errorf("games[%d].game not found", i)
-		}
-		if g.Cabinet == "" {
-			continue
-		}
-		if _, err := app.FindRecordById(arcadeinternal.CollectionGameCabinet, g.Cabinet); err != nil {
-			return fmt.Errorf("games[%d].cabinet not found", i)
-		}
-		if _, err := app.FindFirstRecordByFilter(
-			arcadeinternal.CollectionGameSeriesVersionCabinet,
-			"version={:version} && cabinet={:cabinet}",
-			dbx.Params{"version": g.Game, "cabinet": g.Cabinet},
-		); err != nil {
-			return fmt.Errorf("games[%d].cabinet is not supported by game version", i)
-		}
-	}
-	return nil
+	return full, nil
 }
 
 func revisionChanged(previous *core.Record, g GameAtomInput) bool {
@@ -604,125 +547,166 @@ func gameRevisionSnapshot(revision *core.Record) map[string]any {
 	}
 }
 
-func versionSeries(app core.App, versionID string) (string, error) {
-	rec, err := app.FindRecordById(arcadeinternal.CollectionGameSeriesVersion, versionID)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(rec.GetString("series")), nil
-}
-
 func updateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy string, validate bool, action, bulkID string) (string, error) {
 	if validate {
 		if err := validateUpdateGameBody(&body); err != nil {
 			return "", err
 		}
 	}
-	createdBy = strings.TrimSpace(createdBy)
-	if createdBy == "" {
-		return "", fmt.Errorf("createdBy is required")
-	}
 	arcadeRec, err := txApp.FindRecordById(arcadeinternal.CollectionArcade, body.Arcade)
 	if err != nil {
 		return "", fmt.Errorf("arcade not found: %w", err)
 	}
-	currentState := strings.TrimSpace(arcadeRec.GetString("game_v2"))
-	if strings.TrimSpace(body.BaseStateID) != currentState {
-		return "", ErrGameStateConflict
+	snapshot, err := loadGameSnapshot(txApp, arcadeRec, body.BaseStateID)
+	if err != nil {
+		return "", err
 	}
-	previousByEntry := map[string]*core.Record{}
-	if currentState != "" {
-		rows, findErr := txApp.FindRecordsByFilter(arcadeinternal.CollectionArcadeGameRevision, "batch={:batch}", "", 0, 0, dbx.Params{"batch": currentState})
-		if findErr != nil {
-			return "", findErr
+	result, err := snapshot.saveTx(txApp, body, createdBy, action, bulkID)
+	if err != nil {
+		return "", err
+	}
+	return result.batch.Id, nil
+}
+
+// gameMutation is both the immutable v2 log and the source of changed entry
+// ids for XP. The transaction does not deserialize a just-written audit row.
+type gameMutation struct {
+	Type      string             `json:"type"`
+	Version   int                `json:"version"`
+	StateFrom string             `json:"state_from"`
+	StateTo   string             `json:"state_to"`
+	Items     []gameMutationItem `json:"items"`
+	Source    string             `json:"source,omitempty"`
+	BulkID    string             `json:"bulk_id,omitempty"`
+}
+
+type gameMutationItem struct {
+	Reason     string         `json:"reason,omitempty"`
+	Restored   bool           `json:"restored,omitempty"`
+	EntryID    string         `json:"entry_id"`
+	ChangeType string         `json:"change_type"`
+	Before     map[string]any `json:"before"`
+	After      map[string]any `json:"after"`
+}
+
+func (m *gameMutation) changedEntryIDs() []string {
+	ids := make([]string, 0, len(m.Items))
+	for _, item := range m.Items {
+		if item.ChangeType != "unchanged" {
+			ids = append(ids, item.EntryID)
 		}
-		for _, row := range rows {
-			previousByEntry[row.GetString("entry")] = row
-		}
+	}
+	return ids
+}
+
+// Only diff is persisted to arcade_changelog. The other fields let the API
+// build a response without re-reading the new installation.
+type savedGame struct {
+	batch     *core.Record
+	revisions []*core.Record
+	diff      *gameMutation
+}
+
+func (s gameSnapshot) saveTx(txApp core.App, body UpdateArcadeGameBody, createdBy, action, bulkID string) (*savedGame, error) {
+	createdBy = strings.TrimSpace(createdBy)
+	if createdBy == "" {
+		return nil, fmt.Errorf("createdBy is required")
+	}
+	previousByEntry := make(map[string]*core.Record, len(s.revisions))
+	for _, row := range s.revisions {
+		previousByEntry[row.GetString("entry")] = row
 	}
 	entryColl, err := txApp.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeGameEntry)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	batchColl, err := txApp.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeGameRevisionBatch)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	revisionColl, err := txApp.FindCollectionByNameOrId(arcadeinternal.CollectionArcadeGameRevision)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	batch := core.NewRecord(batchColl)
 	batch.Set("arcade", body.Arcade)
 	batch.Set("created_by", createdBy)
 	batch.Set("reason", action)
 	if err := txApp.Save(batch); err != nil {
-		return "", err
+		return nil, err
 	}
 	now := time.Now().UTC()
 	reservedEntryIDs := make(map[string]struct{}, len(previousByEntry))
 	for entryID := range previousByEntry {
 		reservedEntryIDs[entryID] = struct{}{}
 	}
-	logItems := make([]map[string]any, 0, len(body.Games))
+	// Reserve explicit undo identities before any automatic cabinet match.
+	// The result must be independent of the order of add[].
+	for _, g := range body.Games {
+		if g.RestoreID != "" {
+			reservedEntryIDs[g.RestoreID] = struct{}{}
+		}
+	}
+	revisions := make([]*core.Record, 0, len(body.Games))
+	result := &gameMutation{
+		Type: "game_diff", Version: 2, StateFrom: s.stateID, StateTo: batch.Id,
+		Items: make([]gameMutationItem, 0, len(body.Games)),
+	}
+	if action == "bulk_version" {
+		result.Source, result.BulkID = action, bulkID
+	}
 	for i, g := range body.Games {
 		entryID := strings.TrimSpace(g.ID)
 		_, preserved := body.preservedEntries[entryID]
+		previous := previousByEntry[entryID]
+		samePair := previous != nil && previous.GetString("version") == g.Game && previous.GetString("cabinet") == g.Cabinet
+		// A cloned sibling in a bulk or campaign operation is untouched too.
+		preserved = preserved || (action != "edit" && samePair)
 		var versionSeriesID string
-		var seriesErr error
 		if !preserved {
-			versionSeriesID, seriesErr = versionSeries(txApp, g.Game)
-			if seriesErr != nil || versionSeriesID == "" {
-				return "", fmt.Errorf("games[%d].game not found", i)
+			lookup := selection.Series
+			if samePair || action == "campaign_update_rollback" {
+				lookup = selection.RetainedSeries
 			}
-			if g.Cabinet != "" {
-				if _, cabinetErr := txApp.FindRecordById(arcadeinternal.CollectionGameCabinet, g.Cabinet); cabinetErr != nil {
-					return "", fmt.Errorf("games[%d].cabinet not found", i)
-				}
-				if _, compatibilityErr := txApp.FindFirstRecordByFilter(
-					arcadeinternal.CollectionGameSeriesVersionCabinet,
-					"version={:version} && cabinet={:cabinet}",
-					dbx.Params{"version": g.Game, "cabinet": g.Cabinet},
-				); compatibilityErr != nil {
-					return "", fmt.Errorf("games[%d].cabinet is not supported by game version", i)
-				}
+			versionSeriesID, err = lookup(txApp, g.Game, g.Cabinet)
+			if errors.Is(err, selection.ErrUnavailable) {
+				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d]: %v", i, err)}
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
-		var entry *core.Record
 		if entryID == "" {
-			entryID, err = findReusableGameEntryID(txApp, body.Arcade, versionSeriesID, g.Cabinet, currentState, reservedEntryIDs)
+			entryID, err = findReusableGameEntryID(txApp, body.Arcade, versionSeriesID, g.Cabinet, s.stateID, reservedEntryIDs)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			if entryID == "" {
-				entry = core.NewRecord(entryColl)
+				entry := core.NewRecord(entryColl)
 				entry.Set("arcade", body.Arcade)
 				entry.Set("series", versionSeriesID)
 				entry.Set("created_by", createdBy)
 				if err := txApp.Save(entry); err != nil {
-					return "", err
+					return nil, err
 				}
 				entryID = entry.Id
-			} else {
-				entry, err = txApp.FindRecordById(arcadeinternal.CollectionArcadeGameEntry, entryID)
-				if err != nil {
-					return "", fmt.Errorf("games[%d].reusable id not found", i)
-				}
 			}
 		} else {
-			entry, err = txApp.FindRecordById(arcadeinternal.CollectionArcadeGameEntry, entryID)
+			entry, err := txApp.FindRecordById(arcadeinternal.CollectionArcadeGameEntry, entryID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].id not found", i)}
+			}
 			if err != nil {
-				return "", fmt.Errorf("games[%d].id not found", i)
+				return nil, fmt.Errorf("load game entry: %w", err)
 			}
 			if entry.GetString("arcade") != body.Arcade {
-				return "", fmt.Errorf("games[%d].id does not belong to arcade", i)
+				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].id does not belong to arcade", i)}
 			}
 			if !preserved && entry.GetString("series") != versionSeriesID {
-				return "", fmt.Errorf("games[%d].game must remain in the entry series", i)
+				return nil, &gameRequestValidationError{message: fmt.Sprintf("games[%d].game must remain in the entry series", i)}
 			}
 		}
 		reservedEntryIDs[entryID] = struct{}{}
-		previous := previousByEntry[entryID]
 		revision := core.NewRecord(revisionColl)
 		revision.Set("batch", batch.Id)
 		revision.Set("entry", entryID)
@@ -740,7 +724,8 @@ func updateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy str
 		} else {
 			revision.Set("tag", NormalizeTagForStorage(g.Tag))
 		}
-		if previous != nil && !revisionChanged(previous, g) {
+		changed := revisionChanged(previous, g)
+		if !changed {
 			revision.Set("last_modified_at", previous.Get("last_modified_at"))
 			revision.Set("last_modified_by", previous.GetString("last_modified_by"))
 		} else {
@@ -748,55 +733,33 @@ func updateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy str
 			revision.Set("last_modified_by", createdBy)
 		}
 		if err := txApp.Save(revision); err != nil {
-			return "", fmt.Errorf("create game revision %d: %w", i, err)
+			return nil, fmt.Errorf("create game revision %d: %w", i, err)
 		}
+		revisions = append(revisions, revision)
 		kind := "updated"
 		if previous == nil {
 			kind = "added"
-		} else if !revisionChanged(previous, g) {
+		} else if !changed {
 			kind = "unchanged"
 		}
-		logItems = append(logItems, map[string]any{
-			"entry_id":    entryID,
-			"change_type": kind,
-			"before":      gameRevisionSnapshot(previous),
-			"after":       gameRevisionSnapshot(revision),
+		result.Items = append(result.Items, gameMutationItem{
+			EntryID: entryID, ChangeType: kind, Restored: g.RestoreID != "" && kind == "added",
+			Before: gameRevisionSnapshot(previous), After: gameRevisionSnapshot(revision),
 		})
+		delete(previousByEntry, entryID)
 	}
-	for entryID, previous := range previousByEntry {
-		found := false
-		for _, g := range body.Games {
-			if strings.TrimSpace(g.ID) == entryID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			logItems = append(logItems, map[string]any{
-				"entry_id":    entryID,
-				"change_type": "deleted",
-				"before":      gameRevisionSnapshot(previous),
-				"after":       nil,
+	for _, previous := range s.revisions {
+		entryID := previous.GetString("entry")
+		if _, removed := previousByEntry[entryID]; removed {
+			result.Items = append(result.Items, gameMutationItem{
+				EntryID: entryID, ChangeType: "deleted", Reason: body.removeReasons[entryID], Before: gameRevisionSnapshot(previous),
 			})
 		}
 	}
-	log := map[string]any{
-		"type":       "game_diff",
-		"version":    2,
-		"state_from": currentState,
-		"state_to":   batch.Id,
-		"items":      logItems,
+	if err := arcadeinternal.UpdateArcadeFieldsTxWithLogs(txApp, s.arcadeID, map[string]any{"game_v2": batch.Id}, map[string]any{"game": result}, createdBy); err != nil {
+		return nil, err
 	}
-	if action == "bulk_version" {
-		log["source"] = "bulk_version"
-		if bulkID != "" {
-			log["bulk_id"] = bulkID
-		}
-	}
-	if err := arcadeinternal.UpdateArcadeFieldsTxWithLogs(txApp, arcadeRec.Id, map[string]any{"game_v2": batch.Id}, map[string]any{"game": log}, createdBy); err != nil {
-		return "", err
-	}
-	return batch.Id, nil
+	return &savedGame{batch: batch, revisions: revisions, diff: result}, nil
 }
 
 func UpdateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy string) (string, error) {
@@ -812,40 +775,6 @@ func BulkUpdateArcadeGameTx(txApp core.App, body UpdateArcadeGameBody, createdBy
 	return updateArcadeGameTx(txApp, body, createdBy, false, "bulk_version", bulkID)
 }
 
-func loadChangedGameEntryIDs(app core.App, arcadeID, stateID string) ([]string, error) {
-	change, err := app.FindFirstRecordByFilter(
-		arcadeinternal.CollectionArcadeChangelog,
-		"arcade={:arcade} && changed='game' && to={:state}",
-		dbx.Params{"arcade": arcadeID, "state": stateID},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("game changelog not found for state: %w", err)
-	}
-
-	encoded, err := json.Marshal(change.Get("log"))
-	if err != nil {
-		return nil, fmt.Errorf("encode game changelog: %w", err)
-	}
-	var payload struct {
-		Items []struct {
-			EntryID    string `json:"entry_id"`
-			ChangeType string `json:"change_type"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(encoded, &payload); err != nil {
-		return nil, fmt.Errorf("decode game changelog: %w", err)
-	}
-
-	ids := make([]string, 0, len(payload.Items))
-	for _, item := range payload.Items {
-		if item.ChangeType == "unchanged" || strings.TrimSpace(item.EntryID) == "" {
-			continue
-		}
-		ids = append(ids, item.EntryID)
-	}
-	return ids, nil
-}
-
 func UpdateArcadeGame(re *core.RequestEvent) error {
 	delta, err := parseUpdateGameBody(re)
 	if err != nil {
@@ -854,43 +783,43 @@ func UpdateArcadeGame(re *core.RequestEvent) error {
 	if err := validateUpdateGameDeltaBody(&delta); err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "validation failed", "details": err.Error()})
 	}
-	var stateID string
+	var gameValue map[string]any
 	var materialized UpdateArcadeGameBody
-	var changedEntryIDs []string
 	var xpFeedback xp.ExpFeedback
 	if err := re.App.RunInTransaction(func(txApp core.App) error {
 		arcadeRec, findErr := txApp.FindRecordById(arcadeinternal.CollectionArcade, delta.Arcade)
 		if findErr != nil {
 			return fmt.Errorf("arcade not found: %w", findErr)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		base, expErr := xp.LoadCurrentExp(txApp, re.Auth.Id)
 		if expErr != nil {
 			return expErr
 		}
-		materialized, _, err = materializeUpdateGameDelta(txApp, delta)
+		snapshot, err := loadGameSnapshot(txApp, arcadeRec, delta.BaseStateID)
 		if err != nil {
 			return err
 		}
-		stateID, err = UpdateArcadeGameTx(txApp, materialized, re.Auth.Id)
+		materialized, err = snapshot.materializeDelta(delta)
 		if err != nil {
 			return err
 		}
-		changedEntryIDs, err = loadChangedGameEntryIDs(txApp, delta.Arcade, stateID)
+		result, err := snapshot.saveTx(txApp, materialized, re.Auth.Id, "edit", "")
 		if err != nil {
 			return err
 		}
 		current := base
 		if arcadeRec.GetBool("public") {
-			current, _, err = xp.AwardArcadeGameEditExpTx(txApp, re.Auth.Id, delta.Arcade, changedEntryIDs, base, time.Now().UTC())
+			current, _, err = xp.AwardArcadeGameEditExpTx(txApp, re.Auth.Id, delta.Arcade, result.diff.changedEntryIDs(), base, time.Now().UTC())
 			if err != nil {
 				return err
 			}
 		}
 		xpFeedback = xp.BuildExpFeedback(base, current)
-		return nil
+		gameValue, err = arcadeinternal.ExpandSavedGame(txApp, result.batch, result.revisions, re.Auth.Id)
+		return err
 	}); err != nil {
 		if errors.Is(err, arcadeinternal.ErrArcadeWriteForbidden) {
 			return re.JSON(http.StatusForbidden, map[string]any{"error": err.Error()})
@@ -903,10 +832,6 @@ func UpdateArcadeGame(re *core.RequestEvent) error {
 			status = http.StatusConflict
 		}
 		return re.JSON(status, map[string]any{"error": "game update failed", "details": err.Error()})
-	}
-	gameValue, ok := arcadeinternal.BuildExpandedGameValue(re.App, stateID)
-	if !ok {
-		gameValue = map[string]any{"id": stateID, "items": []map[string]any{}}
 	}
 	return re.JSON(http.StatusOK, map[string]any{"arcade": delta.Arcade, "game": gameValue, "count": len(materialized.Games), "xp_feedback": xpFeedback})
 }
