@@ -243,9 +243,16 @@ price change in immutable history or `game_diff`.
 When an add has a verified cabinet, the server may reuse the newest inactive
 entry for the same arcade, canonical series, and cabinet. It orders candidates
 by matching history revision `created`, entry `created`, and entry id, all
-descending. Empty/unverified cabinets never participate in reuse. Reusing an
+descending. Empty/unverified cabinets never participate in automatic reuse. Reusing an
 entry also reactivates its durable flags. A different cabinet creates a new
 entry. Version changes are allowed only within the entry's series.
+
+Optional `remove_reasons` maps IDs in `remove` to `gone`, `wrong` or `other`.
+Only the corresponding `deleted` item receives a `reason`. Explicit
+`add[].restore_id` reserves an inactive identity from the same arcade and
+series, including when the cabinet is unverified. That `added` item has
+`restored: true`. Automatic matches skip all reservations regardless of input
+order. Prior batches stay immutable and the XP identity stays the same.
 
 New selections must use an active series and active non-alias version.
 A known cabinet must belong to that series and have an active compatibility

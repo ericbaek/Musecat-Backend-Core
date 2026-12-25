@@ -127,3 +127,43 @@ func TestOpenAPICapabilityNamesMatchPrivateResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIGameDeltaUndoIsOptionalAndAddOnly(t *testing.T) {
+	_, source, _, _ := runtime.Caller(0)
+	spec, err := os.ReadFile(filepath.Join(filepath.Dir(source), "../docs/openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type schema struct {
+		Required   []string
+		Properties map[string]struct {
+			Type                 string
+			AdditionalProperties struct{ Enum []string } `yaml:"additionalProperties"`
+		}
+	}
+	var contract struct {
+		Components struct {
+			Schemas struct {
+				Add    schema `yaml:"GameAtomInput"`
+				Modify schema `yaml:"GameAtomModifyInput"`
+				Delta  schema `yaml:"UpdateArcadeGameRequest"`
+			}
+		}
+	}
+	if err := yaml.Unmarshal(spec, &contract); err != nil {
+		t.Fatal(err)
+	}
+	schemas := contract.Components.Schemas
+	add, modify, delta := schemas.Add, schemas.Modify, schemas.Delta
+	if add.Properties["restore_id"].Type != "string" || slices.Contains(add.Required, "restore_id") {
+		t.Error("add must accept an optional restore_id")
+	}
+	if _, ok := modify.Properties["restore_id"]; ok || len(modify.Properties) == 0 {
+		t.Error("restore_id is not part of a modify object")
+	}
+	reasons := delta.Properties["remove_reasons"]
+	if reasons.Type != "object" || slices.Contains(delta.Required, "remove_reasons") ||
+		!slices.Equal(reasons.AdditionalProperties.Enum, []string{"gone", "wrong", "other"}) {
+		t.Error("remove_reasons must allow only the three optional removal annotations")
+	}
+}

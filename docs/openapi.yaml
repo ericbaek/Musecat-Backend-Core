@@ -3394,6 +3394,10 @@ components:
       type: object
       required: [game, location, quantity, price, tag]
       properties:
+        restore_id:
+          type: string
+          minLength: 1
+          description: Optional for add only. Reserves an inactive entry of this arcade and series even for an unverified cabinet. A missing, active, foreign or repeated identity returns 400. Explicit reservations precede automatic reuse.
         game:
           type: string
         id:
@@ -3470,6 +3474,12 @@ components:
           items:
             type: string
           description: Active `arcade_game_id` values to remove from the next state. The durable entries remain in history.
+        remove_reasons:
+          type: object
+          description: Optional map from an ID in remove to its history annotation. Invalid reasons or keys outside remove return 400.
+          additionalProperties:
+            type: string
+            enum: [gone, wrong, other]
     CreateArcadeFlagRequest:
       type: object
       required: [arcade, game_id, disruption, message]
@@ -8166,7 +8176,10 @@ paths:
         updates only `arcade.game_v2`. All three arrays are required. `modify`
         objects are complete replacements, not partial patches. Existing item ids
         are durable entries; a deleted entry may be reused when the same arcade,
-        series, and verified cabinet match historical state. Cabinet ids must be
+        series, and verified cabinet match historical state. An explicit
+        add[].restore_id reserves an inactive entry of this arcade and series
+        before automatic matches, including for an unverified cabinet.
+        remove_reasons annotates removed entries in the changelog. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
         New selections require an active series, active non-alias version and,
@@ -12082,7 +12095,10 @@ paths:
         updates only `arcade.game_v2`. All three arrays are required. `modify`
         objects are complete replacements, not partial patches. Existing item ids
         are durable entries; a deleted entry may be reused when the same arcade,
-        series, and verified cabinet match historical state. Cabinet ids must be
+        series, and verified cabinet match historical state. An explicit
+        add[].restore_id reserves an inactive entry of this arcade and series
+        before automatic matches, including for an unverified cabinet.
+        remove_reasons annotates removed entries in the changelog. Cabinet ids must be
         supported by the submitted version. Price titles accept strings or numbers
         (for example, a numeric credit count) and preserve their stored type.
         New selections require an active series, active non-alias version and,

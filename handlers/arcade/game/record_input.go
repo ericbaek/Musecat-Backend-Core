@@ -66,7 +66,7 @@ func (s gameSnapshot) updateBody() UpdateArcadeGameBody {
 // identity for an arcade's series and verified cabinet. The entry collection
 // intentionally does not store cabinet, so the historical revision table is
 // the source of truth for this match. Unverified cabinets never participate in
-// identity reuse because an empty cabinet cannot identify a physical machine.
+// automatic identity reuse because an empty cabinet cannot identify a physical machine.
 func findReusableGameEntryID(app core.App, arcadeID, seriesID, cabinetID, currentState string, reserved map[string]struct{}) (string, error) {
 	if strings.TrimSpace(cabinetID) == "" {
 		return "", nil
