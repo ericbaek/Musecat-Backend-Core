@@ -12,7 +12,7 @@ The score endpoint is ledger-based. It reads `user_level_log` and exposes the XP
 - Achievement comments and likes: 1 XP to the actor, shared maximum 5 XP per KST day. Own-post comments and self likes are excluded. Unlike/re-like cannot reward the same target again; deletion does not refund the cap.
 - `public` arcade creation or conversion: `5` XP
 - Arcade edit bonus: basic/hour/sns/gtk edits grant `2` XP when eligible. Game edits use the rolling seven-day distinct-entry target `0 → 0`, `1 → 2`, `2 → 4`, `3 → 6`, `4 → 8`, and `5+ → 10` XP; each request receives only the incremental difference from that target already awarded in the window.
-- `photo_submission`: `5` XP
+- Publishing a new photo earns 2 XP per photo, capped at 10 XP per user and arcade over a rolling seven days. Photo campaign targets earn 4 XP per photo with a 20 XP cap. Uploading, rearranging, removing or restoring a previously published photo earns 0 XP.
 - `flag`: `5` XP
 - `flag_reaction`: `3` XP
 - attendance check-in: `2` XP per successful KST-day first check-in
@@ -22,7 +22,7 @@ the one-time username setup is complete, XP-producing actions award `0` and do
 not create `user_level` or `user_level_log` records. Public-conversion XP
 previews likewise report no eligible XP during this period.
 
-Basic/hour/sns/gtk/photo grants use the existing seven-day cooldown per user +
+Basic/hour/sns/gtk grants use the existing seven-day cooldown per user +
 arcade + part. Game edits instead use a rolling seven-day set of distinct
 `arcade_game_id` values. The target is `min(10, 2*n)` and each request gets
 only the incremental difference from XP already granted in that window. A
@@ -49,6 +49,13 @@ backfill keep their existing policies.
 | `target_id` | Primary target id, such as a flag id or reaction id |
 | `detail` | Extra parsed context, such as attendance day or edit grant key |
 
+Current `xp:arcade-photo:<arcadeId>:<atomId>` grants and legacy
+`xp:arcade-photo-submission:<arcadeId>` rows use `source=arcade` and
+`action=photo_submission`. The target is the arcade. Current entries include
+`detail.atom_id`. Older `xp:arcade-edit:photo` entries retain `action=photo`
+and their original grant keys. Use each row's `exp` for the amount, including
+historical rates and corrections.
+
 `xp_feedback.previous_percent_to_next_level` and `xp_feedback.new_percent_to_next_level` show the level-progress percentage before and after the XP change.
 
 ## Score Response Shape
@@ -61,6 +68,7 @@ backfill keep their existing policies.
   "qualified": true,
   "threshold": 300,
   "can_request": true,
+  "closed": false,
   "entries": [
     {
       "id": "log_124",
@@ -125,8 +133,8 @@ Creates a supporter verification request.
 
 ### Behavior
 - The server recomputes the current supporter XP at request time.
-- If the user has at least `300` XP, a request record is created with `pending` status.
-- Telegram and Discord notifications are emitted immediately after creation.
+- While applications are open, if the user has at least `300` XP, a request record is created with `pending` status.
+- After commit, Full queues one best-effort operational notification for the pending request. A duplicate request queues none.
 - If the XP is below `300`, the request is rejected.
 
 ### Success Response
@@ -144,6 +152,7 @@ Creates a supporter verification request.
     "qualified": true,
     "threshold": 300,
     "can_request": true,
+    "closed": false,
     "entries": []
   }
 }
@@ -153,6 +162,9 @@ Creates a supporter verification request.
 - `400 Bad Request` when the XP threshold is not met
 - `401 Unauthorized` when the token is missing or invalid
 - `409 Conflict` when an active pending or approved request already exists
+- `410 Gone` when founding applications have closed. At 2027-01-01 00:00 KST
+  the score returns `closed=true` and `can_request=false`. Seasonal grants
+  then use the award ledger. Pausing seasonal issuance does not reopen requests.
 - `502 Bad Gateway` for request creation failures
 
 ## Frontend Notes

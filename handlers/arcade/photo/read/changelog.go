@@ -81,7 +81,7 @@ func ExpandChangelogAssets(re *core.RequestEvent, items []map[string]any) error 
 				continue
 			}
 			arcade := arcadeByID[atom.GetString("arcade")]
-			if !CanReadAtom(re.Auth, arcade, atom) {
+			if !CanReadAtom(re.App, re.Auth, arcade, atom) {
 				continue
 			}
 			assets = append(assets, map[string]any{"id": id, "file_url": FileURL(id)})

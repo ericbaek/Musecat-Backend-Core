@@ -11,11 +11,12 @@ import (
 	"mime/multipart"
 	"testing"
 
-	"github.com/ericbaek/musecat-backend-core/service/announcement"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/announcement"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 )
 
 func announcementCall(t *testing.T, app *tests.TestApp, method, path, token string, input any, want int) map[string]any {
@@ -67,7 +68,7 @@ func uploadAnnouncement(t *testing.T, app *tests.TestApp, token string, locales 
 
 func TestAnnouncementsPublicationLocalizationViewsAndArchive(t *testing.T) {
 	app := newArcadeTestApp(t)
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	userToken, user := createAuthUser(t, app)
 	otherToken, _ := createAuthUser(t, app)
 	call := func(method, path, token string, input any, want int) map[string]any {
@@ -179,7 +180,7 @@ func TestAnnouncementsPublicationLocalizationViewsAndArchive(t *testing.T) {
 
 func TestAnnouncementFanoutBoundedResumableAndAudienceCutoff(t *testing.T) {
 	app := newArcadeTestApp(t)
-	staffToken, staff := createAuthUserWithTags(t, app, []string{"developer"})
+	staffToken, staff := createAuthUserWithGrants(t, app, "admin")
 	item := uploadAnnouncement(t, app, staffToken, announcement.Locales)
 	id := item["id"].(string)
 	for index := 0; index < 205; index++ {
@@ -238,7 +239,7 @@ func TestAnnouncementFanoutBoundedResumableAndAudienceCutoff(t *testing.T) {
 
 func TestAnnouncementPublicationWithoutImageDescriptions(t *testing.T) {
 	app := newArcadeTestApp(t)
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
 	item := uploadAnnouncement(t, app, staffToken, []string{"ko"})
 	id := item["id"].(string)
 	slides := item["localizations"].(map[string]any)["ko"].(map[string]any)["slides"].([]any)
@@ -255,8 +256,8 @@ func TestAnnouncementPublicationWithoutImageDescriptions(t *testing.T) {
 
 func TestAnnouncementSelectedLocalesConstrainPublicContentInboxAndDevices(t *testing.T) {
 	app := newArcadeTestApp(t)
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	userToken, user := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
+	userToken, user := createOtherOwner(t, app)
 	call := func(method, path, token string, input any, want int) map[string]any {
 		return announcementCall(t, app, method, path, token, input, want)
 	}
@@ -343,7 +344,7 @@ func TestAnnouncementPushChoiceAndPublishedEdits(t *testing.T) {
 	for _, sendPush := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sendPush=%v", sendPush), func(t *testing.T) {
 			app := newArcadeTestApp(t)
-			staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+			staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
 			userToken, user := createAuthUser(t, app)
 			if err := app.RunInTransaction(func(tx core.App) error {
 				_, err := usernotification.UpsertDeviceTx(tx, user.Id, "https://fcm.googleapis.com/fcm/send/push-choice", map[string]string{"endpoint": "unused"}, "ko")
@@ -414,7 +415,7 @@ func TestAnnouncementPushChoiceAndPublishedEdits(t *testing.T) {
 
 func TestAnnouncementSlideLinksPersistValidateAndClear(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	item := uploadAnnouncement(t, app, token, []string{"ko"})
 	id := item["id"].(string)
 	slides := item["localizations"].(map[string]any)["ko"].(map[string]any)["slides"].([]any)

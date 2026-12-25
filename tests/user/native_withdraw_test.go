@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 type withdrawHTTP struct {
@@ -226,6 +228,7 @@ func TestCanonicalNativeWithdrawActualHTTPWireAndAllSessionInvalidation(t *testi
 }
 
 func TestCanonicalNativeWithdrawOAuthAndOfficialExactPassword(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	for _, mode := range []string{"native", "web"} {
 		for _, official := range []bool{false, true} {
 			t.Run(mode+map[bool]string{false: "OAuth", true: "Official"}[official], func(t *testing.T) {
@@ -233,9 +236,9 @@ func TestCanonicalNativeWithdrawOAuthAndOfficialExactPassword(t *testing.T) {
 				web, u := createAuthUser(t, h.app, true)
 				externalLogin(t, h.app, u)
 				if official {
-					u.Set("tags", []string{"arcade_owner", "supporter"})
+					accessfixture.Grant(t, h.app, u, "founding_supporter")
 					arcade := seedVisitArcade(t, h.app, "Asia/Seoul")
-					u.Set("owns", []string{arcade.Id})
+					accessfixture.Own(t, h.app, u, arcade.Id)
 					u.SetPassword(" secret123 ")
 					if h.app.Save(u) != nil {
 						t.Fatal("official fixture")
@@ -259,7 +262,7 @@ func TestCanonicalNativeWithdrawOAuthAndOfficialExactPassword(t *testing.T) {
 				if e != nil || len(links) != 0 {
 					t.Fatal("OAuth links retained")
 				}
-				if official && (!reflect.DeepEqual(saved.GetStringSlice("tags"), []string{"supporter"}) || len(saved.GetStringSlice("owns")) != 0) {
+				if official && (accessfixture.ActiveRows(t, h.app, saved, "arcade_member") != 0 || accessfixture.ActiveRows(t, h.app, saved, "user_award") == 0) {
 					t.Fatal("official ownership not cleared or unrelated role lost")
 				}
 			})
@@ -289,12 +292,13 @@ func TestCanonicalNativeWithdrawBanAllowedOnlyForClosure(t *testing.T) {
 }
 
 func TestCanonicalNativeWithdrawRollbackKeepsCredentialsAndBusinessState(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	h := newWithdrawHTTP(t, true)
 	web, u := createAuthUser(t, h.app, true)
 	externalLogin(t, h.app, u)
 	arcade := seedVisitArcade(t, h.app, "Asia/Seoul")
-	u.Set("tags", []string{"arcade_owner", "supporter"})
-	u.Set("owns", []string{arcade.Id})
+	accessfixture.Grant(t, h.app, u, "founding_supporter")
+	accessfixture.Own(t, h.app, u, arcade.Id)
 	u.SetPassword(" exact official ")
 	if h.app.Save(u) != nil {
 		t.Fatal("rollback official fixture")
@@ -314,7 +318,7 @@ func TestCanonicalNativeWithdrawRollbackKeepsCredentialsAndBusinessState(t *test
 	links, _ := h.app.FindAllExternalAuthsByRecord(saved)
 	var bans int
 	h.app.DB().NewQuery("SELECT count(*) FROM user_ban WHERE id={:u}").Bind(dbx.Params{"u": u.Id}).Row(&bans)
-	if saved.TokenKey() != oldKey || saved.Email() != oldEmail || saved.GetBool("withdrawn") || len(links) != 1 || bans != 0 || !reflect.DeepEqual(saved.GetStringSlice("tags"), []string{"arcade_owner", "supporter"}) || !reflect.DeepEqual(saved.GetStringSlice("owns"), []string{arcade.Id}) {
+	if saved.TokenKey() != oldKey || saved.Email() != oldEmail || saved.GetBool("withdrawn") || len(links) != 1 || bans != 0 || !accessfixture.Access(t, h.app, saved).Owns(arcade.Id) || !accessfixture.Access(t, h.app, saved).Perks.Active {
 		t.Fatal("withdraw transaction partially committed")
 	}
 	if _, e := (nativeauth.Service{Clients: nativeLoginClients}).Authenticate(h.app, session.AccessToken); e != nil {

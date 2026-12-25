@@ -3,7 +3,6 @@ package usernotification
 import (
 	"context"
 	"encoding/json"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 
 	"github.com/ericbaek/musecat-backend-core/service/announcement"
 	"github.com/pocketbase/dbx"
@@ -73,10 +72,14 @@ func createAnnouncementTx(app core.App, user, publication *core.Record) error {
 func AnnouncementCopy(row *core.Record, locale string) announcement.Copy {
 	localized := map[string]announcement.Copy{}
 	_ = json.Unmarshal([]byte(row.GetString("announcement_copy")), &localized)
+	return localized[announcementLocale(locale)]
+}
+
+func announcementLocale(locale string) string {
 	if locale != "en" && locale != "ja" {
-		locale = "ko"
+		return "ko"
 	}
-	return localized[locale]
+	return locale
 }
 
 func announcementVisible(app core.App, user, row *core.Record) bool {
@@ -92,31 +95,9 @@ func announcementItem(row *core.Record, locale string) map[string]any {
 	return map[string]any{"id": row.Id, "kind": AnnouncementKind, "read": row.GetBool("read"), "created": row.GetString("created"), "arcadeName": "", "gameName": "", "title": copy.Title, "message": copy.Summary, "reaction": "", "url": announcement.URL(row.GetString("announcement"))}
 }
 
-func ItemLocalized(app core.App, row *core.Record, locale string) map[string]any {
-	if IsCommunity(row.GetString("kind")) {
-		return communityItem(app, row, locale)
-	}
-	if row.GetString("kind") == AimeKind {
-		return AimeItem(row, locale)
-	}
-	if row.GetString("kind") == AppBetaLevelKind {
-		return appBetaLevelItem(row, locale)
-	}
-	if row.GetString("kind") == AnnouncementKind {
-		return announcementItem(row, locale)
-	}
-	if row.GetString("kind") == "message" {
-		return messaging.NotificationItemLocalized(app, row, locale)
-	}
-	return Item(app, row)
-}
-
 func AnnouncementLocaleAllowed(row *core.Record, locale string) bool {
 	localized := map[string]announcement.Copy{}
 	_ = json.Unmarshal([]byte(row.GetString("announcement_copy")), &localized)
-	if locale != "en" && locale != "ja" {
-		locale = "ko"
-	}
-	_, allowed := localized[locale]
+	_, allowed := localized[announcementLocale(locale)]
 	return allowed
 }

@@ -3,22 +3,25 @@ package arcade_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMessagingDMPrivacyIdempotencyAndRead(t *testing.T) {
 	app := newArcadeTestApp(t)
-	aToken, a := createAuthUserWithTags(t, app, []string{})
-	bToken, b := createAuthUserWithTags(t, app, []string{})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	otherToken, _ := createAuthUserWithTags(t, app, []string{})
+	aToken, a := createAuthUser(t, app)
+	bToken, b := createAuthUser(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
+	otherToken, _ := createAuthUser(t, app)
 	call := func(method, path, body, token string, want int) map[string]any {
 		t.Helper()
 		res := executeJSONRequest(t, app, method, path, body, map[string]string{"Authorization": "Bearer " + token})
@@ -92,8 +95,8 @@ func TestMessagingDMPrivacyIdempotencyAndRead(t *testing.T) {
 }
 func TestMessagingPairRaceAndRollback(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	_, b := createAuthUserWithTags(t, app, []string{})
+	_, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
 	for _, id := range []string{a.Id, b.Id} {
 		if err := messaging.Preference(app, id, "everyone"); err != nil {
 			t.Fatal(err)
@@ -142,8 +145,8 @@ func TestMessagingPairRaceAndRollback(t *testing.T) {
 
 func TestMessagingInquiry(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, a := createAuthUser(t, app)
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InitialMessage: messaging.SendInput{Text: "need help", ClientMessageID: "create"}})
 	if err != nil {
 		t.Fatalf("create: %+v", err)
@@ -159,8 +162,8 @@ func TestMessagingInquiry(t *testing.T) {
 	if err != nil || s.UnreadCount != 1 || s.CounterpartReadSequence != nil {
 		t.Fatal(s, err)
 	}
-	staff.Set("tags", []string{})
-	staff.Set("tag", []string{})
+	accessfixture.RevokeGrants(t, app, staff)
+
 	if err = app.Save(staff); err != nil {
 		t.Fatal(err)
 	}
@@ -171,9 +174,9 @@ func TestMessagingInquiry(t *testing.T) {
 
 func TestMessagingSequenceDeltaAndAudienceIsolation(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	_, b := createAuthUserWithTags(t, app, []string{})
-	_, outsider := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
+	_, outsider := createAuthUserWithGrants(t, app, "moderator")
 	_ = messaging.Preference(app, a.Id, "everyone")
 	_ = messaging.Preference(app, b.Id, "everyone")
 	c, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
@@ -244,7 +247,7 @@ func TestMessagingSequenceDeltaAndAudienceIsolation(t *testing.T) {
 
 func TestMessagingInquiryCreateReplayHTTP(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, _ := createAuthUserWithTags(t, app, []string{})
+	token, _ := createAuthUser(t, app)
 	body := `{"kind":"inquiry","inbox":{"type":"team","id":"musecat"},"initialMessage":{"text":"help","clientMessageId":"initial-retry"}}`
 	var id string
 	for i, want := range []int{201, 200} {
@@ -296,8 +299,8 @@ func TestMessagingSchemaValidatesExistingContract(t *testing.T) {
 
 func TestMessagingBlockSaveFailureIsNotAcknowledged(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, a := createAuthUserWithTags(t, app, []string{})
-	_, b := createAuthUserWithTags(t, app, []string{})
+	_, a := createAuthUser(t, app)
+	_, b := createAuthUser(t, app)
 	sub := messaging.Events(app).Subscribe(a.Id)
 	defer messaging.Events(app).Unsubscribe(sub)
 	app.OnRecordCreate(messaging.Blocks).Bind(&hook.Handler[*core.RecordEvent]{Id: "reject-block", Func: func(e *core.RecordEvent) error { return fmt.Errorf("forced rollback") }})
@@ -313,18 +316,18 @@ func TestMessagingBlockSaveFailureIsNotAcknowledged(t *testing.T) {
 
 func TestMessagingCreationQuotaCountsOnlyInitiator(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, recipient := createAuthUserWithTags(t, app, []string{})
+	_, recipient := createAuthUser(t, app)
 	if err := messaging.Preference(app, recipient.Id, "everyone"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 10; i++ {
-		_, sender := createAuthUserWithTags(t, app, []string{})
+		_, sender := createAuthUser(t, app)
 		if _, err := messaging.Create(app, sender.Id, messaging.CreateInput{Kind: "dm", PeerUserID: recipient.Id}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := 0; i < 11; i++ {
-		_, peer := createAuthUserWithTags(t, app, []string{})
+		_, peer := createAuthUser(t, app)
 		if err := messaging.Preference(app, peer.Id, "everyone"); err != nil {
 			t.Fatal(err)
 		}
@@ -347,8 +350,8 @@ func TestMessagingCreationQuotaCountsOnlyInitiator(t *testing.T) {
 
 func TestMessagingEmptyDMIsListedOnlyAfterFirstMessage(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, sender := createAuthUserWithTags(t, app, []string{})
-	_, peer := createAuthUserWithTags(t, app, []string{})
+	_, sender := createAuthUser(t, app)
+	_, peer := createAuthUser(t, app)
 	if err := messaging.Preference(app, peer.Id, "everyone"); err != nil {
 		t.Fatal(err)
 	}

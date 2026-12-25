@@ -14,11 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativePhotoUpload(t *testing.T, app *tests.TestApp, arcade, token string, files []uploadTestFile, status int) map[string]any {
@@ -202,10 +204,7 @@ func TestCanonicalNativePhotoACLKeepsContributorCreatorReviewerAndUploaderPolicy
 	_, foreign := createAuthUser(t, app)
 	_, other := nativeNearbySession(t, app, foreign)
 	_, reviewer := createAuthUser(t, app)
-	reviewer.Set("tags", []string{"moderator"})
-	if err := app.Save(reviewer); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, reviewer, "moderator")
 	_, review := nativeNearbySession(t, app, reviewer)
 	public, _ := seedPublicArcade(t, app, owner.Id, arcadeSeed{Name: "Public photo policy", Address: "Synthetic", Location: location{Lat: 37.5665, Lon: 126.978}})
 	private, _ := seedArcade(t, app, owner.Id, arcadeSeed{Name: "Private photo policy", Address: "Synthetic", Location: location{Lat: 37.5665, Lon: 126.978}})

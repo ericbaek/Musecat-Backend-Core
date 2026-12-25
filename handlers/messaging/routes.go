@@ -212,8 +212,21 @@ func Status(re *core.RequestEvent) error {
 	out, err := messaging.SetStatusFor(re.App, requestPrincipal(re), re.Request.PathValue("id"), in.Status)
 	return reply(re, 200, out, err)
 }
+func dmPolicyReply(re *core.RequestEvent, status int, body any, err error) error {
+	var apiErr *router.ApiError
+	if err != nil && !errors.As(err, &apiErr) {
+		err = re.InternalServerError("Could not process DM settings.", err)
+	}
+	if status == http.StatusNoContent && err == nil {
+		re.Response.Header().Set("Cache-Control", "private, no-store")
+		return re.NoContent(status)
+	}
+	return reply(re, status, body, err)
+}
+
 func Preferences(re *core.RequestEvent) error {
-	return reply(re, 200, map[string]any{"receive": messaging.Receive(re.App, re.Auth.Id)}, nil)
+	receive, err := messaging.ReceivePreference(re.App, re.Auth.Id)
+	return dmPolicyReply(re, 200, map[string]any{"receive": receive}, err)
 }
 func SetPreferences(re *core.RequestEvent) error {
 	var in struct {
@@ -223,23 +236,17 @@ func SetPreferences(re *core.RequestEvent) error {
 		return re.BadRequestError("Invalid preferences.", nil)
 	}
 	err := messaging.Preference(re.App, re.Auth.Id, in.Receive)
-	return reply(re, 200, in, err)
+	return dmPolicyReply(re, 200, in, err)
 }
 func Blocks(re *core.RequestEvent) error {
 	items, err := messaging.BlockList(re.App, re.Auth.Id)
-	return reply(re, 200, map[string]any{"items": items}, err)
+	return dmPolicyReply(re, 200, map[string]any{"items": items}, err)
 }
 func Block(re *core.RequestEvent) error {
-	if err := messaging.Block(re.App, re.Auth.Id, re.Request.PathValue("userId"), false); err != nil {
-		return reply(re, 204, nil, err)
-	}
-	return re.NoContent(204)
+	return dmPolicyReply(re, 204, nil, messaging.Block(re.App, re.Auth.Id, re.Request.PathValue("userId"), false))
 }
 func Unblock(re *core.RequestEvent) error {
-	if err := messaging.Block(re.App, re.Auth.Id, re.Request.PathValue("userId"), true); err != nil {
-		return err
-	}
-	return re.NoContent(204)
+	return dmPolicyReply(re, 204, nil, messaging.Block(re.App, re.Auth.Id, re.Request.PathValue("userId"), true))
 }
 func Recipients(re *core.RequestEvent) error {
 	limit := 10
@@ -304,20 +311,37 @@ func eventsWithNative(re *core.RequestEvent, nativeClients []nativeauth.Client) 
 		}
 		return controller.Flush()
 	}
+	token := strings.TrimPrefix(re.Request.Header.Get("Authorization"), "Bearer ")
+	nativeSession, _ := re.Get(nativeauth.SessionContextKey).(string)
 	valid := func() bool {
-		token := strings.TrimPrefix(re.Request.Header.Get("Authorization"), "Bearer ")
-		u, err := re.App.FindAuthRecordByToken(token, core.TokenTypeAuth)
-		if err != nil && len(nativeClients) > 0 {
+		var u *core.Record
+		var err error
+		if nativeSession != "" {
 			u, _, err = (nativeauth.Service{Clients: nativeClients}).AuthenticateSession(re.App, token)
+			if err != nil && !errors.Is(err, nativeauth.ErrInvalid) {
+				// Close on a transient storage failure without telling the device
+				// to discard credentials that may still be valid.
+				re.App.Logger().Error("native stream session lookup failed", "error", err)
+				return false
+			}
+		} else {
+			u, err = re.App.FindAuthRecordByToken(token, core.TokenTypeAuth)
 		}
-		if err != nil || u.Id != re.Auth.Id {
-			return false
+		if err == nil && u.Id == re.Auth.Id {
+			_, err = messaging.ActiveUser(re.App, u.Id)
+			if err == nil {
+				return true
+			}
+			var denied *router.ApiError
+			if !errors.As(err, &denied) || denied.Status != http.StatusForbidden {
+				re.App.Logger().Error("stream account lookup failed", "error", err)
+				return false
+			}
 		}
-		_, err = messaging.ActiveUser(re.App, u.Id)
-		return err == nil
+		_ = write(messaging.Event{Name: "session.expired"})
+		return false
 	}
 	if !valid() {
-		_ = write(messaging.Event{Name: "session.expired"})
 		return nil
 	}
 	if err := write(messaging.Event{Name: "ready"}); err != nil {
@@ -335,14 +359,12 @@ func eventsWithNative(re *core.RequestEvent, nativeClients []nativeauth.Client) 
 			return nil
 		case <-sub.Overflow:
 			if !valid() {
-				_ = write(messaging.Event{Name: "session.expired"})
 				return nil
 			}
 			_ = write(messaging.Event{Name: "resync"})
 			return nil
 		case <-heartbeat.C:
 			if !valid() {
-				_ = write(messaging.Event{Name: "session.expired"})
 				return nil
 			}
 			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -354,7 +376,6 @@ func eventsWithNative(re *core.RequestEvent, nativeClients []nativeauth.Client) 
 			}
 		case event := <-sub.Events:
 			if !valid() {
-				_ = write(messaging.Event{Name: "session.expired"})
 				return nil
 			}
 			if event.ID != "" {

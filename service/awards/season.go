@@ -1,7 +1,6 @@
 // Package awards runs the seasonal supporter program and the profile award
 // collection. The collection (milestones, feats, name badges) opens as soon as
-// it is deployed; seasons, and with them the supporter program that replaces
-// the founding-supporter tags, start on 2027-01-01 KST.
+// it is deployed; seasons, and with them the automatic supporter program, start on 2027-01-01 KST.
 //
 // Seasons are calendar half-years in KST. Domain points are the net XP a user
 // earned in one season, grouped by the user_level_log kind prefix, so a season
@@ -18,9 +17,8 @@ import (
 
 var kst = time.FixedZone("KST", 9*60*60)
 
-// LaunchAt is when the first season (2027 S1) starts and the seasonal
-// supporter program replaces the founding-supporter tags. Before it, perks keep
-// their legacy tag behaviour and no season medal is issued.
+// LaunchAt is when the first season (2027 S1) starts and automatic
+// supporter qualification begins. Founders already have their award.
 var LaunchAt = time.Date(2027, time.January, 1, 0, 0, 0, 0, kst)
 
 // FoundingPerksEnd is when founding supporters' perks end; their badge stays.
@@ -49,8 +47,7 @@ func init() {
 // production: it would issue season medals and switch perks early.
 const PreviewEnv = "MUSECAT_SEASON_AWARDS_PREVIEW"
 
-// DisableEnv hides and stops the whole system without touching data; perks
-// fall back to the legacy tags until it is removed again.
+// DisableEnv pauses seasonal awards. Founders keep their original expiry.
 const DisableEnv = "MUSECAT_SEASON_AWARDS"
 
 // Open reports whether the award collection is on: milestones, feats and name
@@ -121,6 +118,23 @@ func ParseSeason(id string) (Season, bool) {
 // of the season after the one it was earned in.
 func SupporterPerksUntil(s Season) time.Time { return s.Next().End }
 
+// seasonBenefitEnd bounds both the displayed trophy and live permissions.
+// An award can expire earlier, but never extend or predate its season window.
+func seasonBenefitEnd(id string, now time.Time) (time.Time, bool) {
+	s, ok := ParseSeason(id)
+	if !ok || id != s.ID || now.Before(s.Start) {
+		return time.Time{}, false
+	}
+	end := SupporterPerksUntil(s)
+	return end, now.Before(end)
+}
+
 // ledgerTime formats t the way PocketBase stores date and autodate fields
 // (user_level_log.created and arcade_visit.visited_at alike).
 func ledgerTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000Z") }
+
+// FoundingApplicationsOpen closes permanently at the first season boundary,
+// even if seasonal issuance is temporarily paused.
+func FoundingApplicationsOpen(t time.Time) bool {
+	return t.Before(LaunchAt) && !Launched(t)
+}

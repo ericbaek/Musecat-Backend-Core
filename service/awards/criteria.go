@@ -1,6 +1,10 @@
 package awards
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+)
 
 // Domain is one contribution area a season ranks separately.
 type Domain string
@@ -31,6 +35,9 @@ const (
 // ClassifyKind maps a user_level_log kind to its season domain. Attendance,
 // campaign, admin and ranking kinds belong to no domain and return "".
 func ClassifyKind(kind string) Domain {
+	if _, _, ok := xp.ParseArcadePhotoGrant(kind); ok {
+		return DomainPhoto
+	}
 	parts := strings.Split(strings.TrimSpace(kind), ":")
 	if len(parts) < 2 || parts[0] != "xp" {
 		return ""
@@ -51,8 +58,6 @@ func ClassifyKind(kind string) Domain {
 		}
 	case "arcade-public":
 		return DomainPioneer
-	case "arcade-photo", "arcade-photo-submission":
-		return DomainPhoto
 	case "flag", "flag-reaction", "flag-delete", "flag-reaction-delete":
 		return DomainMaintenance
 	case "arcade-visit":

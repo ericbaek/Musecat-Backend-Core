@@ -545,10 +545,10 @@ components:
         sub: {type: string, description: App-specific stable subject.}
         preferred_username: {type: string, description: Musecat username; also part of the profile link.}
         nickname: {type: string}
-        picture: {type: string, format: uri, description: Absolute public avatar URL, omitted when no avatar is set.}
+        picture: {type: string, format: uri, description: "Absolute public avatar URL, omitted when no avatar is set."}
         profile: {type: string, format: uri, description: Public Musecat profile page.}
         musecat_level: {type: integer}
-        musecat_country: {type: string, description: Primary profile country (ISO 3166-1 alpha-2), omitted when unset.}
+        musecat_country: {type: string, description: "Primary profile country (ISO 3166-1 alpha-2), omitted when unset."}
     ErrorResponse:
       type: object
       required: [error]
@@ -607,7 +607,7 @@ paths:
       tags: [OAuth delegation]
       summary: Discover Sign in with Musecat endpoints and RS256 profile
       responses:
-        '200': {description: OIDC discovery with issuer, authorization/token/userinfo endpoints, jwks_uri, pairwise subjects and RS256. Cache-Control no-store., content: {application/json: {schema: {type: object}}}}
+        '200': {description: "OIDC discovery with issuer, authorization/token/userinfo endpoints, jwks_uri, pairwise subjects and RS256. Cache-Control no-store.", content: {application/json: {schema: {type: object}}}}
         '503': {description: OAuth or OIDC signing keys are not configured.}
   /oauth/jwks:
     get:
@@ -625,7 +625,7 @@ paths:
       responses:
         '200': {description: UserInfo, content: {application/json: {schema: {$ref: '#/components/schemas/DelegatedProfile'}}}}
         '400': {description: Invalid request.}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Missing explicit openid scope.}
     post:
       tags: [OAuth delegation]
@@ -1303,7 +1303,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DelegatedProfile'
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/games:
@@ -1335,7 +1335,7 @@ paths:
                         id: {type: string}
                         name: {type: string}
                         short_name: {type: string}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/favorites:
@@ -1369,7 +1369,7 @@ paths:
                         address: {type: string}
                         country: {type: string}
                         closed: {type: boolean}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/me/visits:
@@ -1415,7 +1415,7 @@ paths:
                         country: {type: string}
                         visit_count: {type: integer}
                         last_visit_day: {type: string, format: date}
-        '401': {description: Invalid, expired or revoked bearer token.}
+        '401': {description: "Invalid, expired or revoked bearer token."}
         '403': {description: Restricted user or insufficient scope.}
         '429': {description: Rate limited.}
   /developer/v1/arcade:

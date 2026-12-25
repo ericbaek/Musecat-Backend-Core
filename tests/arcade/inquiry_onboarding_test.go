@@ -7,20 +7,18 @@ import (
 	"testing"
 
 	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestInquiryDefaultOffAndOwnerOnboarding(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	token, user := createAuthUserWithTags(t, app, []string{})
-	ownerToken, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	staffToken, _ := createAuthUserWithTags(t, app, []string{"moderator"})
-	foreignToken, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	token, user := createAuthUser(t, app)
+	ownerToken, owner := createAuthUser(t, app)
+	staffToken, _ := createAuthUserWithGrants(t, app, "moderator")
+	foreignToken, _ := createOtherOwner(t, app)
 	id, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Owned private arcade", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{id})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, id)
 	call := func(method, path, body, auth string, want int) map[string]any {
 		t.Helper()
 		headers := map[string]string{}
@@ -40,10 +38,13 @@ func TestInquiryDefaultOffAndOwnerOnboarding(t *testing.T) {
 		return call("GET", "/user/arcade-inquiry-onboarding", "", auth, 200)["items"].([]any)
 	}
 	call("GET", "/user/arcade-inquiry-onboarding", "", "", 401)
-	for _, auth := range []string{token, staffToken, foreignToken} {
+	for _, auth := range []string{token, staffToken} {
 		if len(onboarding(auth)) != 0 {
 			t.Fatal("foreign onboarding leaked")
 		}
+	}
+	if other := onboarding(foreignToken); len(other) != 1 || other[0].(map[string]any)["arcadeName"] != "Other official arcade" {
+		t.Fatal("unexpected onboarding for another owner", other)
 	}
 	arcade, _ := app.FindRecordById("arcade", id)
 	for _, stored := range []any{nil, map[string]any{}, map[string]any{"mode": "invalid", "configured": true}} {
@@ -98,10 +99,7 @@ func TestInquiryDefaultOffAndOwnerOnboarding(t *testing.T) {
 	if err := app.Save(arcade); err != nil {
 		t.Fatal(err)
 	}
-	owner.Set("owns", []string{})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
 	if len(onboarding(ownerToken)) != 0 {
 		t.Fatal("revoked ownership retained")
 	}

@@ -1,19 +1,19 @@
 package messaging
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
+	"github.com/ericbaek/musecat-backend-core/service/displayname"
 )
 
 func conversationAudience(app core.App, c *core.Record) ([]string, error) {
@@ -44,19 +44,19 @@ func conversationAudience(app core.App, c *core.Record) ([]string, error) {
 		}
 		staffAccess = invited[c.Id]
 	}
-	rows, err := app.FindRecordsByFilter("user", "withdrawn=false && (({:staff}=true && (tags ~ 'developer' || tags ~ 'moderator')) || owns ~ {:arcade})", "id", 201, 0, dbx.Params{"arcade": q.GetString("inbox_id"), "staff": staffAccess})
+	arcadeID := ""
+	if q.GetString("inbox_type") == "arcade" {
+		arcadeID = q.GetString("inbox_id")
+	}
+	rows, err := roles.Responders(app, arcadeID, staffAccess, 201)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) > 200 {
 		return nil, fmt.Errorf("inquiry responder audience exceeds transaction bound")
 	}
-	var arcade *core.Record
-	if q.GetString("inbox_type") == "arcade" {
-		arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
-	}
 	for _, u := range rows {
-		if u.Id != q.GetString("requester") && ((staffAccess && supportfeedback.IsStaff(u)) || officialResponder(u, arcade)) {
+		if u.Id != q.GetString("requester") {
 			ids = append(ids, u.Id)
 		}
 	}
@@ -71,14 +71,18 @@ func notifyMessageTx(app core.App, c, m *core.Record, audience []string) error {
 		return err
 	}
 	recipients := []string{}
-	var q, arcade *core.Record
+	var q *core.Record
 	if c.GetString("kind") == "inquiry" {
 		q, err = inquiry(app, c.Id)
 		if err != nil {
 			return err
 		}
-		if q.GetString("inbox_type") == "arcade" {
-			arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
+	}
+	var grants map[string]roles.Assignments
+	if q != nil {
+		grants, err = roles.LoadMany(app, audience)
+		if err != nil {
+			return err
 		}
 	}
 	for _, id := range audience {
@@ -86,7 +90,7 @@ func notifyMessageTx(app core.App, c, m *core.Record, audience []string) error {
 		if u == nil || id == m.GetString("sender_user") || slices.Contains(recipients, id) {
 			continue
 		}
-		notify := notificationRecipient(u, q, arcade, m)
+		notify := notificationRecipient(u, q, grants[id], m)
 		if notify {
 			recipients = append(recipients, id)
 		}
@@ -129,7 +133,7 @@ func NotificationDeliverable(app core.App, user, row *core.Record) bool {
 	if user == nil || row.GetString("user") != user.Id {
 		return false
 	}
-	c, current, err := Access(app, user.Id, row.GetString("conversation"))
+	c, current, err := openConversation(app, Principal{UserID: user.Id}, row.GetString("conversation"))
 	if err != nil {
 		return false
 	}
@@ -137,23 +141,20 @@ func NotificationDeliverable(app core.App, user, row *core.Record) bool {
 	if err != nil || m.GetString("conversation") != c.Id {
 		return false
 	}
-	var q, arcade *core.Record
+	var q *core.Record
 	if c.GetString("kind") == "inquiry" {
 		q, err = inquiry(app, c.Id)
 		if err != nil {
 			return false
-		}
-		if q.GetString("inbox_type") == "arcade" {
-			arcade, _ = app.FindRecordById("arcade", q.GetString("inbox_id"))
 		}
 	}
 	if row.GetBool("read") {
 		return false
 	}
 	read, err := app.FindRecordsByFilter(Reads, "conversation={:c} && user={:u} && last_read_sequence>={:s}", "", 1, 0, dbx.Params{"c": c.Id, "u": user.Id, "s": m.GetInt("sequence")})
-	return err == nil && len(read) == 0 && notificationRecipient(current, q, arcade, m)
+	return err == nil && len(read) == 0 && notificationRecipient(current.User, q, current.grants, m)
 }
-func notificationRecipient(u, q, arcade, m *core.Record) bool {
+func notificationRecipient(u, q *core.Record, a roles.Assignments, m *core.Record) bool {
 	if u == nil || u.Id == m.GetString("sender_user") {
 		return false
 	}
@@ -164,13 +165,9 @@ func notificationRecipient(u, q, arcade, m *core.Record) bool {
 	if m.GetString("acting_type") != "user" && m.GetString("acting_type") != "guest" {
 		notify = u.Id == q.GetString("requester")
 	} else if u.Id != q.GetString("requester") {
-		notify = q.GetString("inbox_type") == "team" || officialResponder(u, arcade)
+		notify = (q.GetString("inbox_type") == "team" && a.Staff()) || (q.GetString("inbox_type") == "arcade" && a.Owns(q.GetString("inbox_id")))
 	}
-	return notify || (q.GetString("inbox_type") == "arcade" && slices.Contains(m.GetStringSlice("mentions"), "musecat") && supportfeedback.IsStaff(u))
-}
-
-func officialResponder(u, arcade *core.Record) bool {
-	return arcade != nil && slices.Contains(u.GetStringSlice("owns"), arcade.Id) && arcadereport.CanManage(u, arcade)
+	return notify || (q.GetString("inbox_type") == "arcade" && slices.Contains(m.GetStringSlice("mentions"), "musecat") && a.Staff())
 }
 
 // Resolve account and email bans together, never once per notification recipient.
@@ -183,36 +180,16 @@ func activeRecipients(app core.App, ids []string) (map[string]*core.Record, erro
 	if err != nil {
 		return nil, err
 	}
-	hashes := []string{}
-	byHash := map[string]string{}
+	emails := make(map[string]string, len(users))
 	for _, u := range users {
-		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(u.Email()))))
-		hash := hex.EncodeToString(sum[:])
-		hashes = append(hashes, hash)
-		byHash[u.Id] = hash
+		emails[u.Id] = u.Email()
 	}
-	rawIDs, _ := json.Marshal(ids)
-	rawHashes, _ := json.Marshal(hashes)
-	collection, err := app.FindCollectionByNameOrId("user_ban")
+	banned, err := access.BannedAccounts(app, emails, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	bans := []*core.Record{}
-	err = app.RecordQuery(collection).AndWhere(dbx.NewExp(`id IN (SELECT value FROM json_each({:ids})) OR hashed_email IN (SELECT value FROM json_each({:hashes}))`, dbx.Params{"ids": string(rawIDs), "hashes": string(rawHashes)})).All(&bans)
-	if err != nil {
-		return nil, err
-	}
-	blockedIDs, blockedHashes := map[string]bool{}, map[string]bool{}
-	for _, ban := range bans {
-		until := strings.TrimSpace(ban.GetString("until"))
-		dt, e := types.ParseDateTime(until)
-		if until == "" || (e == nil && !dt.IsZero() && dt.Time().After(time.Now().UTC())) {
-			blockedIDs[ban.Id] = true
-			blockedHashes[ban.GetString("hashed_email")] = true
-		}
-	}
 	for _, u := range users {
-		if !u.GetBool("withdrawn") && !blockedIDs[u.Id] && !blockedHashes[byHash[u.Id]] {
+		if !u.GetBool("withdrawn") && !banned[u.Id] {
 			out[u.Id] = u
 		}
 	}
@@ -222,42 +199,137 @@ func NotificationVisible(app core.App, user, row *core.Record) bool {
 	if user == nil || row.GetString("user") != user.Id {
 		return false
 	}
-	c, _, err := Access(app, user.Id, row.GetString("conversation"))
+	viewer, err := (Principal{UserID: user.Id}).resolve(app)
 	if err != nil {
 		return false
 	}
-	if c.GetString("kind") != "inquiry" {
-		return true
-	}
-	q, err := inquiry(app, c.Id)
-	if err != nil {
-		return false
-	}
-	if q.GetString("inbox_type") != "arcade" || q.GetString("requester") == user.Id {
-		return true
-	}
-	arcade, _ := app.FindRecordById("arcade", q.GetString("inbox_id"))
-	if officialResponder(user, arcade) {
-		return true
-	}
-	invited, err := mentionedConversations(app, []string{c.Id})
-	return err == nil && invited[c.Id]
+	acl, params := accountConversationSQL(viewer.ID, viewer.grants, true)
+	params["conversation"] = row.GetString("conversation")
+	var visible bool
+	err = app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM messaging_conversation c WHERE c.id={:conversation} AND (" + acl + "))").Bind(params).Row(&visible)
+	return err == nil && visible
 }
+
+// NotificationInboxFilter applies the same personal visibility policy as
+// NotificationVisible, then keeps only the highest received sequence. This
+// grouping must happen before applying a page cursor or filtering on read.
+// Rank the account's received messages once instead of searching for a
+// higher sequence separately for every event in a busy conversation.
+func NotificationInboxFilter(user string, grants roles.Assignments) dbx.Expression {
+	acl, params := accountConversationSQL(user, grants, true)
+	return dbx.NewExp(`user_notification.kind='message'
+		AND EXISTS(SELECT 1 FROM messaging_conversation c
+			WHERE c.id=user_notification.conversation AND (`+acl+`))
+		AND user_notification.id IN (
+			SELECT id FROM (
+				SELECT received.id, ROW_NUMBER() OVER (
+					PARTITION BY received.conversation ORDER BY m.sequence DESC, received.id DESC
+				) AS position
+				FROM user_notification received LEFT JOIN messaging_message m
+					ON m.id=received.message AND m.conversation=received.conversation
+				WHERE received.user={:user} AND received.kind='message'
+			) WHERE position=1
+		)`, params)
+}
+
 func NotificationItem(app core.App, row *core.Record) map[string]any {
 	return NotificationItemLocalized(app, row, "ko")
 }
 
 func NotificationItemLocalized(app core.App, row *core.Record, locale string) map[string]any {
-	target := "/messages?conversation=" + row.GetString("conversation")
-	if q, err := inquiry(app, row.GetString("conversation")); err == nil && q.GetString("inbox_type") == "arcade" && q.GetString("requester") != row.GetString("user") {
-		invited, err := mentionedConversations(app, []string{q.GetString("conversation")})
-		if err != nil || !invited[q.GetString("conversation")] {
-			target = "/arcade/" + url.PathEscape(q.GetString("inbox_id"))
+	items, err := NotificationItemsLocalized(app, []*core.Record{row}, locale)
+	if err != nil {
+		app.Logger().Error("load message notification", "error", err)
+		return notificationItem(row, nil, nil, false, "", locale)
+	}
+	return items[row.Id]
+}
+
+// NotificationItemsLocalized loads message previews, display identities and
+// inquiry destinations once for the already authorized page.
+func NotificationItemsLocalized(app core.App, rows []*core.Record, locale string) (map[string]map[string]any, error) {
+	out := make(map[string]map[string]any, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(rows))
+	conversations := make([]any, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.GetString("message"))
+		conversations = append(conversations, row.GetString("conversation"))
+	}
+	messages, err := app.FindRecordsByIds(Messages, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*core.Record, len(messages))
+	var users []string
+	var other []Identity
+	for _, m := range messages {
+		byID[m.Id] = m
+		as := messageIdentity(m)
+		if as.Type == "user" {
+			users = append(users, as.ID)
+		} else {
+			other = append(other, as)
 		}
 	}
-	name, preview := "", ""
-	if m, err := app.FindRecordById(Messages, row.GetString("message")); err == nil && m.GetString("conversation") == row.GetString("conversation") {
-		name = messageDTO(app, m, nil).ActingAs.Name
+	// Notification titles need the visible name, never the operator's
+	// private identity, full role set, avatar, or message attachments.
+	names, err := displayname.Load(app, users)
+	if err != nil {
+		return nil, err
+	}
+	parties, err := loadParties(app, other)
+	if err != nil {
+		return nil, err
+	}
+	inquiries, err := app.FindAllRecords(Inquiries, dbx.In("conversation", conversations...))
+	if err != nil {
+		return nil, err
+	}
+	byConversation := make(map[string]*core.Record, len(inquiries))
+	var arcades []string
+	for _, q := range inquiries {
+		if q.GetString("inbox_type") == "arcade" {
+			id := q.GetString("conversation")
+			byConversation[id] = q
+			arcades = append(arcades, id)
+		}
+	}
+	var invited map[string]bool
+	if len(arcades) > 0 {
+		invited, err = mentionedConversations(app, arcades)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, row := range rows {
+		id := row.GetString("conversation")
+		m := byID[row.GetString("message")]
+		name := ""
+		if m != nil && m.GetString("conversation") == id {
+			as := messageIdentity(m)
+			if as.Type == "user" {
+				name = names.Lookup(as.ID).Nickname
+			} else {
+				name = parties[as.Type+":"+as.ID].Name
+			}
+		} else {
+			m = nil
+		}
+		out[row.Id] = notificationItem(row, m, byConversation[id], invited[id], name, locale)
+	}
+	return out, nil
+}
+
+func notificationItem(row, m, arcadeInquiry *core.Record, invited bool, name, locale string) map[string]any {
+	target := "/messages?conversation=" + row.GetString("conversation")
+	if arcadeInquiry != nil && arcadeInquiry.GetString("requester") != row.GetString("user") && !invited {
+		target = "/arcade/" + url.PathEscape(arcadeInquiry.GetString("inbox_id"))
+	}
+	preview := ""
+	if m != nil {
 		if m.GetString("acting_type") == "team" {
 			if locale == "en" {
 				name = "Musecat Team"

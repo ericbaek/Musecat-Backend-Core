@@ -2,9 +2,11 @@ package arcade_test
 
 import (
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"strings"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestInquiryStatusHistoryAndSendingAfterResolution(t *testing.T) {
@@ -12,19 +14,16 @@ func TestInquiryStatusHistoryAndSendingAfterResolution(t *testing.T) {
 		for _, official := range []bool{false, true} {
 			t.Run(fmt.Sprintf("guest=%t/official=%t", guest, official), func(t *testing.T) {
 				app := newArcadeTestApp(t)
-				_, requester := createAuthUserWithTags(t, app, []string{})
+				_, requester := createAuthUser(t, app)
 				tags := []string{"moderator"}
 				inbox := messaging.Identity{Type: "team", ID: "musecat"}
 				if official {
-					tags = []string{"arcade_owner"}
+					tags = nil
 				}
-				_, responder := createAuthUserWithTags(t, app, tags)
+				_, responder := createAuthUserWithGrants(t, app, tags...)
 				if official {
 					arcadeID, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Status history", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-					responder.Set("owns", []string{arcadeID})
-					if err := app.Save(responder); err != nil {
-						t.Fatal(err)
-					}
+					accessfixture.Own(t, app, responder, arcadeID)
 					arcade, _ := app.FindRecordById("arcade", arcadeID)
 					arcade.Set("inquiry_settings", map[string]any{"mode": "internal"})
 					if err := app.Save(arcade); err != nil {
@@ -124,8 +123,8 @@ func TestInquiryStatusHistoryAndSendingAfterResolution(t *testing.T) {
 
 func TestInquiryRequesterReplyKeepsInProgressStatus(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, requester := createAuthUserWithTags(t, app, []string{})
-	_, responder := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, requester := createAuthUser(t, app)
+	_, responder := createAuthUserWithGrants(t, app, "moderator")
 	viewer := messaging.Principal{UserID: requester.Id}
 	admin := messaging.Principal{UserID: responder.Id}
 	inbox := messaging.Identity{Type: "team", ID: "musecat"}

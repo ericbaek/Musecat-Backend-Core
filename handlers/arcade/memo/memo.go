@@ -10,7 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
-	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const maxMemoDocumentBytes = 200_000
@@ -26,10 +26,18 @@ func GetArcadeMemo(re *core.RequestEvent) error {
 		id = strings.TrimSpace(re.Request.URL.Query().Get("id"))
 	}
 	arcade, err := re.App.FindRecordById(arcadeinternal.CollectionArcade, id)
-	if err != nil || !canReadArcade(re, arcade) {
+	if err != nil {
 		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
 	}
-
+	if !arcade.GetBool("public") {
+		viewer, err := access.OptionalViewer(re)
+		if err != nil {
+			return err
+		}
+		if !arcadeinternal.CanWriteArcade(re.App, viewer, arcade) {
+			return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
+		}
+	}
 	memoID := strings.TrimSpace(arcade.GetString("memo"))
 	if memoID == "" {
 		return re.JSON(http.StatusOK, map[string]any{"arcade": arcade.Id, "memo": nil})
@@ -64,7 +72,7 @@ func UpdateArcadeMemo(re *core.RequestEvent) error {
 		if findErr != nil {
 			return &memoValidationError{"arcade not found"}
 		}
-		if !canWriteArcade(re, arcade) {
+		if !arcadeinternal.CanWriteArcade(tx, re.Auth, arcade) {
 			return &memoValidationError{"arcade memo editing is not permitted"}
 		}
 
@@ -142,15 +150,4 @@ func memoPayload(arcadeID string, memo *core.Record) map[string]any {
 			"created":  memo.Get("created"),
 		},
 	}
-}
-
-func canReadArcade(re *core.RequestEvent, arcade *core.Record) bool {
-	if arcade == nil {
-		return false
-	}
-	return arcade.GetBool("public") || (re.Auth != nil && (arcade.GetString("createdBy") == re.Auth.Id || arcadequery.HasStrictReviewerAccess(re.Auth)))
-}
-
-func canWriteArcade(re *core.RequestEvent, arcade *core.Record) bool {
-	return arcadeinternal.CanWriteArcade(re.Auth, arcade)
 }

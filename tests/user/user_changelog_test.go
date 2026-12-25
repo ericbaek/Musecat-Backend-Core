@@ -3,9 +3,12 @@ package user_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestGetUserChangelog_PublicPrivateVisibilityAndCategoryFilter(t *testing.T) {
@@ -121,10 +124,7 @@ func TestGetUserChangelog_ReviewerCanReadPrivateRows(t *testing.T) {
 		tb.Helper()
 		_, user := createAuthUser(tb, app, true)
 		reviewerToken, reviewer := createAuthUser(tb, app, true)
-		reviewer.Set("tags", []string{"moderator"})
-		if err := app.Save(reviewer); err != nil {
-			tb.Fatalf("failed to save reviewer: %v", err)
-		}
+		accessfixture.Grant(tb, app, reviewer, "moderator")
 		privateArcade := seedUserChangelogArcade(tb, app, user.Id, false, "Private Arcade")
 		seedUserChangelog(tb, app, privateArcade, "game", user.Id)
 		scenario.URL = "/user/changelog?user=" + user.Id
@@ -308,4 +308,37 @@ func TestGetUserChangelog_InvalidAuthorizationCannotGetDetails(t *testing.T) {
 		scenario.URL = "/user/changelog?user=" + user.Id
 	}
 	scenario.Test(t)
+}
+
+func TestRestrictedReviewersOnlySeePublicHistorySummaries(t *testing.T) {
+	app := newUserFetchTestApp(t)
+	_, author := createAuthUser(t, app, true)
+	token, viewer := createAuthUser(t, app, true)
+	accessfixture.Grant(t, app, viewer, "admin")
+	for _, public := range []bool{false, true} {
+		arcade := seedUserChangelogArcade(t, app, author.Id, public, "Test venue")
+		seedUserChangelog(t, app, arcade, "basic", author.Id)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	path := "/user/changelog?user=" + author.Id
+	get := func() []any {
+		t.Helper()
+		res := doUserRequest(t, app, http.MethodGet, path, headers, "")
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("history status = %d", res.StatusCode)
+		}
+		return decodeJSON(t, res)["items"].([]any)
+	}
+	if rows := get(); len(rows) != 2 {
+		t.Fatalf("active reviewer saw %d rows", len(rows))
+	}
+	seedUserBanForUserTest(t, app, viewer.Id, hashNormalizedEmailForUserTest(viewer.Email()), "restricted", time.Time{})
+	if rows := get(); len(rows) != 1 || rows[0].(map[string]any)["by"] != nil {
+		t.Fatalf("restricted history = %v", rows)
+	}
+	res := doUserRequest(t, app, http.MethodGet, path+"&bot=all", headers, "")
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("restricted bot history status = %d", res.StatusCode)
+	}
 }

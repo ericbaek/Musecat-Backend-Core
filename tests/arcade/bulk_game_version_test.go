@@ -36,7 +36,7 @@ func TestBulkUpdateArcadeGameVersion_Success(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, user := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, user := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 
 		seriesID := seedGameSeries(tb, app, 99, "Bulk Series")
@@ -147,7 +147,7 @@ func TestBulkUpdateArcadeGameVersion_RejectsMismatchedCurrentGameAtomically(t *t
 	}
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, user := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, user := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		arcadeID, _ = seedArcade(tb, app, user.Id, arcadeSeed{Name: "Bulk Reject", Address: "Reject Street", Location: location{Lat: 37.5, Lon: 127.0}})
 		seriesID := seedGameSeries(tb, app, 100, "Bulk Reject Series")
@@ -170,6 +170,45 @@ func TestBulkUpdateArcadeGameVersion_RejectsMismatchedCurrentGameAtomically(t *t
 		}
 	}
 	scenario.Test(t)
+}
+
+func TestBulkVersionRejectsInactiveEntriesAcrossArcades(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, user := createAuthUserWithGrants(t, app, "moderator")
+	series := seedGameSeries(t, app, 99, "Bulk Series")
+	current := seedGameSeriesVersionWithSeries(t, app, series, "2025-01-01", "Current")
+	next := seedGameSeriesVersionWithSeries(t, app, series, "2026-01-01", "Next")
+	a, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Arcade A", Address: "A", Location: location{Lat: 37.5, Lon: 127}})
+	b, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Arcade B", Address: "B", Location: location{Lat: 37.5, Lon: 127}})
+	active, stateA := seedBulkHistoryState(t, app, a, user.Id, current)
+	inactive, prior := seedBulkHistoryState(t, app, b, user.Id, current)
+	var stateB string
+	if err := app.RunInTransaction(func(tx core.App) error {
+		var err error
+		stateB, err = arcadegame.UpdateArcadeGameTx(tx, arcadegame.UpdateArcadeGameBody{Arcade: b, BaseStateID: prior}, user.Id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][]string{{active[0], inactive[0]}, {inactive[0]}} {
+		request := fmt.Sprintf(`{"game_ids":%s,"current_game_version_series":%q,"new_game_version_series":%q}`, mustJSON(t, ids), current, next)
+		res := executeJSONRequest(t, app, http.MethodPost, "/arcade/game/bulk_version", request, map[string]string{"Authorization": "Bearer " + token})
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected stale selection to fail, got %d", res.StatusCode)
+		}
+		for id, state := range map[string]string{a: stateA, b: stateB} {
+			arcade, err := app.FindRecordById("arcade", id)
+			if err != nil || arcade.GetString("game_v2") != state {
+				t.Fatalf("bulk failure moved %s: %v", id, err)
+			}
+		}
+		for collection, want := range map[string]int64{"arcade_game_history_batch": 3, "arcade_game_history": 2, "arcade_changelog": 3, "user_level_log": 0} {
+			if n, err := app.CountRecords(collection); err != nil || n != want {
+				t.Fatalf("%s rows=%d, want %d, err=%v", collection, n, want, err)
+			}
+		}
+	}
 }
 
 func seedBulkHistoryState(tb testing.TB, app *tests.TestApp, arcadeID, userID string, versions ...string) ([]string, string) {

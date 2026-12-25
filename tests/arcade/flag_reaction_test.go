@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tests"
 
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestUpdateArcadeFlagReaction_StartsResolutionAndReturnsSummary(t *testing.T) {
@@ -297,10 +298,10 @@ func TestUpdateArcadeFlagReaction_PrivilegedFixedResolvesImmediately(t *testing.
 		owns      bool
 		solved    bool
 	}{
-		{"developer at level zero", "developer", false, true},
+		{"developer at level zero", "admin", false, true},
 		{"moderator at level zero", "moderator", false, true},
-		{"official for this arcade", "arcade_owner", true, true},
-		{"unassigned official", "arcade_owner", false, false},
+		{"official for this arcade", "owner", true, true},
+		{"unassigned official", "owner", false, false},
 		{"ordinary user", "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -310,9 +311,14 @@ func TestUpdateArcadeFlagReaction_PrivilegedFixedResolvesImmediately(t *testing.
 			token, actor := createAuthUser(t, app)
 			setUserLevel(t, app, actor.Id, 0)
 			arcadeID, _ := seedPublicArcade(t, app, creator.Id, arcadeSeed{Name: "Immediate Resolution", Address: "Resolution Street", Location: location{Lat: 37.5665, Lon: 126.978}})
-			actor.Set("tags", []string{tc.tag})
+			if tc.tag == "owner" && !tc.owns {
+				other, _ := seedPublicArcade(t, app, actor.Id, arcadeSeed{Name: "Other"})
+				accessfixture.Own(t, app, actor, other)
+			} else if tc.tag != "" && !tc.owns {
+				accessfixture.Grant(t, app, actor, tc.tag)
+			}
 			if tc.owns {
-				actor.Set("owns", []string{arcadeID})
+				accessfixture.Own(t, app, actor, arcadeID)
 			}
 			if err := app.Save(actor); err != nil {
 				t.Fatal(err)

@@ -49,10 +49,23 @@ func communityLiveSQL(alias string) string {
 	)`, alias)
 }
 
+const communityKindsSQL = "('community_like','community_comment','community_reply','community_mention')"
+
 // CommunityInboxFilter keeps only the latest live event in each logical inbox item.
 // Event identities remain durable, so unlike/re-like never creates a new alert.
 func CommunityInboxFilter() string {
-	return `(user_notification.kind NOT IN ('community_like','community_comment','community_reply','community_mention') OR (` + communityLiveSQL("user_notification") + ` AND NOT EXISTS (SELECT 1 FROM user_notification newer WHERE newer.community_post!='' AND newer.user=user_notification.user AND newer.kind=user_notification.kind AND newer.community_post=user_notification.community_post AND newer.community_thread=user_notification.community_thread AND (newer.created>user_notification.created OR (newer.created=user_notification.created AND newer.id>user_notification.id)) AND ` + communityLiveSQL("newer") + `)))`
+	return "(user_notification.kind NOT IN " + communityKindsSQL + " OR (" + latestCommunitySQL() + "))"
+}
+
+func latestCommunitySQL() string {
+	return communityLiveSQL("user_notification") + ` AND NOT EXISTS (
+		SELECT 1 FROM user_notification newer WHERE newer.community_post!=''
+		AND newer.user=user_notification.user AND newer.kind=user_notification.kind
+		AND newer.community_post=user_notification.community_post
+		AND newer.community_thread=user_notification.community_thread
+		AND (newer.created>user_notification.created OR
+			(newer.created=user_notification.created AND newer.id>user_notification.id))
+		AND ` + communityLiveSQL("newer") + ")"
 }
 
 func CommunityViewing(app core.App, userID, postID string, now time.Time) (bool, error) {
@@ -142,25 +155,38 @@ func CommunityPushDeliverable(app core.App, user, row *core.Record, now time.Tim
 	return !viewing, err
 }
 
-func communityItem(app core.App, row *core.Record, locale string) map[string]any {
-	kind := row.GetString("kind")
-	var group struct {
-		Name  string `db:"name"`
-		Flair string `db:"flair"`
-		Total int    `db:"total"`
+type communitySummary struct {
+	Flair string `db:"flair"`
+	ID    string `db:"id"`
+	Name  string `db:"name"`
+	Total int    `db:"total"`
+}
+
+func communitySummaries(app core.App, ids []any) (map[string]communitySummary, error) {
+	out := make(map[string]communitySummary, len(ids))
+	if len(ids) == 0 {
+		return out, nil
 	}
-	// Fetch current copy inputs alongside the live group size. No post or
-	// comment text belongs in the device notification.
-	_ = app.DB().NewQuery(`SELECT
-		COALESCE((SELECT username FROM user WHERE id={:actor}), '') AS name,
-		COALESCE((SELECT flair FROM community_post WHERE id={:post}), '') AS flair,
-		COUNT(*) AS total
-		FROM user_notification n
-		WHERE n.user={:user} AND n.kind={:kind} AND n.community_post={:post}
-		AND n.community_thread={:thread} AND ` + communityLiveSQL("n")).Bind(dbx.Params{
-		"actor": row.GetString("actor"), "user": row.GetString("user"), "kind": kind,
-		"post": row.GetString("community_post"), "thread": row.GetString("community_thread"),
-	}).One(&group)
+	var rows []communitySummary
+	err := app.DB().Select("selected.id", "COALESCE(actor.username, '') AS name", "COUNT(n.id) AS total", "COALESCE(post.flair, '') AS flair").
+		From("user_notification selected").
+		LeftJoin("community_post post", dbx.NewExp("post.id=selected.community_post")).
+		LeftJoin("user actor", dbx.NewExp("actor.id=selected.actor")).
+		LeftJoin("user_notification n", dbx.NewExp(`n.community_post!='' AND n.user=selected.user AND n.kind=selected.kind
+			AND n.community_post=selected.community_post AND n.community_thread=selected.community_thread
+			AND `+communityLiveSQL("n"))).
+		Where(dbx.In("selected.id", ids...)).GroupBy("selected.id").All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out, nil
+}
+
+func communityItem(row *core.Record, locale string, group communitySummary) map[string]any {
+	kind := row.GetString("kind")
 	title, message := communityText(group.Flair, kind, group.Name, locale, group.Total)
 	link := "/community/" + row.GetString("community_post")
 	if comment := row.GetString("community_comment"); comment != "" {

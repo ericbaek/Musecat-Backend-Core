@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/ericbaek/musecat-backend-core/testutil"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestCreateArcadeAccount(t *testing.T) {
@@ -38,17 +40,15 @@ func TestCreateArcadeAccount(t *testing.T) {
 	}
 	request("", payload("Official1", arcade.Id), 401)
 	request(token, payload("Official1", arcade.Id), 403)
-	for i, role := range []string{"developer", "moderator", "designer"} {
-		staff.Set("tags", []string{role})
-		if err := app.Save(staff); err != nil {
-			t.Fatal(err)
-		}
+	for i, role := range []string{"admin", "moderator", "designer"} {
+		accessfixture.RevokeGrants(t, app, staff)
+		accessfixture.Grant(t, app, staff, role)
 		result := request(token, payload(fmt.Sprintf("Official%d", i), arcade.Id), 201)
 		user, err := app.FindRecordById("user", result["id"].(string))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(user.GetStringSlice("tags"), []string{"arcade_owner"}) || !slices.Equal(user.GetStringSlice("owns"), []string{arcade.Id}) || user.Verified() {
+		if accessfixture.ActiveRows(t, app, user, "staff_role") != 0 || !slices.Equal(accessfixture.Access(t, app, user).OwnedArcades, []string{arcade.Id}) || user.Verified() {
 			t.Fatal("unexpected account privileges or arcade assignment")
 		}
 		if _, err := app.FindRecordById("user_info", user.Id); err != nil {
@@ -96,10 +96,7 @@ func TestCreateArcadeAccountRollsBack(t *testing.T) {
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error { coreapp.RegisterAPIRoutes(se); return se.Next() })
 	arcade := seedVisitArcade(t, app, "Asia/Seoul")
 	token, staff := createAuthUser(t, app, true)
-	staff.Set("tags", []string{"designer"})
-	if err := app.Save(staff); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, staff, "designer")
 	app.OnRecordCreate("user_info").BindFunc(func(e *core.RecordEvent) error { return fmt.Errorf("profile save failure") })
 	res := doUserRequest(t, app, http.MethodPost, "/moderation/user/arcade-account", map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json"}, fmt.Sprintf(`{"email":"rollback@example.com","username":"Rollback","password":"secret123","nickname":"공식 계정","arcadeId":%q}`, arcade.Id))
 	res.Body.Close()

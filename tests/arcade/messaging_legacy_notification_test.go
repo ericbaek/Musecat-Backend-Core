@@ -6,24 +6,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestLegacyArcadeNotificationsExcludeUninvitedStaffAndQueuedPushes(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, requester := createAuthUserWithTags(t, app, []string{})
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	_, staffOwner := createAuthUserWithTags(t, app, []string{"moderator", "arcade_owner"})
-	staffToken, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, requester := createAuthUser(t, app)
+	_, owner := createAuthUser(t, app)
+	_, staffOwner := createAuthUserWithGrants(t, app, "moderator")
+	staffToken, staff := createAuthUserWithGrants(t, app, "moderator")
 	arcadeID, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Guest inquiry", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	for _, u := range []*core.Record{owner, staffOwner} {
-		u.Set("owns", []string{arcadeID})
-		if err := app.Save(u); err != nil {
-			t.Fatal(err)
-		}
+		accessfixture.Own(t, app, u, arcadeID)
 	}
 	arcade, _ := app.FindRecordById("arcade", arcadeID)
 	arcade.Set("inquiry_settings", map[string]any{"mode": "internal"})

@@ -9,15 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/announcement"
 	"github.com/pocketbase/dbx"
+
+	"github.com/ericbaek/musecat-backend-core/service/announcement"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 const announcementAdminPath = "/moderation/announcements"
 
 func TestNativeAnnouncementManagementSharesWebStoryAndImages(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, staff)
 	_, reader := createAuthUser(t, app)
 	_, readerSession := nativeNearbySession(t, app, reader)
@@ -108,7 +110,7 @@ func TestNativeAnnouncementManagementCurrentCredentialsAndRouteScope(t *testing.
 	for _, mode := range []string{"role", "invalid", "expired", "revoked", "banned", "withdrawn", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, staff := createAuthUserWithTags(t, app, []string{"developer"})
+			web, staff := createAuthUserWithGrants(t, app, "admin")
 			service, session := nativeNearbySession(t, app, staff)
 			item := uploadAnnouncement(t, app, web, []string{"ko"})
 			id := item["id"].(string)
@@ -119,7 +121,7 @@ func TestNativeAnnouncementManagementCurrentCredentialsAndRouteScope(t *testing.
 			switch mode {
 			case "role":
 				nativeBulkRequest(t, app, "GET", announcementAdminPath, token, nil, 200)
-				staff.Set("tags", []string{})
+				accessfixture.RevokeGrants(t, app, staff)
 				if err := app.Save(staff); err != nil {
 					t.Fatal(err)
 				}
@@ -174,7 +176,7 @@ func TestNativeAnnouncementManagementCurrentCredentialsAndRouteScope(t *testing.
 				t.Fatal("denied management operations changed the draft", err)
 			}
 			if mode == "role" {
-				staff.Set("tags", []string{"moderator"})
+				accessfixture.Grant(t, app, staff, "moderator")
 				if err := app.Save(staff); err != nil {
 					t.Fatal(err)
 				}

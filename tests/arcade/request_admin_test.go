@@ -1,34 +1,23 @@
 package arcade_test
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
-
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 )
 
 func TestCreateArcadeRequestAdmin_Success(t *testing.T) {
 	headers := map[string]string{}
 	var userID string
-	var sentMessage string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, message string) error {
-		sentMessage = message
-		return nil
-	})
-	t.Cleanup(restore)
+	var created committedCreates
 
 	scenario := tests.ApiScenario{
-		Name:           "POST /arcade/request_admin creates request and sends telegram",
+		Name:           "POST /arcade/request_admin creates request once",
 		Method:         http.MethodPost,
 		URL:            "/arcade/request_admin",
 		Headers:        headers,
@@ -38,7 +27,9 @@ func TestCreateArcadeRequestAdmin_Success(t *testing.T) {
 			`"status":"waiting"`,
 		},
 		TestAppFactory: func(tb testing.TB) *tests.TestApp {
-			return newArcadeTestApp(tb)
+			app := newArcadeTestApp(tb)
+			created.observe(app, "arcade_request_admin")
+			return app
 		},
 	}
 
@@ -87,15 +78,7 @@ func TestCreateArcadeRequestAdmin_Success(t *testing.T) {
 			tb.Fatalf("expected saved urgency high, got %q", rec.GetString("urgency"))
 		}
 
-		if sentMessage == "" {
-			tb.Fatalf("expected telegram message to be sent")
-		}
-		if !strings.Contains(sentMessage, reqID) {
-			tb.Fatalf("telegram message should include record id %q, got %q", reqID, sentMessage)
-		}
-		if !strings.Contains(sentMessage, userID) {
-			tb.Fatalf("telegram message should include user id %q, got %q", userID, sentMessage)
-		}
+		created.expect(tb, reqID)
 	}
 
 	scenario.Test(t)
@@ -103,11 +86,6 @@ func TestCreateArcadeRequestAdmin_Success(t *testing.T) {
 
 func TestCreateArcadeRequestAdmin_DefaultUrgency(t *testing.T) {
 	headers := map[string]string{}
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "POST /arcade/request_admin sets default urgency",
@@ -136,11 +114,6 @@ func TestCreateArcadeRequestAdmin_DefaultUrgency(t *testing.T) {
 func TestCreateArcadeRequestAdmin_WithArcade(t *testing.T) {
 	headers := map[string]string{}
 	var arcadeID string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "POST /arcade/request_admin stores arcade relation",
@@ -196,71 +169,10 @@ func TestCreateArcadeRequestAdmin_WithArcade(t *testing.T) {
 	scenario.Test(t)
 }
 
-func TestCreateArcadeRequestAdmin_CreateSucceedsWhenTelegramFails(t *testing.T) {
-	headers := map[string]string{}
-	var userID string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return errors.New("telegram down")
-	})
-	t.Cleanup(restore)
-
-	scenario := tests.ApiScenario{
-		Name:           "POST /arcade/request_admin still creates record when telegram fails",
-		Method:         http.MethodPost,
-		URL:            "/arcade/request_admin",
-		Headers:        headers,
-		ExpectedStatus: http.StatusOK,
-		ExpectedContent: []string{
-			`"status":"waiting"`,
-		},
-		TestAppFactory: func(tb testing.TB) *tests.TestApp {
-			return newArcadeTestApp(tb)
-		},
-	}
-
-	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
-		tb.Helper()
-		token, user := createAuthUser(tb, app)
-		userID = user.Id
-		headers["Authorization"] = "Bearer " + token
-		scenario.Body = strings.NewReader(`{"urgency":"low","message":"rollback me"}`)
-	}
-
-	scenario.AfterTestFunc = func(tb testing.TB, app *tests.TestApp, _ *http.Response) {
-		tb.Helper()
-
-		recs, err := app.FindRecordsByFilter(
-			"arcade_request_admin",
-			"createdBy = {:createdBy} && message = {:message}",
-			"",
-			0,
-			0,
-			dbx.Params{
-				"createdBy": userID,
-				"message":   "rollback me",
-			},
-		)
-		if err != nil {
-			tb.Fatalf("failed to query arcade_request_admin records: %v", err)
-		}
-		if len(recs) != 1 {
-			tb.Fatalf("expected record to remain created, found %d", len(recs))
-		}
-	}
-
-	scenario.Test(t)
-}
-
 func TestListArcadeRequestAdmin_AllOwn(t *testing.T) {
 	headers := map[string]string{}
 	var userID string
 	var otherMessage string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "GET /arcade/request_admin returns own records with status",
@@ -354,11 +266,6 @@ func TestListArcadeRequestAdmin_FilterByArcade(t *testing.T) {
 	headers := map[string]string{}
 	var targetArcadeID string
 
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
-
 	scenario := tests.ApiScenario{
 		Name:           "GET /arcade/request_admin filters by arcade id",
 		Method:         http.MethodGet,
@@ -424,11 +331,6 @@ func TestListArcadeRequestAdmin_FilterByArcade(t *testing.T) {
 
 func TestCreateArcadeRequestAdmin_Validation(t *testing.T) {
 	headers := map[string]string{}
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "POST /arcade/request_admin validates message and urgency",

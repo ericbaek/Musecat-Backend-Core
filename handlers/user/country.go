@@ -119,6 +119,12 @@ func PrimaryProfileCountry(rec *core.Record) string {
 	return primaryProfileCountry(rec)
 }
 
+// SelfPrimaryCountry uses the saved display mode without loading a passport.
+func SelfPrimaryCountry(info *core.Record) string {
+	_, country := ResolveStoredProfileCountries(profileCountriesFromRecord(info), ProfileCountryMode(info), AutoPrimaryProfileCountry(info))
+	return country
+}
+
 // ResolveProfileCountries applies the display mode to stored profile choices.
 // Auto ranks verified visits by visit count, distinct arcades, and recency.
 func ResolveProfileCountries(countries []string, mode string, stats VisitStats) ([]string, string) {

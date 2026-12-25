@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
 	usernotifications "github.com/ericbaek/musecat-backend-core/handlers/user/notifications"
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestNativeAPNSRegistrationScopeTransferAndDisabledProvider(t *testing.T) {
@@ -95,11 +97,7 @@ func TestNativeAPNSRegistrationScopeTransferAndDisabledProvider(t *testing.T) {
 	// Seed a queued event and preference to prove account transfer cascades
 	// pending private work rather than reassigning it to the next account.
 	arcade := seedVisitArcade(t, app, "Asia/Seoul")
-	author.Set("tags", []string{"arcade_owner"})
-	author.Set("owns", []string{arcade.Id})
-	if err := app.Save(author); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, author, arcade.Id)
 	preferenceBody := fmt.Sprintf(`{"arcade":%q,"device":%q}`, arcade.Id, id)
 	prefCall := func(method, path, credential string, status int) map[string]any {
 		t.Helper()

@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/geo"
-	"github.com/ericbaek/musecat-backend-core/service/xp"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/geo"
+	"github.com/ericbaek/musecat-backend-core/service/xp"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func nativeDraftApp(t *testing.T, enabled bool) *tests.TestApp {
@@ -157,21 +159,16 @@ func TestCanonicalNativeDraftLifecycleKeepsWebWireGeoAndPublicationXP(t *testing
 	nativeDraftRequest(t, app, "GET", "/arcade/draft?id="+disposable, web, nil, 404)
 }
 func TestCanonicalNativeDraftsKeepCreatorLevelClosedAndRevisionProofPolicy(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeDraftApp(t, true)
 	web, owner := createAuthUser(t, app)
 	_, session := nativeNearbySession(t, app, owner)
 	_, foreign := createAuthUser(t, app)
-	foreign.Set("tags", []string{"developer", "supporter"})
-	if err := app.Save(foreign); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, foreign, "admin", "founding_supporter")
 	setUserLevel(t, app, foreign.Id, 30)
 	_, other := nativeNearbySession(t, app, foreign)
 	id, _ := seedArcade(t, app, owner.Id, arcadeSeed{Name: "Private policy fixture", Address: "Synthetic road", Location: location{Lat: 37.5665, Lon: 126.978}})
-	owner.Set("tags", []string{"developer", "supporter"})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, owner, "admin", "founding_supporter")
 	version := seedGameSeriesVersion(t, app)
 	batch := seedArcadeGameMolecule(t, app, id)
 	seedArcadeGameAtom(t, app, batch, version, "1F")

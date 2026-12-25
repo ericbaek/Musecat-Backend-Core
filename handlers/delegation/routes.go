@@ -5,18 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/ericbaek/musecat-backend-core/delegation"
-	apidocs "github.com/ericbaek/musecat-backend-core/docs"
-	query "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
-	"github.com/ericbaek/musecat-backend-core/handlers/user"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/delegation"
+	apidocs "github.com/ericbaek/musecat-backend-core/docs"
+	query "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
+	"github.com/ericbaek/musecat-backend-core/handlers/user"
 )
 
 // servePicture serves the avatar a `picture` claim points at. Only the account's
@@ -340,42 +342,42 @@ func RegisterRoutes(se *core.ServeEvent, m *delegation.Manager) {
 		return re.NoContent(204)
 	})
 	api := se.Router.Group("/developer/v1")
-	api.GET("/me", resource(m, delegation.Profile, func(re *core.RequestEvent, sub string) error {
-		p, e := ownProfile(re.App, re.Auth)
-		if e != nil {
-			return respond(re, e)
-		}
-		return re.JSON(200, struct {
-			Sub string `json:"sub"`
-			profileClaims
-		}{sub, projectProfile(re.App, m, re.Auth, p)})
-	}))
-	api.GET("/me/games", resource(m, delegation.GamesRead, func(re *core.RequestEvent, sub string) error {
-		p, e := ownProfile(re.App, re.Auth)
-		if e != nil {
-			return respond(re, e)
-		}
-		return re.JSON(200, map[string]any{"sub": sub, "items": projectGames(p)})
-	}))
-	api.GET("/me/favorites", resource(m, delegation.FavoritesRead, func(re *core.RequestEvent, sub string) error {
-		p, e := ownProfile(re.App, re.Auth)
-		if e != nil {
-			return respond(re, e)
-		}
-		return re.JSON(200, map[string]any{"sub": sub, "items": projectFavorites(p)})
-	}))
-	api.GET("/me/visits", resource(m, delegation.VisitsRead, func(re *core.RequestEvent, sub string) error {
-		p, e := ownProfile(re.App, re.Auth)
-		if e != nil {
-			return respond(re, e)
-		}
-		return re.JSON(200, struct {
-			Sub string `json:"sub"`
-			visits
-		}{sub, projectVisits(p)})
-	}))
+	api.GET("/me", accountResource(m, delegation.Profile))
+	api.GET("/me/games", accountResource(m, delegation.GamesRead))
+	api.GET("/me/favorites", accountResource(m, delegation.FavoritesRead))
+	api.GET("/me/visits", accountResource(m, delegation.VisitsRead))
 	// Nearby search is not part of the pilot; arcade:read covers single public arcade detail only.
 	api.GET("/arcade", resource(m, delegation.ArcadeRead, public(query.GetDelegatedArcadeValues)))
+}
+
+// One scope controls both token verification and the data loaded for a route.
+func accountResource(m *delegation.Manager, scope string) func(*core.RequestEvent) error {
+	return resource(m, scope, func(re *core.RequestEvent, sub string) error {
+		p, err := projectAccount(re.App, m, re.Auth, []string{scope}, false)
+		if err != nil {
+			return respond(re, err)
+		}
+		switch scope {
+		case delegation.Profile:
+			return re.JSON(200, identityResponse{sub, p.profile})
+		case delegation.GamesRead:
+			return re.JSON(200, map[string]any{"sub": sub, "items": p.games})
+		case delegation.FavoritesRead:
+			return re.JSON(200, map[string]any{"sub": sub, "items": p.favorites})
+		case delegation.VisitsRead:
+			return re.JSON(200, struct {
+				Sub string `json:"sub"`
+				visits
+			}{sub, p.visits})
+		default:
+			return invalid(re)
+		}
+	})
+}
+
+type identityResponse struct {
+	Sub string `json:"sub"`
+	profileClaims
 }
 
 // public runs a shared arcade handler as an anonymous reader: a delegated token never
@@ -395,14 +397,11 @@ func userInfo(app core.App, m *delegation.Manager, raw string) (any, error) {
 	}
 	for _, s := range scopes {
 		if s == delegation.Profile {
-			p, err := ownProfile(app, u)
+			p, err := projectAccount(app, m, u, []string{delegation.Profile}, false)
 			if err != nil {
 				return nil, err
 			}
-			return struct {
-				Sub string `json:"sub"`
-				profileClaims
-			}{sub, projectProfile(app, m, u, p)}, nil
+			return identityResponse{sub, p.profile}, nil
 		}
 	}
 	return map[string]string{"sub": sub}, nil

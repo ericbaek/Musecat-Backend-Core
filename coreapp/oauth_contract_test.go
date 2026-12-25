@@ -35,7 +35,14 @@ func TestOAuthContractsKeepCanonicalSchemasAndResolveReferences(t *testing.T) {
 						target = mapping[key]
 					}
 				}
-				for _, child := range node {
+				// In a flow mapping, a comma in an unquoted description
+				// silently becomes a new key with a null value. Check both
+				// specs, including the parts not shared between them.
+				_, described := node["description"].(string)
+				for key, child := range node {
+					if described && child == nil && key != "default" && key != "example" && key != "const" {
+						t.Errorf("%s has a null field %q beside description %q", name, fmt.Sprint(key), node["description"])
+					}
 					walk(child)
 				}
 			case []interface{}:

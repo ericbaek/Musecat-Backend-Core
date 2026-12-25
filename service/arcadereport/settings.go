@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -58,15 +57,4 @@ func (s *Settings) Validate() error {
 		return errors.New("external reports require a URL or phone")
 	}
 	return nil
-}
-
-func CanManage(user, arcade *core.Record) bool {
-	if user == nil || arcade == nil || user.GetBool("withdrawn") {
-		return false
-	}
-	tags := user.GetStringSlice("tags")
-	if slices.Contains(tags, "developer") || slices.Contains(tags, "moderator") {
-		return true
-	}
-	return slices.Contains(tags, "arcade_owner") && slices.Contains(user.GetStringSlice("owns"), arcade.Id)
 }

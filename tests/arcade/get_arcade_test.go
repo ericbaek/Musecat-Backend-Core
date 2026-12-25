@@ -8,6 +8,8 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestGetArcadeValues_ExpandGameOmitsMissingTagQuantity(t *testing.T) {
@@ -419,8 +421,13 @@ func TestGetArcadeValues_Default(t *testing.T) {
 		if !ok || settings["mode"] != "disabled" || settings["configured"] != false {
 			tb.Fatalf("expected default unconfigured disabled inquiry settings, got %v", admin["inquirySettings"])
 		}
-		if len(admin) != 12 {
-			tb.Fatalf("expected admin to have only 12 keys, got %d (%v)", len(admin), admin)
+		for _, flag := range []string{"canWriteNotice", "canManageReports", "canModerate", "canManageStatus", "isDraftCreator"} {
+			if admin[flag] != false {
+				tb.Fatalf("anonymous %s = %v, want false", flag, admin[flag])
+			}
+		}
+		if len(admin) != 16 {
+			tb.Fatalf("unexpected public admin fields: %v", admin)
 		}
 	}
 
@@ -729,19 +736,17 @@ func TestGetArcadeValues_ExpandPhoto(t *testing.T) {
 }
 
 func TestGetArcadeValues_OfficialAccounts(t *testing.T) {
-	for _, state := range []string{"official", "unrelated", "regular", "withdrawn"} {
+	for _, state := range []string{"official", "revoked", "regular", "withdrawn"} {
 		t.Run(state, func(t *testing.T) {
 			scenario := tests.ApiScenario{Method: http.MethodGet, ExpectedStatus: http.StatusOK, TestAppFactory: newArcadeTestApp}
 			scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 				_, creator := createAuthUser(tb, app)
 				arcadeID, _ := seedPublicArcade(tb, app, creator.Id, arcadeSeed{Name: "Official Arcade"})
-				creator.Set("tags", []string{"arcade_owner"})
-				creator.Set("owns", []string{arcadeID})
-				if state == "unrelated" {
-					creator.Set("owns", []string{})
-				}
-				if state == "regular" {
-					creator.Set("tags", []string{})
+				if state != "regular" {
+					accessfixture.Own(tb, app, creator, arcadeID)
+					if state == "revoked" {
+						accessfixture.RevokeMemberships(tb, app, creator)
+					}
 				}
 				if state == "withdrawn" {
 					creator.Set("withdrawn", true)

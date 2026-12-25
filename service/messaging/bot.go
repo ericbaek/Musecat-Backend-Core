@@ -5,14 +5,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/supportfeedback"
 )
 
 type BotChoice struct {
@@ -81,7 +82,7 @@ func GetArcadeBot(app core.App, user, id string) (BotConfig, error) {
 		return BotConfig{}, apis.NewNotFoundError("Arcade not found.", nil)
 	}
 	u, err := app.FindRecordById("user", user)
-	if err != nil || !arcadereport.CanManage(u, a) {
+	if err != nil || !access.CanManageArcade(app, u, a) {
 		return BotConfig{}, apis.NewForbiddenError("Arcade management required.", nil)
 	}
 	var cfg BotConfig
@@ -278,11 +279,15 @@ func PreviewInquiry(app core.App, viewer Principal, in CreateInput) (InquiryPrev
 	}
 	if in.Inbox.Type == "arcade" {
 		a, e := app.FindRecordById("arcade", in.Inbox.ID)
-		if e != nil || (!a.GetBool("public") && (u.User == nil || a.GetString("createdBy") != u.ID) && !arcadereport.CanManage(u.User, a)) {
+		if e != nil || (!a.GetBool("public") && (u.User == nil || a.GetString("createdBy") != u.ID) && !u.grants.CanManage(a.Id)) {
 			return InquiryPreview{}, apis.NewNotFoundError("Arcade not found.", nil)
 		}
 		settings := supportfeedback.InquirySettings(a)
-		if supportfeedback.HasOfficialAccount(app, a.Id) && settings.Mode != "internal" {
+		managed, err := supportfeedback.HasOfficialAccount(app, a.Id)
+		if err != nil {
+			return InquiryPreview{}, err
+		}
+		if managed && settings.Mode != "internal" {
 			return InquiryPreview{}, apis.NewBadRequestError("Internal inquiries are unavailable.", nil)
 		}
 		if u.Kind == "guest" && settings.LoginRequired {

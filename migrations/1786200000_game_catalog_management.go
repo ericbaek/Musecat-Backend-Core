@@ -22,9 +22,6 @@ func applyGameCatalogManagement(app core.App) error {
 	if err != nil {
 		return err
 	}
-	if series.Fields.GetByName("alias_of") == nil {
-		series.Fields.Add(&core.RelationField{Name: "alias_of", CollectionId: series.Id, MaxSelect: 1})
-	}
 	cabinets, err := findRequiredBaseCollection(app, "game_cabinet")
 	if err != nil {
 		return err
@@ -42,6 +39,13 @@ func applyGameCatalogManagement(app core.App) error {
 			return err
 		}
 		changed := false
+		if name == "game_series" {
+			// Add the relation to the same collection instance saved below.
+			changed, err = ensureExactRelationField(collection, "alias_of", collection.Id, false, false)
+			if err != nil {
+				return err
+			}
+		}
 		if collection.Fields.GetByName("archived") == nil {
 			collection.Fields.Add(&core.BoolField{Name: "archived"})
 			changed = true
@@ -59,7 +63,7 @@ func applyGameCatalogManagement(app core.App) error {
 			collection.Fields.Add(&core.NumberField{Name: "revision", OnlyInt: true, Min: &one})
 			changed = true
 		}
-		if changed || name == "game_series" {
+		if changed {
 			if err := app.Save(collection); err != nil {
 				return fmt.Errorf("save %s catalog management fields: %w", name, err)
 			}

@@ -251,7 +251,7 @@ func UpdateArcadeGTK(re *core.RequestEvent) error {
 		if err != nil {
 			return fmt.Errorf("arcade not found: %w", err)
 		}
-		if !arcadeinternal.CanWriteArcade(re.Auth, arcadeRec) {
+		if !arcadeinternal.CanWriteArcade(txApp, re.Auth, arcadeRec) {
 			return arcadeinternal.ErrArcadeWriteForbidden
 		}
 		if body.BaseGTKID != nil && strings.TrimSpace(*body.BaseGTKID) != strings.TrimSpace(arcadeRec.GetString("gtk")) {

@@ -3,7 +3,6 @@ package coreapp
 import (
 	"context"
 	"crypto/subtle"
-	usernotifications "github.com/ericbaek/musecat-backend-core/handlers/user/notifications"
 	"net/http"
 	"os"
 	"time"
@@ -45,7 +44,9 @@ import (
 	statshandler "github.com/ericbaek/musecat-backend-core/handlers/stats"
 	subwayhandler "github.com/ericbaek/musecat-backend-core/handlers/subway"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	usernotifications "github.com/ericbaek/musecat-backend-core/handlers/user/notifications"
 	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 	"github.com/ericbaek/musecat-backend-core/service/appbeta"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/service/recap"
@@ -189,23 +190,23 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 		apis.BodyLimit(24<<20),
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.PUT("/subway/map", subwayhandler.UpdateMap).Bind(firstPartyAuth...).Bind(
 		apis.BodyLimit(24<<20),
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.DELETE("/subway/map", subwayhandler.DeleteMap).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.GET("/subway/map/history", subwayhandler.ListMapHistory).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	// Public read endpoint: returns current relation ids for the arcade
 	se.Router.GET("/arcade", arcadequery.GetArcadeValues).Bind(firstPartyAuth...)
@@ -221,7 +222,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	// Public read endpoint: list all arcades with basic info + gameSeries ids
 	se.Router.GET("/arcades", arcadequery.ListArcades)
 	se.Router.GET("/arcades/updates", arcadequery.ListArcadeUpdates)
-	se.Router.GET("/arcades/updates/history", arcadequery.ListArcadeUpdateHistory).Bind(firstPartyAuth...).Bind(apis.RequireAuth("user"))
+	se.Router.GET("/arcades/updates/history", arcadequery.ListArcadeUpdateHistory).Bind(firstPartyAuth...).Bind(apis.RequireAuth("user"), userhandler.RequireActiveUser())
 	se.Router.GET("/campaigns", arcadecampaign.ListCampaigns)
 	se.Router.GET("/campaign", arcadecampaign.GetCampaign)
 	se.Router.GET("/campaign/photo", arcadecampaign.ListPhotoCampaign)
@@ -233,37 +234,37 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	se.Router.GET("/admin/arcade/areas", arcadeadmin.ListArcadeAreas).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.PUT("/admin/arcade/area", arcadeadmin.UpdateArcadeArea).Bind(
 		apis.BodyLimit(4096),
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.POST("/campaign", arcadecampaign.CreateCampaign).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.PUT("/campaign", arcadecampaign.UpdateCampaign).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.POST("/campaign/end", arcadecampaign.EndCampaign).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireAdminAccess(),
+		access.RequireStaff(),
 	)
 	// Public read endpoint: list arcades by game series near a location with pagination
 	se.Router.GET("/arcades/nearby", arcadequery.ListArcadesBySeriesAndLocation).Bind(firstPartyAuth...)
 	se.Router.GET("/arcade/visits", userhandler.GetArcadeVisitStats)
-	// Public read endpoint: list machine rows filtered by country, game series, and version
+	// Game tools list machine rows filtered by country, game series, and version.
 	se.Router.GET("/arcade/games", arcadequery.ListArcadeGames).Bind(firstPartyAuth...).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireGameToolsAccess(),
+		access.RequireGameTools(),
 	)
 	// Public read endpoint: returns game_series_version and its series
 	se.Router.GET("/game_series_version", arcadequery.GetGameSeriesVersion)
@@ -273,7 +274,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 		apis.BodyLimit(128<<10),
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireGameToolsAccess(),
+		access.RequireGameTools(),
 	)
 	catalogManagement.GET("/catalog", gamecataloghandler.GetCatalog).Bind(firstPartyAuth...)
 	catalogManagement.POST("/catalog", gamecataloghandler.Create).Bind(firstPartyAuth...)
@@ -301,12 +302,12 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	se.Router.GET("/support_feedback", arcadeadmin.ListSupportFeedback).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.PUT("/support_feedback", arcadeadmin.ReviewSupportFeedback).Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	se.Router.POST("/support_feedback", arcadeadmin.CreateSupportFeedback).Bind(firstPartyAuth...).Bind(apis.BodyLimit(arcadeadmin.MaxSupportFeedbackBodyBytes))
 	communityhandler.RegisterAccountRoutes(se.Router.RouterGroup, firstPartyAuth...)
@@ -324,7 +325,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	authArcade.POST("/request_admin", arcadeadmin.CreateArcadeRequestAdmin).Bind(firstPartyAuth...)
 	authArcade.POST("/edit_report", arcadeadmin.CreateArcadeEditReport).Bind(firstPartyAuth...)
 	authArcade.POST("/rollback", arcadeadmin.RollbackArcadePart).Bind(firstPartyAuth...)
-	authArcade.POST("/game/bulk_version", arcadeadmin.BulkUpdateArcadeGameVersion).Bind(firstPartyAuth...).Bind(arcadequery.RequireAdminAccess())
+	authArcade.POST("/game/bulk_version", arcadeadmin.BulkUpdateArcadeGameVersion).Bind(firstPartyAuth...).Bind(access.RequireStaff())
 	authArcade.PUT("/basic", arcadebasic.UpdateArcadeBasic).Bind(firstPartyAuth...)
 	authArcade.PUT("/public", arcadepublic.RequestPublicArcade).Bind(firstPartyAuth...)
 	authArcade.POST("/location-verification", arcadepublic.VerifyArcadeLocation).Bind(firstPartyAuth...)
@@ -396,12 +397,12 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	reviewQueue := se.Router.Group("/moderation/arcade").Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	supporterReview := se.Router.Group("/moderation/supporter").Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	supporterReview.GET("/requests", arcadeadmin.ListSupporterRequests).Bind(firstPartyAuth...)
 	supporterReview.GET("/request", arcadeadmin.GetSupporterRequest).Bind(firstPartyAuth...)
@@ -422,7 +423,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	userReview := se.Router.Group("/moderation/user").Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	userReview.POST("/test-account", userhandler.CreateTestAccount).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
 	userReview.GET("/reports", arcadeadmin.ListAllUserReports).Bind(firstPartyAuth...)
@@ -447,7 +448,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 	awardReview := se.Router.Group("/moderation/awards").Bind(
 		apis.RequireAuth("user"),
 		userhandler.RequireActiveUser(),
-		arcadequery.RequireStrictReviewerAccess(),
+		access.RequireStaff(),
 	)
 	awardReview.GET("/recent", awards.ListRecentSupporterAwards).Bind(firstPartyAuth...)
 	awardReview.POST("/revoke", awards.RevokeAward).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))

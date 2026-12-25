@@ -84,6 +84,9 @@ func LoadSummary(app core.App, userID string, s Season) (Summary, error) {
 }
 
 func countLifetime(m map[string]int, r ledgerRow, d Domain, attendance map[string]bool) {
+	if d == DomainPhoto && r.Diff > 0 {
+		m["photos"]++
+	}
 	parts := strings.Split(r.Kind, ":")
 	if len(parts) < 2 {
 		return
@@ -96,13 +99,6 @@ func countLifetime(m map[string]int, r ledgerRow, d Domain, attendance map[strin
 	case "arcade-edit":
 		if d == DomainArchive && r.Diff > 0 {
 			m["arcade_edits"]++
-		}
-		if d == DomainPhoto && r.Diff > 0 {
-			m["photos"]++
-		}
-	case "arcade-photo", "arcade-photo-submission":
-		if r.Diff > 0 {
-			m["photos"]++
 		}
 	case "flag":
 		if r.Diff > 0 {

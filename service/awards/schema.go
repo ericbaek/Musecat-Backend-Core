@@ -4,16 +4,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 const (
 	CollectionUserAward    = "user_award"
-	CollectionStaffRole    = "staff_role"
-	CollectionArcadeMember = "arcade_member"
+	CollectionStaffRole    = roles.StaffRole
+	CollectionArcadeMember = roles.ArcadeMember
 )
 
 // Sources record how an award row came to exist.
@@ -22,14 +23,6 @@ const (
 	SourceMigration = "migration"
 	SourceManual    = "manual"
 )
-
-// StaffRoles replace the developer/moderator/designer user tags. "admin" is the
-// former internal "developer" tag, renamed so it cannot be confused with
-// external app developers.
-var StaffRoles = []string{"admin", "moderator", "designer"}
-
-// ArcadeMemberRoles replace the arcade_owner tag plus user.owns.
-var ArcadeMemberRoles = []string{"owner", "manager"}
 
 // EnsureSchema creates the locked award, staff role and arcade member
 // collections. It is idempotent and shared by the Core and Full migrations.
@@ -69,9 +62,9 @@ func EnsureSchema(app core.App) error {
 			return err
 		}
 
-		roles, err := ensureCollection(tx, CollectionStaffRole, []core.Field{
+		staff, err := ensureCollection(tx, CollectionStaffRole, []core.Field{
 			&core.RelationField{Name: "user", CollectionId: user.Id, Required: true, MaxSelect: 1, CascadeDelete: true},
-			&core.SelectField{Name: "role", Values: StaffRoles, Required: true, MaxSelect: 1},
+			&core.SelectField{Name: "role", Values: []string{roles.Admin, roles.Moderator, roles.Designer}, Required: true, MaxSelect: 1},
 			&core.RelationField{Name: "granted_by", CollectionId: user.Id, MaxSelect: 1},
 			&core.TextField{Name: "reason", Max: 500},
 			&core.DateField{Name: "revoked_at"},
@@ -82,15 +75,16 @@ func EnsureSchema(app core.App) error {
 		if err != nil {
 			return err
 		}
-		roles.AddIndex("idx_staff_role_user", false, "user, role", "")
-		if err := tx.Save(roles); err != nil {
+		staff.AddIndex("idx_staff_role_user", false, "user, role", "")
+		staff.AddIndex("idx_staff_role_active", true, "user, role", "revoked_at = '' OR revoked_at IS NULL")
+		if err := tx.Save(staff); err != nil {
 			return err
 		}
 
 		members, err := ensureCollection(tx, CollectionArcadeMember, []core.Field{
 			&core.RelationField{Name: "arcade", CollectionId: arcade.Id, Required: true, MaxSelect: 1, CascadeDelete: true},
 			&core.RelationField{Name: "user", CollectionId: user.Id, Required: true, MaxSelect: 1, CascadeDelete: true},
-			&core.SelectField{Name: "role", Values: ArcadeMemberRoles, Required: true, MaxSelect: 1},
+			&core.SelectField{Name: "role", Values: []string{roles.Owner, roles.Manager}, Required: true, MaxSelect: 1},
 			&core.RelationField{Name: "granted_by", CollectionId: user.Id, MaxSelect: 1},
 			&core.DateField{Name: "revoked_at"},
 			&core.AutodateField{Name: "created", OnCreate: true},
@@ -155,70 +149,42 @@ func ensureCollection(app core.App, name string, fields []core.Field) (*core.Col
 	return col, nil
 }
 
-// Backfill copies the legacy user tags into the new collections. It never
-// removes or edits tags, and it skips rows that already exist, so it can run
-// again safely. Tags keep being written during the transition.
-func Backfill(app core.App) error {
-	return app.RunInTransaction(func(tx core.App) error {
-		var users []struct {
-			ID   string `db:"id"`
-			Tags string `db:"tags"`
-			Owns string `db:"owns"`
-		}
-		if err := tx.DB().NewQuery("SELECT id, tags, owns FROM user WHERE tags != '' AND tags != '[]' AND tags IS NOT NULL").All(&users); err != nil {
-			return fmt.Errorf("load tagged users: %w", err)
-		}
-		for _, u := range users {
-			rec, err := tx.FindRecordById("user", u.ID)
-			if err != nil {
-				return err
-			}
-			for _, tag := range rec.GetStringSlice("tags") {
-				switch strings.ToLower(strings.TrimSpace(tag)) {
-				case "founding_supporter", "supporter":
-					if err := ensureFoundingAward(tx, u.ID, SourceMigration); err != nil {
-						return err
-					}
-				case "developer":
-					if err := ensureStaffRole(tx, u.ID, "admin"); err != nil {
-						return err
-					}
-				case "moderator", "designer":
-					if err := ensureStaffRole(tx, u.ID, strings.ToLower(strings.TrimSpace(tag))); err != nil {
-						return err
-					}
-				case "arcade_owner":
-					for _, arcadeID := range rec.GetStringSlice("owns") {
-						if err := ensureArcadeMember(tx, arcadeID, u.ID, "owner"); err != nil {
-							return err
-						}
-					}
-				}
-			}
+// ErrFoundingAwardRevoked prevents a manual approval from silently succeeding
+// when the account can no longer receive the benefit.
+var ErrFoundingAwardRevoked = errors.New("founding supporter award already revoked")
+
+// EnsureFoundingAwardTx records the founding supporter badge. Its perks end at
+// FoundingPerksEnd; the badge itself is permanent.
+func EnsureFoundingAwardTx(app core.App, userID, source string) error {
+	existing, err := findAward(app, userID, AwardFoundingSupporter, "")
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		if !existing.GetDateTime("revoked_at").IsZero() {
+			return ErrFoundingAwardRevoked
 		}
 		return nil
-	})
-}
-
-// ensureFoundingAward records the founding supporter badge. Its perks end at
-// FoundingPerksEnd; the badge itself is permanent.
-func ensureFoundingAward(app core.App, userID, source string) error {
-	existing, err := findAward(app, userID, AwardFoundingSupporter, "")
-	if err != nil || existing != nil {
-		return err
 	}
 	col, err := app.FindCollectionByNameOrId(CollectionUserAward)
 	if err != nil {
 		return err
 	}
 	earned := Now()
-	var approved struct {
-		Updated string `db:"updated"`
-	}
-	if err := app.DB().NewQuery("SELECT updated FROM supporter_request WHERE user = {:user} AND status = 'approved' ORDER BY updated LIMIT 1").
-		Bind(dbx.Params{"user": userID}).One(&approved); err == nil && approved.Updated != "" {
-		if t, perr := parseLedgerTime(approved.Updated); perr == nil {
-			earned = t
+	// Only legacy imports have an earlier approval timestamp. New approvals
+	// are issued at review time in the same transaction as the decision.
+	if source == SourceMigration {
+		var approved string
+		err := app.DB().NewQuery("SELECT updated FROM supporter_request WHERE user = {:user} AND status = 'approved' ORDER BY updated LIMIT 1").
+			Bind(dbx.Params{"user": userID}).Row(&approved)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read legacy approval: %w", err)
+		}
+		if approved != "" {
+			earned, err = parseLedgerTime(approved)
+			if err != nil {
+				return fmt.Errorf("read legacy approval time: %w", err)
+			}
 		}
 	}
 	rec := core.NewRecord(col)
@@ -232,59 +198,6 @@ func ensureFoundingAward(app core.App, userID, source string) error {
 	rec.Set("quiet", true)
 	rec.Set("seen_at", earned)
 	return app.Save(rec)
-}
-
-// EnsureFoundingAwardTx is called when a pre-launch supporter request is approved.
-func EnsureFoundingAwardTx(app core.App, userID string) error {
-	if _, err := app.FindCollectionByNameOrId(CollectionUserAward); err != nil {
-		return nil // databases that have not run the migration yet
-	}
-	return ensureFoundingAward(app, userID, SourceAuto)
-}
-
-func ensureStaffRole(app core.App, userID, role string) error {
-	n, err := countRows(app, "SELECT COUNT(*) FROM "+CollectionStaffRole+" WHERE user = {:user} AND role = {:role} AND (revoked_at = '' OR revoked_at IS NULL)", dbx.Params{"user": userID, "role": role})
-	if err != nil || n > 0 {
-		return err
-	}
-	col, err := app.FindCollectionByNameOrId(CollectionStaffRole)
-	if err != nil {
-		return err
-	}
-	rec := core.NewRecord(col)
-	rec.Set("user", userID)
-	rec.Set("role", role)
-	rec.Set("reason", "migrated from user.tags")
-	return app.Save(rec)
-}
-
-func ensureArcadeMember(app core.App, arcadeID, userID, role string) error {
-	arcadeID = strings.TrimSpace(arcadeID)
-	if arcadeID == "" {
-		return nil
-	}
-	if _, err := app.FindRecordById("arcade", arcadeID); err != nil {
-		return nil // dangling owns entry
-	}
-	n, err := countRows(app, "SELECT COUNT(*) FROM "+CollectionArcadeMember+" WHERE arcade = {:arcade} AND user = {:user}", dbx.Params{"arcade": arcadeID, "user": userID})
-	if err != nil || n > 0 {
-		return err
-	}
-	col, err := app.FindCollectionByNameOrId(CollectionArcadeMember)
-	if err != nil {
-		return err
-	}
-	rec := core.NewRecord(col)
-	rec.Set("arcade", arcadeID)
-	rec.Set("user", userID)
-	rec.Set("role", role)
-	return app.Save(rec)
-}
-
-func countRows(app core.App, query string, params dbx.Params) (int, error) {
-	var n int
-	err := app.DB().NewQuery(query).Bind(params).Row(&n)
-	return n, err
 }
 
 var featIndexes = []struct{ collection, name, columns string }{

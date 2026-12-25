@@ -13,6 +13,7 @@ import (
 
 	arcadeanalytics "github.com/ericbaek/musecat-backend-core/handlers/arcade/analytics"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestArcadeAnalyticsProtectedFieldsByRole(t *testing.T) {
@@ -129,17 +130,14 @@ func TestArcadeAnalyticsProtectedFieldsByRole(t *testing.T) {
 		assertAnalyticsShape(t, map[string]string{"Authorization": "Bearer " + creatorToken}, false)
 	})
 
-	t.Run("owner tag without owns is not official", func(t *testing.T) {
-		token, _ := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	t.Run("owner of another arcade is not official", func(t *testing.T) {
+		token, _ := createOtherOwner(t, app)
 		assertAnalyticsShape(t, map[string]string{"Authorization": "Bearer " + token}, false)
 	})
 
-	t.Run("owns without owner tag is not official", func(t *testing.T) {
+	t.Run("manager is not official", func(t *testing.T) {
 		token, user := createAuthUser(t, app)
-		user.Set("owns", []string{arcadeID})
-		if err := app.Save(user); err != nil {
-			t.Fatal(err)
-		}
+		accessfixture.Membership(t, app, user, arcadeID, "manager")
 		token, err := user.NewAuthToken()
 		if err != nil {
 			t.Fatal(err)
@@ -148,11 +146,8 @@ func TestArcadeAnalyticsProtectedFieldsByRole(t *testing.T) {
 	})
 
 	t.Run("official owner receives protected fields", func(t *testing.T) {
-		token, user := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-		user.Set("owns", []string{arcadeID})
-		if err := app.Save(user); err != nil {
-			t.Fatal(err)
-		}
+		token, user := createAuthUser(t, app)
+		accessfixture.Own(t, app, user, arcadeID)
 		token, err := user.NewAuthToken()
 		if err != nil {
 			t.Fatal(err)
@@ -160,9 +155,9 @@ func TestArcadeAnalyticsProtectedFieldsByRole(t *testing.T) {
 		assertAnalyticsShape(t, map[string]string{"Authorization": "Bearer " + token}, true)
 	})
 
-	for _, role := range []string{"developer", "moderator"} {
+	for _, role := range []string{"admin", "moderator"} {
 		t.Run(role+" receives protected fields", func(t *testing.T) {
-			token, _ := createAuthUserWithTags(t, app, []string{role})
+			token, _ := createAuthUserWithGrants(t, app, role)
 			assertAnalyticsShape(t, map[string]string{"Authorization": "Bearer " + token}, true)
 		})
 	}
@@ -322,7 +317,7 @@ func seedAnalyticsVisit(tb testing.TB, app *tests.TestApp, arcadeID, userID, day
 
 func TestArcadeAnalyticsCampaignAndSearchSources(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, creator := createAuthUserWithTags(t, app, []string{"developer"})
+	token, creator := createAuthUserWithGrants(t, app, "admin")
 	arcadeID, _ := seedPublicArcade(t, app, creator.Id, arcadeSeed{
 		Name: "Acquisition Analytics", Address: "1 Source Street", Location: location{Lat: 37.5665, Lon: 126.9780},
 	})

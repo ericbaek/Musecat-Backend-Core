@@ -11,6 +11,7 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/service/arcadereport"
 	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestReportSettingsPermissions(t *testing.T) {
@@ -20,20 +21,17 @@ func TestReportSettingsPermissions(t *testing.T) {
 		owns bool
 		want int
 	}{
-		{"visitor", nil, false, 403}, {"unowned official", []string{"arcade_owner"}, false, 403},
-		{"owner", []string{"arcade_owner"}, true, 200}, {"developer", []string{"developer"}, false, 200}, {"moderator", []string{"moderator"}, false, 200},
+		{"visitor", nil, false, 403}, {"unowned official", []string{"owner"}, false, 403},
+		{"owner", nil, true, 200}, {"admin", []string{"admin"}, false, 200}, {"moderator", []string{"moderator"}, false, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newArcadeTestApp(t)
 			defer app.Cleanup()
-			token, user := createAuthUserWithTags(t, app, tc.tags)
+			token, user := createAuthUserWithGrants(t, app, tc.tags...)
 			_, creator := createAuthUser(t, app)
 			arcadeID, _ := seedArcade(t, app, creator.Id, arcadeSeed{Name: "Managed", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 			if tc.owns {
-				user.Set("owns", []string{arcadeID})
-				if err := app.Save(user); err != nil {
-					t.Fatal(err)
-				}
+				accessfixture.Own(t, app, user, arcadeID)
 			}
 			headers := map[string]string{"Authorization": "Bearer " + token}
 			body := fmt.Sprintf(`{"arcade":%q,"mode":"external","contactType":"url","contactValue":"https://example.com/reports","guide":"Contact us"}`, arcadeID)
@@ -54,7 +52,7 @@ func TestReportSettingsPermissions(t *testing.T) {
 func TestExternalReportsPreserveFlagsAndRejectWrites(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	token, user := createAuthUserWithTags(t, app, []string{"developer"})
+	token, user := createAuthUserWithGrants(t, app, "admin")
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "External", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	gameID := seedGameAtomForFlag(t, app, arcadeID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
@@ -131,12 +129,9 @@ func TestReportContactValidation(t *testing.T) {
 func TestReportSubscriptionAndDurableDelivery(t *testing.T) {
 	app := newArcadeTestApp(t)
 	defer app.Cleanup()
-	token, user := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	token, user := createAuthUser(t, app)
 	arcadeID, _ := seedPublicArcade(t, app, user.Id, arcadeSeed{Name: "Push", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
-	user.Set("owns", []string{arcadeID})
-	if err := app.Save(user); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, user, arcadeID)
 	gameID := seedGameAtomForFlag(t, app, arcadeID)
 	x, y := elliptic.P256().ScalarBaseMult([]byte{1})
 	key := elliptic.Marshal(elliptic.P256(), x, y)
@@ -165,7 +160,7 @@ func TestReportSubscriptionAndDurableDelivery(t *testing.T) {
 			t.Fatalf("status: %d %v %#v", res.StatusCode, err, status)
 		}
 	}
-	otherToken, _ := createAuthUserWithTags(t, app, []string{"developer"})
+	otherToken, _ := createAuthUserWithGrants(t, app, "admin")
 	otherStatus := executeJSONRequest(t, app, "POST", "/arcade/report-subscription/status", fmt.Sprintf(`{"arcade":%q,"endpoint":%q}`, arcadeID, endpoint), map[string]string{"Authorization": "Bearer " + otherToken})
 	var otherResult struct {
 		Enabled bool `json:"enabled"`
@@ -219,7 +214,7 @@ func TestReportSubscriptionAndDurableDelivery(t *testing.T) {
 	if err != nil || len(prefs) != 1 {
 		t.Fatalf("explicit arcade opt-out not retained: %v count=%d", err, len(prefs))
 	}
-	reporterToken, _ := createAuthUserWithTags(t, app, []string{})
+	reporterToken, _ := createAuthUser(t, app)
 	res = executeJSONRequest(t, app, "POST", "/arcade/flag", fmt.Sprintf(`{"arcade":%q,"game_id":%q,"disruption":"minor","message":"another fault"}`, arcadeID, gameID), map[string]string{"Authorization": "Bearer " + reporterToken})
 	res.Body.Close()
 	if res.StatusCode != 200 {

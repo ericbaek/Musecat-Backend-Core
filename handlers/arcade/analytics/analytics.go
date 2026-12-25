@@ -13,10 +13,9 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/ericbaek/musecat-backend-core/service/usertags"
-
 	arcadeinternal "github.com/ericbaek/musecat-backend-core/handlers/arcade/internal"
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 )
 
 const (
@@ -95,14 +94,13 @@ func GetArcadeAnalytics(re *core.RequestEvent) error {
 		"edit_count":    base.EditCount,
 	}
 
-	privileged := hasRestrictedAccess(re.Auth, arcadeID)
-	canViewBreakdown := privileged
-	if !canViewBreakdown && re.Auth != nil && base.PageViews > 1000 {
-		exp, err := userhandler.LoadCurrentExp(re.App, re.Auth.Id)
-		if err != nil {
-			return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to load user level"})
-		}
-		canViewBreakdown = userhandler.LevelFromExp(exp) >= 15
+	viewer, err := access.OptionalViewer(re)
+	if err != nil {
+		return err
+	}
+	privileged, canViewBreakdown, err := access.Analytics(re.App, viewer, arcadeID, base.PageViews)
+	if err != nil {
+		return re.InternalServerError("Failed to load arcade analytics access", err)
 	}
 	if canViewBreakdown {
 		restricted, err := loadRestrictedStats(re.App, arcadeID)
@@ -323,29 +321,6 @@ func normalizeSource(source string) string {
 		return source
 	}
 	return "direct"
-}
-
-func hasRestrictedAccess(auth *core.Record, arcadeID string) bool {
-	if auth == nil {
-		return false
-	}
-	if hasTag(auth, "developer") || hasTag(auth, "moderator") {
-		return true
-	}
-	return hasTag(auth, "arcade_owner") && ownsArcade(auth, arcadeID)
-}
-
-func hasTag(auth *core.Record, target string) bool {
-	return usertags.Has(auth, target)
-}
-
-func ownsArcade(auth *core.Record, arcadeID string) bool {
-	for _, owned := range auth.GetStringSlice("owns") {
-		if strings.TrimSpace(owned) == arcadeID {
-			return true
-		}
-	}
-	return false
 }
 
 type baseStats struct {

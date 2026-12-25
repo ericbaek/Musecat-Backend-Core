@@ -13,6 +13,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func queueDecision(t *testing.T, app *tests.TestApp, path, token, cookie string, body any, want int) map[string]any {
@@ -107,9 +109,9 @@ func exportQueueDecision(t *testing.T, name string, value any) {
 }
 func TestCanonicalNativeModerationQueueActualPolicyAndWebReadback(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, actor := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, actor := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, actor)
-	otherWeb, other := createAuthUserWithTags(t, app, []string{"developer"})
+	otherWeb, other := createAuthUserWithGrants(t, app, "admin")
 	for _, kind := range []string{"general", "edit_report", "rollback_report"} {
 		request, report := seedQueueDecision(t, app, kind)
 		beforeXP := nativeSubwayState(t, app)
@@ -168,10 +170,11 @@ func TestCanonicalNativeModerationQueueActualPolicyAndWebReadback(t *testing.T) 
 	}
 }
 func TestCanonicalNativeModerationQueueRolesInvalidInputAndAtomicFailure(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	request, report := seedQueueDecision(t, app, "general")
-	for _, tags := range [][]string{nil, {"supporter"}, {"founding_supporter"}, {"designer"}, {"arcade_owner"}} {
-		web, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"founding_supporter"}, {"designer"}, {"owner"}} {
+		web, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		before := moderationReadState(t, app)
 		for _, token := range []string{web, s.AccessToken} {
@@ -182,7 +185,7 @@ func TestCanonicalNativeModerationQueueRolesInvalidInputAndAtomicFailure(t *test
 			t.Fatal("denied role mutated decisions")
 		}
 	}
-	web, u := createAuthUserWithTags(t, app, []string{"developer"})
+	web, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	before := moderationReadState(t, app)
 	for _, token := range []string{"", strings.Repeat("z", 43)} {
@@ -220,7 +223,7 @@ func TestCanonicalNativeModerationQueueLifetimeAndDisabledConfig(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
 			request, report := seedQueueDecision(t, app, "general")
-			web, u := createAuthUserWithTags(t, app, []string{"developer"})
+			web, u := createAuthUserWithGrants(t, app, "admin")
 			service, s := nativeNearbySession(t, app, u)
 			if owner, err := service.Authenticate(app, s.AccessToken); err != nil || owner.Id != u.Id {
 				t.Fatal("fixture session invalid")
@@ -267,7 +270,7 @@ func TestCanonicalNativeModerationQueueLifetimeAndDisabledConfig(t *testing.T) {
 func TestCanonicalNativeModerationQueueRateAndUnselectedScope(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	request, report := seedQueueDecision(t, app, "general")
-	_, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	app.Settings().RateLimits = core.RateLimitsConfig{Enabled: true, Rules: []core.RateLimitRule{{Label: "PUT /moderation/user/report", MaxRequests: 1, Duration: 60}}}
 	queueDecision(t, app, "/moderation/user/report", s.AccessToken, "", map[string]any{"id": report.Id, "status": "done"}, 200)

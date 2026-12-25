@@ -1,7 +1,6 @@
 package arcade_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,24 +9,16 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
-
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 )
 
 func TestCreateUserReport_Success(t *testing.T) {
 	headers := map[string]string{}
 	var reporterID string
 	var targetUserID string
-	var sentMessage string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, message string) error {
-		sentMessage = message
-		return nil
-	})
-	t.Cleanup(restore)
+	var created committedCreates
 
 	scenario := tests.ApiScenario{
-		Name:           "POST /user/report creates report and sends telegram",
+		Name:           "POST /user/report creates report once",
 		Method:         http.MethodPost,
 		URL:            "/user/report",
 		Headers:        headers,
@@ -36,7 +27,9 @@ func TestCreateUserReport_Success(t *testing.T) {
 			`"status":"waiting"`,
 		},
 		TestAppFactory: func(tb testing.TB) *tests.TestApp {
-			return newArcadeTestApp(tb)
+			app := newArcadeTestApp(tb)
+			created.observe(app, "user_report")
+			return app
 		},
 	}
 
@@ -79,15 +72,7 @@ func TestCreateUserReport_Success(t *testing.T) {
 			tb.Fatalf("expected status waiting, got %q", rec.GetString("status"))
 		}
 
-		if sentMessage == "" {
-			tb.Fatalf("expected telegram message to be sent")
-		}
-		if !strings.Contains(sentMessage, "[user_report]") {
-			tb.Fatalf("telegram message should include collection tag, got %q", sentMessage)
-		}
-		if !strings.Contains(sentMessage, reportID) {
-			tb.Fatalf("telegram message should include report id %q, got %q", reportID, sentMessage)
-		}
+		created.expect(tb, reportID)
 	}
 
 	scenario.Test(t)
@@ -97,11 +82,6 @@ func TestListUserReport_AllOwn(t *testing.T) {
 	headers := map[string]string{}
 	var reporterID string
 	var otherReason string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "GET /user/report returns only own records",
@@ -164,11 +144,6 @@ func TestListUserReport_AllOwn(t *testing.T) {
 func TestListUserReport_FilterByUser(t *testing.T) {
 	headers := map[string]string{}
 	var targetUserID string
-
-	restore := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restore)
 
 	scenario := tests.ApiScenario{
 		Name:           "GET /user/report filters by reported user id",
@@ -270,7 +245,7 @@ func TestListAllUserReports(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"moderator"})
+		token, _ := createAuthUserWithGrants(tb, app, "moderator")
 		headers["Authorization"] = "Bearer " + token
 		_, userA := createAuthUser(tb, app)
 		_, userB := createAuthUser(tb, app)
@@ -301,7 +276,7 @@ func TestReviewUserReport(t *testing.T) {
 
 	scenario.BeforeTestFunc = func(tb testing.TB, app *tests.TestApp, _ *core.ServeEvent) {
 		tb.Helper()
-		token, _ := createAuthUserWithTags(tb, app, []string{"developer"})
+		token, _ := createAuthUserWithGrants(tb, app, "admin")
 		headers["Authorization"] = "Bearer " + token
 		headers["Content-Type"] = "application/json"
 		_, userA := createAuthUser(tb, app)

@@ -1,7 +1,6 @@
 package arcade_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	arcadegame "github.com/ericbaek/musecat-backend-core/handlers/arcade/game"
 )
 
@@ -291,15 +289,6 @@ func TestRollbackArcadePart_WithReport_CreatesArcadeRequestAdmin(t *testing.T) {
 	var arcadeID string
 	var targetBasicID string
 	var sourceChangelogID string
-
-	restoreTelegram := arcadeadmin.SetTelegramSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restoreTelegram)
-	restoreDiscord := arcadeadmin.SetDiscordSenderForTest(func(_ context.Context, _ string) error {
-		return nil
-	})
-	t.Cleanup(restoreDiscord)
 
 	scenario := tests.ApiScenario{
 		Name:           "POST /arcade/rollback with report creates high urgency admin request",

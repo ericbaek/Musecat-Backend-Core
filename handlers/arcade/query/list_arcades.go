@@ -7,8 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 )
 
 const (
@@ -84,7 +86,11 @@ func ListArcades(re *core.RequestEvent) error {
 	}
 	// Game membership is member-only, matching /arcades/nearby. A deployment
 	// may vouch for its own server-side renderer (see readpolicy).
-	includeGames := re.Auth != nil || readpolicy.IsTrustedReader(re)
+	viewer, err := access.OptionalViewer(re)
+	if err != nil {
+		return err
+	}
+	includeGames := viewer != nil || readpolicy.IsTrustedReader(re)
 	out := make([]map[string]any, 0, end-start)
 	for _, candidate := range items[start:end] {
 		item := candidate.Summary(true, includeGames)

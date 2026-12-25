@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func moderationRead(t *testing.T, app *tests.TestApp, path, token, cookie string, want int) map[string]any {
@@ -97,7 +99,7 @@ func seedModerationReads(t *testing.T, app *tests.TestApp) (string, string) {
 
 func TestCanonicalNativeModerationReadWireParityAndNoMutation(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	web, u := createAuthUserWithTags(t, app, []string{"moderator"})
+	web, u := createAuthUserWithGrants(t, app, "moderator")
 	_, s := nativeNearbySession(t, app, u)
 	arcade, request := seedModerationReads(t, app)
 	before := moderationReadState(t, app)
@@ -153,13 +155,14 @@ func TestCanonicalNativeModerationReadWireParityAndNoMutation(t *testing.T) {
 }
 
 func TestCanonicalNativeModerationReadRolesAndCredentialScope(t *testing.T) {
+	accessfixture.FoundingPeriod(t)
 	app := nativeNearbyApp(t, true)
 	arcade, request := seedModerationReads(t, app)
-	for _, tags := range [][]string{nil, {"supporter"}, {"founding_supporter"}, {"designer"}, {"arcade_owner"}, {"moderator"}, {"developer"}} {
-		web, u := createAuthUserWithTags(t, app, tags)
+	for _, tags := range [][]string{nil, {"season_supporter"}, {"founding_supporter"}, {"designer"}, {"owner"}, {"moderator"}, {"admin"}} {
+		web, u := createAuthUserWithGrants(t, app, tags...)
 		_, s := nativeNearbySession(t, app, u)
 		want := 403
-		if len(tags) > 0 && (tags[0] == "moderator" || tags[0] == "developer") {
+		if len(tags) > 0 && (tags[0] == "moderator" || tags[0] == "admin") {
 			want = 200
 		}
 		before := moderationReadState(t, app)
@@ -172,7 +175,7 @@ func TestCanonicalNativeModerationReadRolesAndCredentialScope(t *testing.T) {
 			t.Fatal("role read mutated state")
 		}
 	}
-	web, u := createAuthUserWithTags(t, app, []string{"developer"})
+	web, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	for _, path := range moderationReadPaths(arcade, request) {
 		moderationRead(t, app, path, "", "", 401)
@@ -192,7 +195,7 @@ func TestCanonicalNativeModerationReadAccountLifetimeAndDisabledRuntime(t *testi
 	for _, mode := range []string{"disabled", "revoked", "withdrawn", "expired", "family-expired", "removed-client", "account-key", "ban"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, u := createAuthUserWithTags(t, app, []string{"developer"})
+			web, u := createAuthUserWithGrants(t, app, "admin")
 			service, s := nativeNearbySession(t, app, u)
 			if owner, err := service.Authenticate(app, s.AccessToken); err != nil || owner.Id != u.Id {
 				t.Fatal("fixture session invalid")
@@ -240,7 +243,7 @@ func TestCanonicalNativeModerationReadAccountLifetimeAndDisabledRuntime(t *testi
 
 func TestCanonicalNativeModerationReadRateLimit(t *testing.T) {
 	app := nativeNearbyApp(t, true)
-	_, u := createAuthUserWithTags(t, app, []string{"developer"})
+	_, u := createAuthUserWithGrants(t, app, "admin")
 	_, s := nativeNearbySession(t, app, u)
 	app.Settings().RateLimits = core.RateLimitsConfig{Enabled: true, Rules: []core.RateLimitRule{{Label: "GET /moderation/user/reports", MaxRequests: 1, Duration: 60}}}
 	before := moderationReadState(t, app)

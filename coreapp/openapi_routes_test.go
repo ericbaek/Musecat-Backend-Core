@@ -10,7 +10,22 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ericbaek/musecat-backend-core/docs"
 )
+
+func TestDeveloperOpenAPIIsSubsetOfCoreContract(t *testing.T) {
+	public := documentedOperations(string(apidocs.DeveloperOpenAPI()))
+	canonical := documentedOperations(string(apidocs.OpenAPISpec()))
+	if !public["GET /developer/sign-in-with-musecat.md"] {
+		t.Fatal("developer contract is missing the sign-in guide")
+	}
+	for operation := range public {
+		if !canonical[operation] {
+			t.Errorf("Core OpenAPI is missing developer operation %s", operation)
+		}
+	}
+}
 
 func TestOpenAPIDocumentsDirectCoreRoutes(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)

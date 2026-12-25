@@ -13,13 +13,15 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func noticePolicyFixture(t *testing.T) (*tests.TestApp, string, map[string]string) {
 	t.Helper()
 	app := newArcadeTestApp(t)
 	arcadeID, _ := seedPublicArcade(t, app, "", arcadeSeed{Name: "Notice policy", Address: "1 Policy St", Location: location{Lat: 37.5, Lon: 127}})
-	token, _ := createAuthUserWithTags(t, app, []string{"moderator"})
+	token, _ := createAuthUserWithGrants(t, app, "moderator")
 	return app, arcadeID, map[string]string{"Authorization": "Bearer " + token}
 }
 
@@ -108,8 +110,8 @@ func TestArcadeNotice_PolicyValidation(t *testing.T) {
 
 func TestArcadeNotice_OfficialCanManageOnlyOwnAuthorlessLegacy(t *testing.T) {
 	app, arcade, _ := noticePolicyFixture(t)
-	token, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	addOwnedArcade(t, app, owner, arcade)
+	token, owner := createAuthUser(t, app)
+	accessfixture.Own(t, app, owner, arcade)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	legacy := seedNotice(t, app, arcade)
 	noticePolicyRequest(t, app, headers, http.MethodPut, map[string]any{"id": legacy, "title": "Legacy repaired"}, 200)
@@ -125,7 +127,7 @@ func TestArcadeNotice_OfficialCanManageOnlyOwnAuthorlessLegacy(t *testing.T) {
 	foreign := seedNotice(t, app, foreignArcade)
 	noticePolicyRequest(t, app, headers, http.MethodPut, map[string]any{"id": foreign, "title": "Blocked"}, 403)
 	authored := seedNotice(t, app, arcade)
-	_, other := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, other := createOtherOwner(t, app)
 	record, err = app.FindRecordById("arcade_notice", authored)
 	if err != nil {
 		t.Fatal(err)

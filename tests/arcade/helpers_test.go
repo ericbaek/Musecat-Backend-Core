@@ -21,8 +21,8 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/geo"
-	arcadeadmin "github.com/ericbaek/musecat-backend-core/handlers/arcade/admin"
 	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMain(m *testing.M) {
@@ -121,7 +121,6 @@ func stubGeoLookupByLocation(tb testing.TB, resolve func(lat, lon float64) (coun
 func newArcadeTestApp(tb testing.TB) *tests.TestApp {
 	app := testutil.NewTestApp(tb)
 	coreapp.RegisterDomainHooks(app)
-	arcadeadmin.RegisterTelegramNotifyHooks(app)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		coreapp.RegisterAPIRoutes(se)
 		return se.Next()
@@ -178,20 +177,27 @@ func createAuthUser(tb testing.TB, app *tests.TestApp) (string, *core.Record) {
 	return token, rec
 }
 
-func createAuthUserWithTags(tb testing.TB, app *tests.TestApp, tags []string) (string, *core.Record) {
+func createAuthUserWithGrants(tb testing.TB, app *tests.TestApp, grants ...string) (string, *core.Record) {
 	tb.Helper()
-
+	if len(grants) == 1 {
+		if grants[0] == "owner" {
+			return createOtherOwner(tb, app)
+		}
+		if grants[0] == "" {
+			return createAuthUser(tb, app)
+		}
+	}
 	token, rec := createAuthUser(tb, app)
-	rec.Set("tags", tags)
-	if err := app.Save(rec); err != nil {
-		tb.Fatalf("failed to update auth user tags: %v", err)
-	}
+	accessfixture.Grant(tb, app, rec, grants...)
+	return token, rec
+}
 
-	token, err := rec.NewAuthToken()
-	if err != nil {
-		tb.Fatalf("failed to refresh auth token: %v", err)
-	}
-
+// createOtherOwner assigns a different arcade to exercise cross-arcade denial.
+func createOtherOwner(tb testing.TB, app *tests.TestApp) (string, *core.Record) {
+	tb.Helper()
+	token, rec := createAuthUser(tb, app)
+	id, _ := seedPublicArcade(tb, app, rec.Id, arcadeSeed{Name: "Other official arcade"})
+	accessfixture.Own(tb, app, rec, id)
 	return token, rec
 }
 

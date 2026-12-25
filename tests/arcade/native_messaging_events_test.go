@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 type nativeEventFrame struct {
@@ -349,7 +351,7 @@ func TestCanonicalNativeMessagingEventsKeepCurrentACLAndSharedLimits(t *testing.
 	app := nativeNearbyApp(t, true)
 	_, a := createAuthUser(t, app)
 	_, b := createAuthUser(t, app)
-	staffWeb, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffWeb, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, session := nativeNearbySession(t, app, staff)
 	dm, err := messaging.Create(app, a.Id, messaging.CreateInput{Kind: "dm", PeerUserID: b.Id})
 	if err != nil {
@@ -410,12 +412,9 @@ func exportNativeEventFrame(t *testing.T, name string, frame nativeEventFrame) {
 func TestCanonicalNativeMessagingEventsDropFormerOfficialInboxACL(t *testing.T) {
 	app := nativeNearbyApp(t, true)
 	_, requester := createAuthUser(t, app)
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
+	_, owner := createAuthUser(t, app)
 	arcade, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Synthetic stream venue", Address: "Synthetic", Location: location{Lat: 37.5, Lon: 127}})
-	owner.Set("owns", []string{arcade})
-	if err := app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Own(t, app, owner, arcade)
 	venue, err := app.FindRecordById("arcade", arcade)
 	if err != nil {
 		t.Fatal(err)
@@ -435,15 +434,29 @@ func TestCanonicalNativeMessagingEventsDropFormerOfficialInboxACL(t *testing.T) 
 	hub := messaging.Events(app)
 	hub.Publish(messaging.Event{Name: "conversation.changed", ID: room.ID, Audience: []string{owner.Id}})
 	stream.await(t, "conversation.changed", 3*time.Second)
-	owner.Set("owns", []string{})
-	if err = app.Save(owner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, owner)
+	stream.await(t, "resync", 3*time.Second)
 	hub.Publish(messaging.Event{Name: "conversation.changed", ID: room.ID, Audience: []string{owner.Id}})
 	hub.Publish(messaging.Event{Name: "ready", UserID: owner.Id})
 	for _, frame := range stream.await(t, "ready", 3*time.Second) {
 		if frame.name == "conversation.changed" {
 			t.Fatal("former official retained inbox event access")
 		}
+	}
+}
+
+func TestCanonicalNativeMessagingEventsStorageFailureDisconnectsWithoutExpiry(t *testing.T) {
+	app := nativeNearbyApp(t, true)
+	_, user := createAuthUser(t, app)
+	_, credentials := nativeNearbySession(t, app, user)
+	stream := nativeEventOpen(t, nativeEventServer(t, app), credentials.AccessToken)
+	stream.await(t, "ready", 3*time.Second)
+	if _, err := app.DB().NewQuery("ALTER TABLE native_auth_session RENAME TO unavailable_session").Execute(); err != nil {
+		t.Fatal(err)
+	}
+	messaging.Events(app).Publish(messaging.Event{Name: "resync", UserID: user.Id})
+	stream.closed(t)
+	for event := range stream.frames {
+		t.Fatalf("storage failure sent %q", event.name)
 	}
 }

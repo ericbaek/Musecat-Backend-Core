@@ -2,28 +2,28 @@ package arcade_test
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
-	"github.com/ericbaek/musecat-backend-core/service/usernotification"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/service/usernotification"
+	"github.com/ericbaek/musecat-backend-core/testutil"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestMessagingInquiryPermissionsAndOwnUnread(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, requester := createAuthUserWithTags(t, app, []string{})
-	_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, requester := createAuthUser(t, app)
+	_, staff := createAuthUserWithGrants(t, app, "moderator")
 	c, err := messaging.Create(app, requester.Id, messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InitialMessage: messaging.SendInput{Text: "help", ClientMessageID: "initial"}})
 	if err != nil {
 		t.Fatal(err)
@@ -54,10 +54,7 @@ func TestMessagingInquiryPermissionsAndOwnUnread(t *testing.T) {
 	}
 	// A requester who gains a responder role can choose either identity. Their own
 	// inbox reply used to count as an unread incoming message for that same person.
-	requester.Set("tags", []string{"moderator"})
-	if err := app.Save(requester); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, requester, "moderator")
 	s, err := messaging.Get(app, requester.Id, c.ID)
 	if err != nil || len(s.AllowedSenderIdentities) != 2 || len(s.AllowedStatusTransitions) != 3 {
 		t.Fatal(s, err)
@@ -90,15 +87,15 @@ func TestMessagingInquiryPermissionsAndOwnUnread(t *testing.T) {
 
 func TestMessagingArcadeNotificationMentionMatrix(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, requester := createAuthUserWithTags(t, app, []string{})
-	_, owner := createAuthUserWithTags(t, app, []string{"arcade_owner"})
-	_, staffOwner := createAuthUserWithTags(t, app, []string{"moderator", "arcade_owner"})
-	_, moderator := createAuthUserWithTags(t, app, []string{"moderator"})
-	_, developer := createAuthUserWithTags(t, app, []string{"developer"})
-	_, revoked := createAuthUserWithTags(t, app, []string{})
-	_, withdrawn := createAuthUserWithTags(t, app, []string{"moderator"})
-	_, banned := createAuthUserWithTags(t, app, []string{"moderator"})
-	_, emailBanned := createAuthUserWithTags(t, app, []string{"moderator"})
+	_, requester := createAuthUser(t, app)
+	_, owner := createAuthUser(t, app)
+	_, staffOwner := createAuthUserWithGrants(t, app, "moderator")
+	_, moderator := createAuthUserWithGrants(t, app, "moderator")
+	_, developer := createAuthUserWithGrants(t, app, "admin")
+	_, revoked := createAuthUser(t, app)
+	_, withdrawn := createAuthUserWithGrants(t, app, "moderator")
+	_, banned := createAuthUserWithGrants(t, app, "moderator")
+	_, emailBanned := createAuthUserWithGrants(t, app, "moderator")
 	arcadeID, _ := seedPublicArcade(t, app, requester.Id, arcadeSeed{Name: "Mention arcade", Address: "Address", Location: location{Lat: 37.5, Lon: 127}})
 	arcade, _ := app.FindRecordById("arcade", arcadeID)
 	arcade.Set("inquiry_settings", map[string]any{"mode": "internal"})
@@ -106,11 +103,9 @@ func TestMessagingArcadeNotificationMentionMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []*core.Record{owner, staffOwner, revoked} {
-		u.Set("owns", []string{arcadeID})
-		if err := app.Save(u); err != nil {
-			t.Fatal(err)
-		}
+		accessfixture.Own(t, app, u, arcadeID)
 	}
+	accessfixture.RevokeMemberships(t, app, revoked)
 	withdrawn.Set("withdrawn", true)
 	if err := app.Save(withdrawn); err != nil {
 		t.Fatal(err)
@@ -208,10 +203,7 @@ func TestMessagingArcadeNotificationMentionMatrix(t *testing.T) {
 	// Revoke the official role: existing inbox history stays visible through staff
 	// access, but an ordinary owner's queued alert no longer qualifies for push.
 	rows, _ := app.FindRecordsByFilter("user_notification", "message={:m} && user={:u}", "", 0, 0, dbx.Params{"m": c.LastMessage.ID, "u": staffOwner.Id})
-	staffOwner.Set("owns", []string{})
-	if err := app.Save(staffOwner); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.RevokeMemberships(t, app, staffOwner)
 	if !messaging.NotificationVisible(app, staffOwner, rows[0]) || messaging.NotificationDeliverable(app, staffOwner, rows[0]) {
 		t.Fatal("revoked official push still delivers")
 	}
@@ -235,8 +227,8 @@ func TestMessagingArcadeNotificationMentionMatrix(t *testing.T) {
 
 func TestMessagingMentionsHTTPValidationAndMultipart(t *testing.T) {
 	app := newArcadeTestApp(t)
-	token, requester := createAuthUserWithTags(t, app, []string{})
-	_, peer := createAuthUserWithTags(t, app, []string{})
+	token, requester := createAuthUser(t, app)
+	_, peer := createAuthUser(t, app)
 	_ = messaging.Preference(app, peer.Id, "everyone")
 	dm, err := messaging.Create(app, requester.Id, messaging.CreateInput{Kind: "dm", PeerUserID: peer.Id})
 	if err != nil {
@@ -295,9 +287,9 @@ func TestMessagingMentionsHTTPValidationAndMultipart(t *testing.T) {
 
 func TestMessagingNotificationFanoutBatchesRecipientReads(t *testing.T) {
 	app := newArcadeTestApp(t)
-	_, requester := createAuthUserWithTags(t, app, []string{})
+	_, requester := createAuthUser(t, app)
 	for i := 0; i < 8; i++ {
-		_, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+		_, staff := createAuthUserWithGrants(t, app, "moderator")
 		if err := app.RunInTransaction(func(tx core.App) error {
 			_, err := usernotification.UpsertDeviceTx(tx, staff.Id, fmt.Sprintf("https://fcm.googleapis.com/fcm/send/batch-%d", i), map[string]any{"endpoint": fmt.Sprint(i)}, "en")
 			return err
@@ -305,31 +297,22 @@ func TestMessagingNotificationFanoutBatchesRecipientReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var mu sync.Mutex
-	queries := []string{}
-	capture := func(_ context.Context, _ time.Duration, query string, _ *sql.Rows, _ error) {
-		mu.Lock()
-		queries = append(queries, query)
-		mu.Unlock()
-	}
-	for _, builder := range []dbx.Builder{app.ConcurrentDB(), app.NonconcurrentDB()} {
-		db := builder.(*dbx.DB)
-		old := db.QueryLogFunc
-		db.QueryLogFunc = capture
-		t.Cleanup(func() { db.QueryLogFunc = old })
-	}
-	c, err := messaging.Create(app, requester.Id, messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InitialMessage: messaging.SendInput{Text: "batch", ClientMessageID: "batch"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	captured := append([]string{}, queries...)
-	mu.Unlock()
-	bans, deviceLists := 0, 0
+	var c messaging.Summary
+	captured := testutil.CaptureQueries(t, app, func() {
+		var err error
+		c, err = messaging.Create(app, requester.Id, messaging.CreateInput{Kind: "inquiry", Inbox: messaging.Identity{Type: "team", ID: "musecat"}, InitialMessage: messaging.SendInput{Text: "batch", ClientMessageID: "batch"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	bans, banBatches, deviceLists := 0, 0, 0
 	for _, q := range captured {
 		lower := strings.ToLower(q)
-		if strings.Contains(lower, `from `+"`user_ban`") || strings.Contains(lower, `from "user_ban"`) {
+		if strings.Contains(lower, "from user_ban") {
 			bans++
+			if strings.Contains(lower, "json_each(") {
+				banBatches++
+			}
 		}
 		if strings.Contains(lower, "row_number() over (partition by user") {
 			deviceLists++
@@ -337,8 +320,8 @@ func TestMessagingNotificationFanoutBatchesRecipientReads(t *testing.T) {
 	}
 	// Two sender checks (mutation + returned summary) plus one recipient-ban batch;
 	// increasing the recipient count must never add a ban lookup for every user.
-	if bans != 3 || deviceLists != 1 {
-		t.Fatalf("fanout queries: bans=%d deviceLists=%d SQL=%v", bans, deviceLists, captured)
+	if bans != 3 || banBatches != 1 || deviceLists != 1 {
+		t.Fatalf("fanout queries: bans=%d batches=%d deviceLists=%d", bans, banBatches, deviceLists)
 	}
 	rows, err := app.FindRecordsByFilter("user_notification", "message={:m}", "", 0, 0, dbx.Params{"m": c.LastMessage.ID})
 	if err != nil || len(rows) != 8 {

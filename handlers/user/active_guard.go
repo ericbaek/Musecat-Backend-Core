@@ -1,12 +1,13 @@
 package user
 
 import (
-	"github.com/pocketbase/pocketbase/apis"
 	"net/http"
-	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 )
 
 // RequireActiveUser blocks requests from withdrawn or banned users.
@@ -18,20 +19,14 @@ func RequireActiveUser() *hook.Handler[*core.RequestEvent] {
 				return re.UnauthorizedError("The request requires valid record authorization token.", nil)
 			}
 
-			banRec, code, err := checkAccountRestrictionWithBan(re.App, re.Auth, userBanNow())
+			denial, err := CheckActiveUserWithResponse(re.App, re.Auth)
+			if denial != nil {
+				return re.JSON(http.StatusForbidden, denial)
+			}
 			if err != nil {
 				return re.JSON(http.StatusBadGateway, map[string]any{
 					"error":   "failed to verify account restriction",
 					"details": err.Error(),
-				})
-			}
-			if code == AccountBannedCode {
-				return re.JSON(http.StatusForbidden, buildBanAuthResponse(banRec))
-			}
-			if code != "" {
-				return re.JSON(http.StatusForbidden, map[string]any{
-					"error": "account withdrawn",
-					"code":  code,
 				})
 			}
 
@@ -40,28 +35,10 @@ func RequireActiveUser() *hook.Handler[*core.RequestEvent] {
 	}
 }
 
-var staffAccessTags = map[string]struct{}{
-	"developer": {},
-	"moderator": {},
-}
-
-func HasStaffAccess(auth *core.Record) bool {
-	if auth == nil {
-		return false
-	}
-	for _, tags := range [][]string{auth.GetStringSlice("tag"), auth.GetStringSlice("tags")} {
-		for _, tag := range tags {
-			if _, ok := staffAccessTags[strings.ToLower(strings.TrimSpace(tag))]; ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func HasActiveStaffAccess(app core.App, auth *core.Record) (bool, error) {
-	if !HasStaffAccess(auth) || auth.Collection().Name != CollectionUser {
-		return false, nil
+	a, err := roles.Load(app, auth)
+	if err != nil || !a.Staff() {
+		return false, err
 	}
 	_, code, err := checkAccountRestrictionWithBan(app, auth, userBanNow())
 	return err == nil && code == "", err
@@ -69,15 +46,24 @@ func HasActiveStaffAccess(app core.App, auth *core.Record) (bool, error) {
 
 // CheckActiveUser is the transaction-safe account restriction check used after external I/O.
 func CheckActiveUser(app core.App, auth *core.Record) error {
+	_, err := CheckActiveUserWithResponse(app, auth)
+	return err
+}
+
+// CheckActiveUserWithResponse also returns the sign-in response for a policy
+// denial. Storage failures have no denial body. This lets a credential exchange
+// enforce the HTTP guard inside a transaction without writing a response there.
+func CheckActiveUserWithResponse(app core.App, auth *core.Record) (map[string]any, error) {
 	if auth == nil {
-		return apis.NewUnauthorizedError("Authentication required.", nil)
+		return nil, apis.NewUnauthorizedError("Authentication required.", nil)
 	}
-	_, code, err := checkAccountRestrictionWithBan(app, auth, userBanNow())
-	if err != nil {
-		return err
+	ban, code, err := checkAccountRestrictionWithBan(app, auth, userBanNow())
+	if err != nil || code == "" {
+		return nil, err
 	}
-	if code != "" {
-		return apis.NewForbiddenError("Account is restricted.", map[string]any{"code": code})
+	restricted := apis.NewForbiddenError("Account is restricted.", map[string]any{"code": code})
+	if code == AccountBannedCode {
+		return buildBanAuthResponse(ban), restricted
 	}
-	return nil
+	return map[string]any{"error": "account withdrawn", "code": code}, restricted
 }

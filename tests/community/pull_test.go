@@ -1,9 +1,10 @@
 package community_test
 
 import (
-	"github.com/pocketbase/dbx"
 	"testing"
 	"time"
+
+	"github.com/pocketbase/dbx"
 
 	"github.com/ericbaek/musecat-backend-core/handlers/community"
 )
@@ -15,6 +16,39 @@ type pullWorker struct {
 
 func (p *pullWorker) BindMaskedTranslationQueue(next func() (community.SourceContent, func(community.TranslationResult, error) error, error)) {
 	p.next = next
+}
+
+func TestPullExpiresLastClaimWithoutDispatchingAgain(t *testing.T) {
+	t.Setenv("MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED", "true")
+	app := newCommunityTestApp(t)
+	defer app.Cleanup()
+	token, _ := createCommunityUser(t, app)
+	id := socialPost(t, app, token)
+	r, err := app.FindRecordById(community.CollectionPost, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Set("translation_status", "processing")
+	r.Set("translation_attempts", 5)
+	r.Set("translation_started_at", time.Now().UTC().Add(-11*time.Minute))
+	r.Set("translate_after", time.Now().UTC().Add(-12*time.Minute))
+	if err = app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	worker := &pullWorker{}
+	community.RegisterTranslationCron(app, worker)
+	for range 2 {
+		if _, finish, err := worker.next(); err != nil || finish != nil {
+			t.Fatal("sixth attempt dispatched", err)
+		}
+	}
+	r, err = app.FindRecordById(community.CollectionPost, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetString("translation_status") != "failed" || r.GetInt("translation_attempts") != 5 || !r.GetDateTime("translation_started_at").IsZero() {
+		t.Fatal("terminal lease was left in the pull queue")
+	}
 }
 
 func TestPullIncludesBacklogAndPreservesOriginal(t *testing.T) {

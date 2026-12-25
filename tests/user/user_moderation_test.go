@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/testutil"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func TestUserBanModeration(t *testing.T) {
@@ -16,10 +18,7 @@ func TestUserBanModeration(t *testing.T) {
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error { coreapp.RegisterAPIRoutes(se); return se.Next() })
 	_, target := createAuthUser(t, app, true)
 	moderatorToken, moderator := createAuthUser(t, app, true)
-	moderator.Set("tags", []string{"moderator"})
-	if err := app.Save(moderator); err != nil {
-		t.Fatal(err)
-	}
+	accessfixture.Grant(t, app, moderator, "moderator")
 	ordinaryToken, _ := createAuthUser(t, app, true)
 	body := fmt.Sprintf(`{"user":%q,"reason":"spam"}`, target.Id)
 	for _, request := range []struct{ method, url, body string }{

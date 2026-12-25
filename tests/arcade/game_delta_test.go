@@ -3,6 +3,8 @@ package arcade_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 	pbtypes "github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/ericbaek/musecat-backend-core/testutil"
 )
 
 func TestUpdateArcadeGameDelta_ModifyKeepsOtherActiveGames(t *testing.T) {
@@ -127,8 +131,9 @@ func TestUpdateArcadeGameDelta_DoesNotValidateUntouchedFieldsOrCatalogLinks(t *t
 	token, user := createAuthUser(t, app)
 	arcadeID, _ := seedArcade(t, app, user.Id, arcadeSeed{Name: "Preserved Arcade", Address: "Preserved Street", Location: location{Lat: 37.5, Lon: 127}})
 	versionA := seedGameSeriesVersion(t, app)
-	versionB := seedGameSeriesVersion(t, app)
-	cabinet := seedGameCabinet(t, app, "Preserved Cabinet")
+	seriesB := seedGameSeries(t, app, 987, "Preserved Series")
+	versionB := seedGameSeriesVersionWithSeries(t, app, seriesB, "", "Preserved Version")
+	cabinet := seedCatalogCabinet(t, app, seriesB, "Preserved Cabinet")
 	linkVersionCabinet(t, app, versionB, cabinet)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	initial := postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, "", []map[string]any{
@@ -193,12 +198,47 @@ func TestUpdateArcadeGameDelta_MixesAddModifyRemove(t *testing.T) {
 	entryB := gameEntryForVersion(t, items, versionB)
 	entryC := gameEntryForVersion(t, items, versionC)
 
-	updated := postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, stateID,
-		[]map[string]any{testGameObject(versionD, "", "4F", 800, "")},
-		[]map[string]any{testGameObject(versionA, entryA, "A-Floor", 550, "")},
-		[]string{entryB},
-	))
+	setArcadeVisibility(t, app, arcadeID, true, false)
+	var updated map[string]any
+	queries := testutil.CaptureQueries(t, app, func() {
+		updated = postGameDelta(t, app, headers, gameDeltaRequest(t, arcadeID, stateID,
+			[]map[string]any{testGameObject(versionD, "", "4F", 800, "")},
+			[]map[string]any{testGameObject(versionA, entryA, "A-Floor", 550, "")},
+			[]string{entryB},
+		))
+	})
+	var priorReads, logReads, savedReads int
+	for _, q := range queries {
+		if strings.Contains(q, "FROM arcade_game_history ") && strings.Contains(q, stateID) {
+			priorReads++
+		}
+		// The foreign-key validator may check count(*). The response does
+		// not need a second SELECT of the batch or its just-saved entries.
+		if (strings.Contains(q, "FROM arcade_game_history ") || strings.Contains(q, "FROM arcade_game_history_batch ")) && !strings.Contains(q, "count(*)") && strings.Contains(q, gameStateID(t, updated)) {
+			savedReads++
+		}
+		if strings.Contains(q, "FROM arcade_changelog ") && strings.Contains(q, gameStateID(t, updated)) {
+			logReads++
+		}
+	}
+	if savedReads != 0 {
+		t.Errorf("re-read the batch just saved %d times", savedReads)
+	}
+	if priorReads != 1 || logReads != 0 {
+		t.Errorf("prior batch reads=%d, changelog rereads=%d, want 1 and 0", priorReads, logReads)
+	}
+	if got := xpDiff(t, updated); got != 6 {
+		t.Fatalf("add/modify/remove should grant 6 XP, got %d", got)
+	}
 	updatedItems := gameItems(t, updated)
+	grant, err := app.FindFirstRecordByFilter("user_level_log", "user={:user}", dbx.Params{"user": user.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := grant.GetString("kind")
+	if !strings.Contains(kind, entryA) || !strings.Contains(kind, entryB) || !strings.Contains(kind, gameEntryForVersion(t, updatedItems, versionD)) || strings.Contains(kind, entryC) {
+		t.Fatal("XP did not use exactly the three changed entry ids")
+	}
 	if len(updatedItems) != 3 {
 		t.Fatalf("expected three active games after mixed delta, got %d", len(updatedItems))
 	}
@@ -227,6 +267,35 @@ func TestUpdateArcadeGameDelta_MixesAddModifyRemove(t *testing.T) {
 		if !seen[kind] {
 			t.Fatalf("expected changelog kind %q in %#v", kind, itemsLog)
 		}
+	}
+}
+
+func TestUpdateArcadeGameDelta_RollsBackIfResponseCannotBeLoaded(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, actor := createAuthUser(t, app)
+	id, _ := seedPublicArcade(t, app, actor.Id, arcadeSeed{Name: "Receipt", Address: "A", Location: location{Lat: 37.5, Lon: 127}})
+	version := seedGameSeriesVersion(t, app)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	body := gameDeltaRequest(t, id, "", []map[string]any{testGameObject(version, "", "1F", 500, "")}, nil, nil)
+	// Make a read used only by expansion fail after the mutation and XP.
+	if _, err := app.DB().NewQuery("ALTER TABLE arcade_flag RENAME TO unavailable_flags").Execute(); err != nil {
+		t.Fatal(err)
+	}
+	before := nativeBulkState(t, app)
+	res := executeJSONRequest(t, app, http.MethodPut, "/arcade/game", body, headers)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("unavailable expansion returned %d", res.StatusCode)
+	}
+	if !reflect.DeepEqual(before, nativeBulkState(t, app)) {
+		t.Fatal("failed response left a game mutation, changelog or XP")
+	}
+	if _, err := app.DB().NewQuery("ALTER TABLE unavailable_flags RENAME TO arcade_flag").Execute(); err != nil {
+		t.Fatal(err)
+	}
+	saved := postGameDelta(t, app, headers, body)
+	if len(gameItems(t, saved)) != 1 || xpDiff(t, saved) != 2 {
+		t.Fatal("retry did not commit exactly one entry and award")
 	}
 }
 

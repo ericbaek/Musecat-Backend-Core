@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ericbaek/musecat-backend-core/nativeauth"
-	"github.com/ericbaek/musecat-backend-core/service/messaging"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+
+	"github.com/ericbaek/musecat-backend-core/nativeauth"
+	"github.com/ericbaek/musecat-backend-core/service/messaging"
+	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
 
 func messageReviewPNG(t *testing.T) []byte {
@@ -96,7 +98,7 @@ func messageReviewFixture(t *testing.T, enabled bool) nativeReviewFixture {
 	app := nativeNearbyApp(t, enabled)
 	aWeb, _ := createAuthUser(t, app)
 	bWeb, b := createAuthUser(t, app)
-	staffWeb, staff := createAuthUserWithTags(t, app, []string{"moderator"})
+	staffWeb, staff := createAuthUserWithGrants(t, app, "moderator")
 	_, staffSession := nativeNearbySession(t, app, staff)
 	_, readerSession := nativeNearbySession(t, app, b)
 	conversation := nativeBulkRequest(t, app, "POST", "/user/conversations", aWeb, map[string]any{"kind": "dm", "peerUserId": b.Id}, 200).(map[string]any)
@@ -226,13 +228,11 @@ func TestCanonicalNativeMessageReviewRechecksCurrentStaffAndRejectsCookieFallbac
 			t.Fatal("invalid Native response cacheable")
 		}
 	}
-	for _, tags := range [][]string{{}, {"supporter"}, {"designer"}, {"developer"}, {"moderator"}} {
-		f.staff.Set("tags", tags)
-		if err := f.app.Save(f.staff); err != nil {
-			t.Fatal(err)
-		}
+	for _, tags := range [][]string{{}, {"season_supporter"}, {"designer"}, {"admin"}, {"moderator"}} {
+		accessfixture.RevokeGrants(t, f.app, f.staff)
+		accessfixture.Grant(t, f.app, f.staff, tags...)
 		want := 403
-		if len(tags) > 0 && (tags[0] == "developer" || tags[0] == "moderator") {
+		if len(tags) > 0 && (tags[0] == "admin" || tags[0] == "moderator") {
 			want = 200
 		}
 		before := messageReviewState(t, f.app)
@@ -250,7 +250,7 @@ func TestCanonicalNativeMessageReviewRejectsExpiredRevokedInactiveAndDisabled(t 
 	for _, mode := range []string{"invalid", "expired", "family-expired", "removed-client", "revoked", "withdrawn", "ban", "account-key", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			app := nativeNearbyApp(t, mode != "disabled")
-			web, user := createAuthUserWithTags(t, app, []string{"moderator"})
+			web, user := createAuthUserWithGrants(t, app, "moderator")
 			service, s := nativeNearbySession(t, app, user)
 			token := s.AccessToken
 			if mode == "disabled" {

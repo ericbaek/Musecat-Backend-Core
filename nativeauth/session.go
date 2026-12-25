@@ -82,6 +82,7 @@ func InstallSchema(app core.App) error {
 			`CREATE TABLE IF NOT EXISTS native_auth_session (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL, client TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, access_hash TEXT NOT NULL UNIQUE, access_expires INTEGER NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS native_auth_refresh (hash TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES native_auth_session(id) ON DELETE CASCADE, consumed INTEGER NOT NULL DEFAULT 0)`,
 			`CREATE INDEX IF NOT EXISTS idx_native_session_user ON native_auth_session(user_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_native_refresh_session ON native_auth_refresh(session_id)`,
 		} {
 			if _, e := tx.DB().NewQuery(q).Execute(); e != nil {
 				return e
@@ -145,19 +146,38 @@ type sessionRow struct {
 	AccessExpires int64  `db:"access_expires"`
 }
 
+func credentialLookupError(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalid
+	}
+	return err
+}
+
 func account(app core.App, id, key string) (*core.Record, error) {
 	u, e := app.FindRecordById("user", id)
 	if e != nil {
-		if errors.Is(e, sql.ErrNoRows) {
-			return nil, ErrInvalid
-		}
-		return nil, e
+		return nil, credentialLookupError(e)
 	}
 	if u.GetBool("withdrawn") || !equal(hash(u.TokenKey()), key) {
 		return nil, ErrInvalid
 	}
 	return u, nil
 }
+
+// Both operations must reject a restricted account before consuming a code or
+// refresh token. Keep the exchange and refresh denial responses compatible.
+func checkCredentialAccount(tx core.App, id, key string) error {
+	u, err := account(tx, id, key)
+	if err != nil {
+		return err
+	}
+	denial, err := user.CheckActiveUserWithResponse(tx, u)
+	if denial != nil {
+		return &RestrictedError{Err: err, response: denial}
+	}
+	return err
+}
+
 func (s Service) Exchange(app core.App, code, verifier, client, callback string) (Credentials, error) {
 	var out Credentials
 	if !s.allowed(client, callback) || !verifierPattern.MatchString(verifier) || !challengePattern.MatchString(code) {
@@ -166,12 +186,12 @@ func (s Service) Exchange(app core.App, code, verifier, client, callback string)
 	e := app.RunInTransaction(func(tx core.App) error {
 		var c codeRow
 		if e := tx.DB().NewQuery(`SELECT * FROM native_auth_code WHERE hash={:hash}`).Bind(dbx.Params{"hash": hash(code)}).One(&c); e != nil {
-			return ErrInvalid
+			return credentialLookupError(e)
 		}
 		if c.Consumed != 0 || c.Expires <= s.now() || c.Client != client || c.Callback != callback || !equal(c.Challenge, hash(verifier)) {
 			return ErrInvalid
 		}
-		if _, e := account(tx, c.UserID, c.AccountKey); e != nil {
+		if e := checkCredentialAccount(tx, c.UserID, c.AccountKey); e != nil {
 			return e
 		}
 		if _, e := tx.DB().NewQuery(`UPDATE native_auth_code SET consumed=1 WHERE hash={:hash}`).Bind(dbx.Params{"hash": hash(code)}).Execute(); e != nil {
@@ -199,12 +219,14 @@ func (s Service) Exchange(app core.App, code, verifier, client, callback string)
 		out = Credentials{access, refresh, 600, c.UserID}
 		return nil
 	})
-	return out, e
+	if e != nil {
+		return Credentials{}, e
+	}
+	return out, nil
 }
 func (s Service) Refresh(app core.App, token string) (Credentials, error) {
 	var out Credentials
 	invalid := false
-	var restricted error
 	if !challengePattern.MatchString(token) {
 		return out, ErrInvalid
 	}
@@ -214,11 +236,11 @@ func (s Service) Refresh(app core.App, token string) (Credentials, error) {
 			Consumed  int    `db:"consumed"`
 		}
 		if e := tx.DB().NewQuery(`SELECT session_id,consumed FROM native_auth_refresh WHERE hash={:hash}`).Bind(dbx.Params{"hash": hash(token)}).One(&r); e != nil {
-			return ErrInvalid
+			return credentialLookupError(e)
 		}
 		var f sessionRow
 		if e := tx.DB().NewQuery(`SELECT * FROM native_auth_session WHERE id={:id}`).Bind(dbx.Params{"id": r.SessionID}).One(&f); e != nil {
-			return ErrInvalid
+			return credentialLookupError(e)
 		}
 		if r.Consumed != 0 || !s.registered(f.Client) {
 			invalid = true
@@ -228,14 +250,7 @@ func (s Service) Refresh(app core.App, token string) (Credentials, error) {
 		if f.Revoked != 0 || f.Expires <= s.now() {
 			return ErrInvalid
 		}
-		u, e := account(tx, f.UserID, f.AccountKey)
-		if e != nil {
-			return e
-		}
-		// Check restrictions before consuming the token: a temporarily banned
-		// device must keep a usable refresh token for when the ban ends.
-		if e := user.CheckActiveUser(tx, u); e != nil {
-			restricted = e
+		if e := checkCredentialAccount(tx, f.UserID, f.AccountKey); e != nil {
 			return e
 		}
 		access, e := secret()
@@ -258,18 +273,21 @@ func (s Service) Refresh(app core.App, token string) (Credentials, error) {
 		out = Credentials{access, refresh, 600, f.UserID}
 		return nil
 	})
+	if e != nil {
+		return Credentials{}, e
+	}
 	if invalid {
 		return Credentials{}, ErrInvalid
 	}
-	if restricted != nil {
-		return Credentials{}, &RestrictedError{Err: restricted}
-	}
-	return out, e
+	return out, nil
 }
 
 // RestrictedError reports that the account is banned or otherwise restricted.
-// The refresh token was not consumed.
-type RestrictedError struct{ Err error }
+// The code or refresh token was not consumed.
+type RestrictedError struct {
+	Err      error
+	response map[string]any
+}
 
 func (e *RestrictedError) Error() string { return e.Err.Error() }
 func (e *RestrictedError) Unwrap() error { return e.Err }
@@ -286,7 +304,7 @@ func (s Service) AuthenticateSession(app core.App, token string) (*core.Record, 
 	}
 	var f sessionRow
 	if e := app.DB().NewQuery(`SELECT * FROM native_auth_session WHERE access_hash={:hash}`).Bind(dbx.Params{"hash": hash(token)}).One(&f); e != nil {
-		return nil, "", ErrInvalid
+		return nil, "", credentialLookupError(e)
 	}
 	if f.Revoked != 0 || !s.registered(f.Client) || f.Expires <= s.now() || f.AccessExpires <= s.now() {
 		return nil, "", ErrInvalid
@@ -305,10 +323,7 @@ func (s Service) SessionUser(app core.App, sessionID string) (*core.Record, erro
 	}
 	var f sessionRow
 	if err := app.DB().NewQuery(`SELECT * FROM native_auth_session WHERE id={:id}`).Bind(dbx.Params{"id": sessionID}).One(&f); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrInvalid
-		}
-		return nil, err
+		return nil, credentialLookupError(err)
 	}
 	if f.Revoked != 0 || !s.registered(f.Client) || f.Expires <= s.now() {
 		return nil, ErrInvalid
