@@ -264,7 +264,7 @@ a historical actor snapshot or a username.
 | Public/open detail, search, notices | allow | allow | allow | allow |
 | Public/closed detail, search, notices | allow | allow | allow | allow |
 | `/arcade/changelog` detailed public history | deny | allow | allow | allow |
-| `/user/changelog` public arcade rows | summaries | details | details | details |
+| `/user/changelog` public arcade rows | summaries unless the editor has withdrawn | details | details | details |
 | `/user/changelog` private arcade rows | deny | deny | details in own arcades | details |
 | `/rankings` leaderboard | top 100; `viewer=null` | top 100 plus own eligible rank | top 100 plus own eligible rank | top 100 plus own eligible rank |
 | `/arcades` operating list | public/open only | public/open only | public/open only | public/open only |
@@ -500,6 +500,11 @@ also receives detailed evidence for rows allowed by the same arcade visibility
 filter: public arcades, their own private arcades, or private arcades for strict
 reviewers. An invalid bearer token cannot request details. Responses are private
 and non-cacheable. The ID alone is pagination metadata.
+
+For a withdrawn editor, guests and restricted accounts get
+an empty page with zero totals. Active viewers can still trace and report
+permitted edits by the original `by` ID. Withdrawal never restores profile
+fields or changes the viewer's access to private arcades.
 
 Authenticated `/arcade/changelog` and `/user/changelog` responses enrich immutable evidence
 with scoped memo snapshots and currently accessible `photo_assets` references. Snapshot lookup

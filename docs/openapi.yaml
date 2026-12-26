@@ -5508,8 +5508,10 @@ paths:
         Authenticated user accounts receive revision detail only for rows allowed
         by the existing arcade visibility filter. Responses use private, no-store
         caching. Invalid bearer credentials receive 401.
-        Rows whose arcade aggregate was deleted are omitted, and withdrawn
-        users receive an empty page.
+        Rows whose arcade aggregate was deleted are omitted. If the editor has
+        withdrawn, guests and restricted viewers receive an empty page with zero
+        totals. Active viewers can still inspect and report permitted edits
+        attributed to that editor's immutable user ID.
       parameters:
         - name: user
           in: query
@@ -6993,7 +6995,7 @@ paths:
     post:
       tags: [Arcade Mutations]
       summary: /arcade/edit_report
-      description: Creates an independent abuse report linked to one immutable changelog row. The server derives the reported editor; unresolved duplicates for the same arcade/changelog return `409`.
+      description: Creates an independent abuse report linked to one immutable changelog row. The server derives the reported editor from the row even after withdrawal. Unresolved duplicates for the same arcade/changelog return `409`.
       security:
         - bearerAuth: []
       requestBody:

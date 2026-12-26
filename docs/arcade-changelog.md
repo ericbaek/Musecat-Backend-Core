@@ -9,9 +9,10 @@ The important rule is simple:
 
 Rows are immutable. API v2 serves arcade timelines through `GET /arcade/changelog`
 with active user authentication. `GET /user/changelog` returns only arcade/category
-summaries (`id`, `arcade`, `arcade_name`, `changed`) for guests. Active authenticated
-users also receive revision details for rows allowed by the existing arcade visibility
-filter. Both variants use private, no-store caching. Clients must not use
+summaries (`id`, `arcade`, `arcade_name`, `changed`) for guests viewing current
+accounts. Active authenticated users also receive revision details for rows allowed
+by the existing arcade visibility filter. Both variants use private, no-store
+caching. Clients must not use
 PocketBase collection REST to read or mutate them. A report cites an existing
 changelog id and derives the reported editor from the row's server-written `by`
 value.
@@ -63,8 +64,11 @@ rows, and `admin`/`moderator` reviewers may audit all rows. The optional
 bootstrap schema and mutation handlers; activity-only values such as `flag`,
 `flag_reaction`, `visit`, `achievement`, and `legacy` are not `arcade_changelog.changed`
 values and are intentionally excluded. Rows whose arcade aggregate was deleted
-are omitted, and withdrawn users return an empty page to avoid exposing
-history after profile withdrawal.
+are omitted. When the editor has withdrawn, guests and restricted viewers
+receive an empty page with zero totals. Active accounts can still review and
+report the permitted edits by the original editor ID. The shared withdrawn
+display name is never an identifier. Profile masking and private arcade
+permissions are unchanged.
 
 When rollback includes `report=true`, its cited prior changelog and the `rollback_report` record are created/validated in the same transaction as the rollback. `POST /arcade/edit_report` is the report-only path and does not change the arcade.
 

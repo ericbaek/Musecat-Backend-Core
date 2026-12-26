@@ -286,6 +286,94 @@ func TestUserWithdraw_Success(t *testing.T) {
 	scenario.Test(t)
 }
 
+func TestUserWithdraw_TraceAndReportEditsByID(t *testing.T) {
+	app := newArcadeTestApp(t)
+	editorToken, editor := createAuthUser(t, app)
+	otherToken, other := createAuthUser(t, app)
+	memberToken, member := createAuthUser(t, app)
+	creatorToken, creator := createAuthUser(t, app)
+	moderatorToken, moderator := createAuthUserWithGrants(t, app, "moderator")
+	headers := func(token string) map[string]string {
+		if token == "" {
+			return nil
+		}
+		return map[string]string{"Authorization": "Bearer " + token}
+	}
+	public, _ := seedPublicArcade(t, app, creator.Id, arcadeSeed{Name: "Public"})
+	private, _ := seedArcade(t, app, creator.Id, arcadeSeed{Name: "Draft"})
+	now := time.Now()
+	change := seedArcadeChangelog(t, app, public, "basic", editor.Id, now)
+	draft := seedArcadeChangelog(t, app, private, "basic", editor.Id, now.Add(time.Minute))
+	seedArcadeChangelog(t, app, public, "basic", other.Id, now)
+	seedArcadeChangelog(t, app, public, "hour", editor.Id, now)
+	for _, token := range []string{editorToken, otherToken} {
+		assertContractStatus(t, executeJSONRequest(t, app, http.MethodPost, "/user/withdraw", `{"password":"secret123"}`, headers(token)), http.StatusOK)
+	}
+	profile := decodeJSONMap(t, executeJSONRequest(t, app, http.MethodGet, "/user?id="+editor.Id, "", headers(memberToken)))
+	if profile["id"] != editor.Id || profile["withdrawn"] != true || profile["username"] != "탈퇴한 사용자" || profile["nickname"] != "탈퇴한 사용자" || profile["email"] != nil || profile["visit_stats"] != nil {
+		t.Fatalf("expected only masked editor identity: %#v", profile)
+	}
+
+	path := "/user/changelog?user=" + editor.Id + "&changed=basic&per_page=1"
+	history := func(token string, page int, total int, wantID string) {
+		t.Helper()
+		res := executeJSONRequest(t, app, http.MethodGet, fmt.Sprintf("%s&page=%d", path, page), "", headers(token))
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("unexpected response: %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+		}
+		payload := decodeJSONMap(t, res)
+		items := payload["items"].([]any)
+		if payload["total"] != float64(total) || payload["last_page"] != float64(total) || payload["page"] != float64(page) {
+			t.Fatalf("incorrect history scope: %#v", payload)
+		}
+		if wantID == "" {
+			if len(items) != 0 {
+				t.Fatalf("unexpected history: %#v", items)
+			}
+			return
+		}
+		if len(items) != 1 || !contractItemsContainID(items, wantID) {
+			t.Fatalf("expected only %s, got %#v", wantID, items)
+		}
+		row := items[0].(map[string]any)
+		if row["by"] != editor.Id || row["changed"] != "basic" || row["created"] == "" || row["created"] == nil {
+			t.Fatalf("missing original edit evidence: %#v", row)
+		}
+	}
+	history("", 1, 0, "")
+	history(memberToken, 1, 1, change)
+	history(creatorToken, 1, 2, draft)
+	history(moderatorToken, 1, 2, draft)
+	history(moderatorToken, 2, 2, change)
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodGet, path, "", headers(editorToken)), http.StatusUnauthorized)
+
+	report := func(arcadeID, changeID string) *http.Response {
+		body := fmt.Sprintf(`{"arcade":%q,"changelog":%q,"message":"Incorrect address","reported_editor":%q}`, arcadeID, changeID, member.Id)
+		return executeJSONRequest(t, app, http.MethodPost, "/arcade/edit_report", body, headers(memberToken))
+	}
+	assertContractStatus(t, report(private, draft), http.StatusNotFound)
+	submission := report(public, change)
+	if submission.StatusCode != http.StatusOK {
+		submission.Body.Close()
+		t.Fatalf("report status = %d", submission.StatusCode)
+	}
+	queued := decodeJSONMap(t, submission)
+	if queued["reported_editor"] != editor.Id || queued["changelog"] != change || queued["createdBy"] != member.Id || queued["status"] != "waiting" {
+		t.Fatalf("report lost original editor: %#v", queued)
+	}
+	assertContractStatus(t, report(public, change), http.StatusConflict)
+	const queuePath = "/moderation/arcade/requests"
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodGet, queuePath, "", headers(memberToken)), http.StatusForbidden)
+	queue := decodeJSONMap(t, executeJSONRequest(t, app, http.MethodGet, queuePath, "", headers(moderatorToken)))
+	items := queue["items"].([]any)
+	if len(items) != 1 || !contractItemsContainID(items, queued["id"].(string)) || items[0].(map[string]any)["reported_editor"] != editor.Id {
+		t.Fatalf("expected moderator to see the original editor: %#v", items)
+	}
+
+	seedUserBan(t, app, moderator.Id, hashNormalizedEmailForTest(moderator.Email()), "restricted", time.Time{})
+	history(moderatorToken, 1, 0, "")
+}
+
 func TestUserWithdraw_InvalidPassword(t *testing.T) {
 	scenario := tests.ApiScenario{
 		Name:           "POST /user/withdraw rejects invalid password",
