@@ -426,6 +426,7 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 		access.RequireStaff(),
 	)
 	userReview.POST("/test-account", userhandler.CreateTestAccount).Bind(firstPartyAuth...).Bind(apis.BodyLimit(16 << 10))
+	userReview.GET("/profile", userhandler.GetProfileAudit).Bind(firstPartyAuth...)
 	userReview.GET("/reports", arcadeadmin.ListAllUserReports).Bind(firstPartyAuth...)
 	userReview.PUT("/report", arcadeadmin.ReviewUserReport).Bind(firstPartyAuth...)
 	userReview.GET("/bans", userhandler.ListUserBans).Bind(firstPartyAuth...)

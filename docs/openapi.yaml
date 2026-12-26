@@ -1676,6 +1676,58 @@ components:
         supporter_until: {type: string, format: date-time, description: Exclusive expiry. Omitted when inactive or permanent.}
         founding_supporter: {type: boolean, description: A currently effective founding benefit.}
         founding_applications_open: {type: boolean}
+    ProfileAudit:
+      type: object
+      required: [user, joined, withdrawn, restriction, edit_count, arcade_count, reports, xp, arcades]
+      properties:
+        user: {type: string, description: Original user ID.}
+        joined: {type: string, description: Account creation timestamp in UTC.}
+        withdrawn: {type: boolean}
+        withdrawn_at: {type: string, description: Recorded UTC withdrawal time if known.}
+        restriction: {type: string, enum: [none, cooldown, temporary, permanent]}
+        restricted_until: {type: string, description: Expiry of an active cooldown or temporary sanction.}
+        first_edit: {type: string}
+        last_edit: {type: string}
+        edit_count: {type: integer, minimum: 0}
+        arcade_count: {type: integer, minimum: 0, description: Distinct arcades edited.}
+        reports:
+          type: object
+          description: Reports received. Open counts include waiting and processing.
+          required: [user_total, user_open, edit_total, edit_open]
+          properties:
+            user_total: {type: integer, minimum: 0}
+            user_open: {type: integer, minimum: 0}
+            edit_total: {type: integer, minimum: 0}
+            edit_open: {type: integer, minimum: 0}
+        xp:
+          type: object
+          required: [total, level, sources]
+          properties:
+            total: {type: integer, description: Stored balance including any starting XP outside the ledger.}
+            level: {type: integer, minimum: 0}
+            sources:
+              type: array
+              description: Lifetime deltas by activity ordered by gross earnings. No visit locations or timestamps.
+              items:
+                type: object
+                required: [source, grants, earned, revoked]
+                properties:
+                  source: {type: string, enum: [attendance, public, basic, game, hour, sns, gtk, photo, memo, visit, passport_adjustment, flag, flag_reaction, campaign, post, comment, like, other]}
+                  grants: {type: integer, minimum: 0, description: Positive ledger entries.}
+                  earned: {type: integer, minimum: 0}
+                  revoked: {type: integer, minimum: 0, description: Absolute amount of negative entries.}
+        arcades:
+          type: array
+          description: Existing venues with authored edits or direct publication, edit or photo XP. Includes private drafts.
+          items:
+            type: object
+            required: [id, name, public, edit_count, contribution_xp]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              public: {type: boolean}
+              edit_count: {type: integer, minimum: 0}
+              contribution_xp: {type: integer}
     UserProfile:
       type: object
       required:
@@ -5508,8 +5560,10 @@ paths:
         Authenticated user accounts receive revision detail only for rows allowed
         by the existing arcade visibility filter. Responses use private, no-store
         caching. Invalid bearer credentials receive 401.
-        Rows whose arcade aggregate was deleted are omitted, and withdrawn
-        users receive an empty page.
+        Rows whose arcade aggregate was deleted are omitted. If the editor has
+        withdrawn, guests and restricted viewers receive an empty page with zero
+        totals. Active viewers can still inspect and report permitted edits
+        attributed to that editor's immutable user ID.
       parameters:
         - name: user
           in: query
@@ -6993,7 +7047,7 @@ paths:
     post:
       tags: [Arcade Mutations]
       summary: /arcade/edit_report
-      description: Creates an independent abuse report linked to one immutable changelog row. The server derives the reported editor; unresolved duplicates for the same arcade/changelog return `409`.
+      description: Creates an independent abuse report linked to one immutable changelog row. The server derives the reported editor from the row even after withdrawal. Unresolved duplicates for the same arcade/changelog return `409`.
       security:
         - bearerAuth: []
       requestBody:
@@ -7329,6 +7383,27 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /moderation/user/profile:
+    get:
+      tags: [Moderator]
+      summary: Review an active or withdrawn account and XP sources by immutable user ID
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: user
+          in: query
+          required: true
+          schema: {type: string, minLength: 15, maxLength: 15}
+      responses:
+        '200':
+          description: Staff-only profile audit. Private and never cached.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProfileAudit'}
+        '400': {description: Invalid user ID.}
+        '401': {description: Missing or invalid bearer token.}
+        '403': {description: Active admin or moderator required.}
+        '404': {description: User not found.}
+        '502': {description: Lookup failed.}
   /moderation/user/reports:
     get:
       tags: [Moderator]

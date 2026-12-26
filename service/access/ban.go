@@ -175,8 +175,12 @@ func UpsertBan(app core.App, user *core.Record, reason string, until time.Time) 
 		row = core.NewRecord(col)
 		row.Id = user.Id
 	}
-	if hash := EmailHash(user.Email()); hash != "" {
-		row.Set("hashed_email", hash)
+	// Withdrawal saves the original hash before replacing the email. A
+	// later moderation decision must never index the anonymous placeholder.
+	if !user.GetBool("withdrawn") {
+		if hash := EmailHash(user.Email()); hash != "" {
+			row.Set("hashed_email", hash)
+		}
 	}
 	row.Set("reason", strings.TrimSpace(reason))
 	if until.IsZero() {

@@ -150,9 +150,9 @@ func TestGetUserChangelog_RejectsUnknownCategory(t *testing.T) {
 	scenario.Test(t)
 }
 
-func TestGetUserChangelog_WithdrawnUserReturnsEmptyPage(t *testing.T) {
+func TestGetUserChangelog_GuestCannotReadWithdrawnUserHistory(t *testing.T) {
 	scenario := tests.ApiScenario{
-		Name:            "GET /user/changelog hides withdrawn user history",
+		Name:            "GET /user/changelog hides withdrawn user history from guests",
 		Method:          http.MethodGet,
 		ExpectedStatus:  http.StatusOK,
 		ExpectedContent: []string{`"total":0`, `"items":[]`},

@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxUserChangelogPageSize = 100
-	userChangelogCategories  = "basic,game,hour,sns,gtk,photo,memo"
+	maxUserChangelogPageSize    = 100
+	userChangelogCategories     = "basic,game,hour,sns,gtk,photo,memo"
+	userChangelogCategoryFilter = "c.changed IN ('basic', 'game', 'hour', 'sns', 'gtk', 'photo', 'memo')"
 )
 
 var userChangelogCategorySet = map[string]struct{}{
@@ -35,11 +36,9 @@ var userChangelogCategorySet = map[string]struct{}{
 
 // GetUserChangelog handles GET /user/changelog?user=<userId>.
 //
-// This endpoint is intentionally separate from /arcade/changelog. It exposes
-// arcade/category summaries to guests and full permitted rows to authenticated users. It applies
-// the same arcade visibility boundary as the arcade-scoped history endpoint. Public arcades
-// are readable anonymously; a caller may additionally read their own private
-// arcade history, while strict reviewers may read all rows.
+// Guests can see public summaries only for current accounts. Active viewers
+// can trace and report edits by the original editor ID even after withdrawal.
+// The same arcade visibility filter applies to both counts and rows.
 func GetUserChangelog(re *core.RequestEvent) error {
 	re.Response.Header().Set("Cache-Control", "private, no-store")
 	if re.Auth == nil && strings.TrimSpace(re.Request.Header.Get("Authorization")) != "" {
@@ -86,7 +85,7 @@ func GetUserChangelog(re *core.RequestEvent) error {
 	if err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
 	}
-	if userRecord.GetBool("withdrawn") {
+	if userRecord.GetBool("withdrawn") && !includeDetails {
 		return re.JSON(http.StatusOK, userChangelogPage(page, perPage, 0, 0, []map[string]any{}))
 	}
 	where, params := userChangelogVisibility(re.App, viewer, userID, changed)
@@ -259,7 +258,7 @@ func userChangelogVisibility(app core.App, viewer *core.Record, userID, changed 
 		parts = append(parts, "c.changed = {:changed}")
 		params["changed"] = changed
 	} else {
-		parts = append(parts, "c.changed IN ('basic', 'game', 'hour', 'sns', 'gtk', 'photo', 'memo')")
+		parts = append(parts, userChangelogCategoryFilter)
 	}
 
 	switch {

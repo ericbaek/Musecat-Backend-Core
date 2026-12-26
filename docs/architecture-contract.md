@@ -264,7 +264,7 @@ a historical actor snapshot or a username.
 | Public/open detail, search, notices | allow | allow | allow | allow |
 | Public/closed detail, search, notices | allow | allow | allow | allow |
 | `/arcade/changelog` detailed public history | deny | allow | allow | allow |
-| `/user/changelog` public arcade rows | summaries | details | details | details |
+| `/user/changelog` public arcade rows | summaries unless the editor has withdrawn | details | details | details |
 | `/user/changelog` private arcade rows | deny | deny | details in own arcades | details |
 | `/rankings` leaderboard | top 100; `viewer=null` | top 100 plus own eligible rank | top 100 plus own eligible rank | top 100 plus own eligible rank |
 | `/arcades` operating list | public/open only | public/open only | public/open only | public/open only |
@@ -500,6 +500,11 @@ also receives detailed evidence for rows allowed by the same arcade visibility
 filter: public arcades, their own private arcades, or private arcades for strict
 reviewers. An invalid bearer token cannot request details. Responses are private
 and non-cacheable. The ID alone is pagination metadata.
+
+For a withdrawn editor, guests and restricted accounts get
+an empty page with zero totals. Active viewers can still trace and report
+permitted edits by the original `by` ID. Withdrawal never restores profile
+fields or changes the viewer's access to private arcades.
 
 Authenticated `/arcade/changelog` and `/user/changelog` responses enrich immutable evidence
 with scoped memo snapshots and currently accessible `photo_assets` references. Snapshot lookup
@@ -1056,6 +1061,22 @@ Missing, malformed, or unrecognized referrers remain `direct`. Raw referrers
 and search terms are not stored, and historical `direct` events are not reclassified.
 
 ## User and support moderation
+
+`GET /moderation/user/profile?user=<id>` is a private, no-store read for active
+admins and moderators. The target may be active, restricted or withdrawn.
+Look up the original account ID and keep this data out of public profiles.
+Return the recorded signup and withdrawal times, current account restriction,
+incoming report totals and open counts, and the first and last authored edits.
+Omit unknown dates. Automatic withdrawal cooldowns are distinct from sanctions.
+Edit totals follow the staff view of `/user/changelog`, including private drafts
+and changes without an XP award. Closed reports do not imply wrongdoing.
+
+XP uses the stored balance and uncapped level. Group positive grants and
+reversals separately by activity, keeping unrecognized deltas under `other`.
+Only direct publication, edit and photo XP is linked to existing arcades.
+Visit XP is aggregate-only. Never include visit locations or times, grant
+keys, former profile data, email or its hash, free-text reasons or reporter
+identities. This read does not mutate the ledger or restore an account.
 
 Active admins and moderators can list all user reports with
 `GET /moderation/user/reports`, update their `waiting|processing|done` status
