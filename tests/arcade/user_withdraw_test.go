@@ -19,6 +19,7 @@ import (
 	arcadeflag "github.com/ericbaek/musecat-backend-core/handlers/arcade/flag"
 	arcadequery "github.com/ericbaek/musecat-backend-core/handlers/arcade/query"
 	"github.com/ericbaek/musecat-backend-core/handlers/user"
+	"github.com/ericbaek/musecat-backend-core/service/access"
 	"github.com/ericbaek/musecat-backend-core/testutil"
 )
 
@@ -372,6 +373,34 @@ func TestUserWithdraw_TraceAndReportEditsByID(t *testing.T) {
 
 	seedUserBan(t, app, moderator.Id, hashNormalizedEmailForTest(moderator.Email()), "restricted", time.Time{})
 	history(moderatorToken, 1, 0, "")
+}
+
+func TestUserWithdraw_ModerationPreservesRejoinBlock(t *testing.T) {
+	app := newArcadeTestApp(t)
+	token, target := createAuthUser(t, app)
+	staff, _ := createAuthUserWithGrants(t, app, "moderator")
+	originalEmail := target.Email()
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodPost, "/user/withdraw", `{"password":"secret123"}`, reviewBearer(token)), http.StatusOK)
+	account := mustFindRecord(t, app, "user", target.Id)
+	for _, until := range []string{time.Now().Add(40 * 24 * time.Hour).UTC().Format(time.RFC3339), ""} {
+		body := fmt.Sprintf(`{"user":%q,"reason":"confirmed abuse","until":%q}`, target.Id, until)
+		assertContractStatus(t, executeJSONRequest(t, app, http.MethodPost, "/moderation/user/ban", body, reviewBearer(staff)), http.StatusOK)
+		block, err := access.ActiveEmailBan(app, strings.ToUpper(originalEmail), time.Now().Add(31*24*time.Hour))
+		if err != nil || block == nil || block.Id != target.Id || block.GetString("reason") != "confirmed abuse" || (block.GetString("until") == "") != (until == "") {
+			t.Fatal("moderation after withdrawal lost the original rejoin restriction")
+		}
+		if block, err := access.ActiveEmailBan(app, account.Email(), time.Now()); err != nil || block != nil {
+			t.Fatal("the anonymous placeholder must not become the rejoin identity")
+		}
+	}
+	// A removed restriction cannot supply the original identifier. A new
+	// record still protects the ID without recording a placeholder hash.
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodDelete, "/moderation/user/ban?user="+target.Id, "", reviewBearer(staff)), http.StatusOK)
+	body := fmt.Sprintf(`{"user":%q,"reason":"account only"}`, target.Id)
+	assertContractStatus(t, executeJSONRequest(t, app, http.MethodPost, "/moderation/user/ban", body, reviewBearer(staff)), http.StatusOK)
+	if mustFindRecord(t, app, "user_ban", target.Id).GetString("hashed_email") != "" {
+		t.Fatal("unexpected placeholder hash on a new restriction")
+	}
 }
 
 func TestUserWithdraw_InvalidPassword(t *testing.T) {
