@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxUserChangelogPageSize = 100
-	userChangelogCategories  = "basic,game,hour,sns,gtk,photo,memo"
+	maxUserChangelogPageSize    = 100
+	userChangelogCategories     = "basic,game,hour,sns,gtk,photo,memo"
+	userChangelogCategoryFilter = "c.changed IN ('basic', 'game', 'hour', 'sns', 'gtk', 'photo', 'memo')"
 )
 
 var userChangelogCategorySet = map[string]struct{}{
@@ -257,7 +258,7 @@ func userChangelogVisibility(app core.App, viewer *core.Record, userID, changed 
 		parts = append(parts, "c.changed = {:changed}")
 		params["changed"] = changed
 	} else {
-		parts = append(parts, "c.changed IN ('basic', 'game', 'hour', 'sns', 'gtk', 'photo', 'memo')")
+		parts = append(parts, userChangelogCategoryFilter)
 	}
 
 	switch {
