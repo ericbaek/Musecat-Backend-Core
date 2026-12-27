@@ -166,7 +166,7 @@ upload references or a photo-less achievement return 400 without changing the po
 The five-minute deadline never extends. Empty title/body content is ready without
 calling a translation provider. A title alone queues translation and the caption
 stays empty in each locale. The adapter requires translations for all supplied text.
-`game_series_ids` lists distinct games across the author/flair/image scope before
+`game_series_ids` lists distinct games across the author/flair/image/arcade scope before
 game filtering and pagination, so profile pills include games beyond page one.
 `sort=newest|popular` applies before pagination; popular uses all-time like count,
 created time and ID descending. Responses remain private/no-store with viewer state.
@@ -1682,7 +1682,16 @@ first list page, reject cross-post targets, and focus the exact comment.
 
 ### Community post mentions
 
-Achievement captions also maintain `community_post.arcades`, a server-derived, deduplicated multi-relation (maximum ten targets) from validated arcade mention nodes. Create and edit save the relation atomically with the post. Dashboard summary/history reads include active achievement posts with photos as `achievement` events at their original creation time, joined only to public open arcades. This is activity, not an arcade mutation or XP award; no arcade changelog is written. Arcade-page presentation is not enabled.
+Achievement captions also maintain `community_post.arcades`, a server-derived, deduplicated multi-relation (maximum ten targets) from validated arcade mention nodes. Create and edit save the relation atomically with the post. Dashboard summary/history reads include active achievement posts with photos as `achievement` events at their original creation time, joined only to public open arcades. This activity does not mutate the arcade, award XP or create a changelog entry.
+
+`GET /community/posts?arcade=ID` returns active photo achievements linked to one
+public, non-closed arcade. The optional flair must be `achievement`. Empty or
+repeated arcade parameters return 400. Missing, private and closed arcades all
+return 404. A successful scoped response includes the current `arcade` ID and
+canonical name even for an empty page. Clients verify this ID before rendering
+results. Exact relation membership applies before sorting, counts, pagination and
+game facets. A post with several tags appears once per matching venue. Text,
+proximity and visit history do not establish a link or prove where a game was played.
 
 
 `community_post.mentions` stores up to ten ordered UTF-16 ranges over the plain-text body, with kind, stable target ID and canonical label. The server verifies @label text, active users and public arcades; no HTML is accepted. User mentions create one durable `community_mention` inbox/outbox event per post and recipient in the post transaction. Self-mentions do not notify; edits and removal/readdition do not duplicate events. Removed mentions and inactive posts invalidate visibility and queued pushes. Arcade mentions create links without notifying owners. The ranges are a server-derived projection of canonical mention nodes for notification visibility checks.

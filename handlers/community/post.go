@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -368,79 +369,88 @@ func ListPosts(re *core.RequestEvent) error {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
 	}
 
-	filter := "status = 'active'"
-	params := dbx.Params{}
-	countFilter := dbx.And(dbx.HashExp{"status": "active"})
+	query := re.Request.URL.Query()
+	sort := query.Get("sort")
+	if sort != "" && sort != "newest" && sort != "popular" {
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid sort"})
+	}
+	author, flair := strings.TrimSpace(query.Get("author")), strings.TrimSpace(query.Get("flair"))
+	hasImages := query.Get("has_images")
+	if hasImages != "" && hasImages != "true" {
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "has_images must be true"})
+	}
+
+	// Build the facet scope once. Only the selected game filter is left out of
+	// the game picker. Both sort orders and the total use the identical scope.
 	gameFacetFilter := dbx.And(dbx.HashExp{"status": "active"})
-	series := re.Request.URL.Query()["game_series"]
+	var arcade struct {
+		ID   string `db:"id" json:"id"`
+		Name string `db:"name" json:"name"`
+	}
+	if values, ok := query["arcade"]; ok {
+		privateSocialResponse(re)
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" || (flair != "" && flair != "achievement") {
+			return re.JSON(http.StatusBadRequest, map[string]any{"error": "expected one arcade and achievement flair"})
+		}
+		err = re.App.DB().NewQuery(`
+			SELECT a.id, b.name FROM arcade a
+			JOIN arcade_basic b ON b.id = a.basic AND b.arcade = a.id
+			WHERE a.id = {:id} AND a.public = 1 AND a.closed = 0
+		`).Bind(dbx.Params{"id": strings.TrimSpace(values[0])}).One(&arcade)
+		if errors.Is(err, sql.ErrNoRows) {
+			return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
+		}
+		if err != nil {
+			return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to load arcade"})
+		}
+		flair, hasImages = "achievement", "true"
+		gameFacetFilter = dbx.And(gameFacetFilter, dbx.NewExp(
+			"EXISTS (SELECT 1 FROM json_each(community_post.arcades) linked WHERE linked.value = {:arcade})",
+			dbx.Params{"arcade": arcade.ID},
+		))
+	}
+	if author != "" {
+		gameFacetFilter = dbx.And(gameFacetFilter, dbx.HashExp{"author": author})
+	}
+	if flair == "info" {
+		gameFacetFilter = dbx.And(gameFacetFilter, dbx.In("flair", "tip", "news"))
+	} else if flair != "" {
+		if _, ok := allowedFlairs[flair]; !ok {
+			return re.JSON(http.StatusBadRequest, map[string]any{"error": "flair is invalid"})
+		}
+		gameFacetFilter = dbx.And(gameFacetFilter, dbx.HashExp{"flair": flair})
+	}
+	if hasImages == "true" {
+		gameFacetFilter = dbx.And(gameFacetFilter, dbx.NewExp("json_array_length(photos) > 0"))
+	}
+
+	countFilter := gameFacetFilter
+	series := query["game_series"]
 	if len(series) > 50 {
 		return re.JSON(http.StatusBadRequest, map[string]any{"error": "at most 50 game series are allowed"})
 	}
 	if len(series) > 0 {
-		clauses := make([]string, 0, len(series))
-		seriesFilters := []dbx.Expression{}
-		for i, id := range series {
-			id = strings.TrimSpace(id)
-			if id == "" {
+		ids := make([]any, 0, len(series))
+		for _, id := range series {
+			if id = strings.TrimSpace(id); id == "" {
 				return re.JSON(http.StatusBadRequest, map[string]any{"error": "game_series must not be empty"})
 			}
-			key := fmt.Sprintf("series%d", i)
-			params[key] = id
-			clauses = append(clauses, "game_series = {:"+key+"}")
-			seriesFilters = append(seriesFilters, dbx.HashExp{"game_series": id})
+			ids = append(ids, id)
 		}
-		filter += " && (" + strings.Join(clauses, " || ") + ")"
-		countFilter = dbx.And(countFilter, dbx.Or(seriesFilters...))
-	}
-
-	for _, name := range []string{"author", "flair"} {
-		value := strings.TrimSpace(re.Request.URL.Query().Get(name))
-		if value == "" {
-			continue
-		}
-		if name == "flair" {
-			// "info" groups two existing flairs for list reads only.
-			if value == "info" {
-				filter += " && (flair = 'tip' || flair = 'news')"
-				info := dbx.In("flair", "tip", "news")
-				countFilter = dbx.And(countFilter, info)
-				gameFacetFilter = dbx.And(gameFacetFilter, info)
-				continue
-			}
-			if _, ok := allowedFlairs[value]; !ok {
-				return re.JSON(http.StatusBadRequest, map[string]any{"error": "flair is invalid"})
-			}
-		}
-		filter += " && " + name + " = {:" + name + "}"
-		params[name] = value
-		countFilter = dbx.And(countFilter, dbx.HashExp{name: value})
-		gameFacetFilter = dbx.And(gameFacetFilter, dbx.HashExp{name: value})
-	}
-	if raw := re.Request.URL.Query().Get("has_images"); raw != "" {
-		if raw != "true" {
-			return re.JSON(http.StatusBadRequest, map[string]any{"error": "has_images must be true"})
-		}
-		filter += " && photos:length > 0"
-		countFilter = dbx.And(countFilter, dbx.NewExp("json_array_length(photos) > 0"))
-		gameFacetFilter = dbx.And(gameFacetFilter, dbx.NewExp("json_array_length(photos) > 0"))
+		countFilter = dbx.And(countFilter, dbx.In("game_series", ids...))
 	}
 
 	total, err := re.App.CountRecords(CollectionPost, countFilter)
 	if err != nil {
-		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to count community posts", "details": err.Error()})
+		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to count community posts"})
 	}
-	sort := re.Request.URL.Query().Get("sort")
-	if sort != "" && sort != "newest" && sort != "popular" {
-		return re.JSON(http.StatusBadRequest, map[string]any{"error": "invalid sort"})
+	order := []string{"created DESC", "id DESC"}
+	if sort == "popular" {
+		order = append([]string{"(SELECT COUNT(*) FROM community_post_like WHERE post = community_post.id) DESC"}, order...)
 	}
 	var records []*core.Record
-	if sort == "popular" {
-		err = re.App.RecordQuery(CollectionPost).AndWhere(countFilter).
-			OrderBy("(SELECT COUNT(*) FROM community_post_like WHERE post = community_post.id) DESC", "created DESC", "id DESC").
-			Limit(int64(perPage)).Offset(int64((page - 1) * perPage)).All(&records)
-	} else {
-		records, err = re.App.FindRecordsByFilter(CollectionPost, filter, "-created,-id", perPage, (page-1)*perPage, params)
-	}
+	err = re.App.RecordQuery(CollectionPost).AndWhere(countFilter).OrderBy(order...).
+		Limit(int64(perPage)).Offset(int64((page - 1) * perPage)).All(&records)
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to list community posts", "details": err.Error()})
 	}
@@ -467,9 +477,12 @@ func ListPosts(re *core.RequestEvent) error {
 	response := map[string]any{
 		"page": page, "per_page": perPage, "last_page": lastPage, "total": total, "items": items, "game_series_ids": gameIDs,
 	}
+	if arcade.ID != "" {
+		response["arcade"] = arcade
+	}
 	// An author's achievement gallery also reports the likes that author has
 	// received, independent of the current game filter and page.
-	if author, ok := params["author"].(string); ok && params["flair"] == "achievement" {
+	if author != "" && strings.TrimSpace(query.Get("flair")) == "achievement" {
 		received, err := communitylikes.ReceivedAchievementLikeCount(re.App, author)
 		if err != nil {
 			return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to count received likes"})
