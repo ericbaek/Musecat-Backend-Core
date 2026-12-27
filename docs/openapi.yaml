@@ -427,10 +427,17 @@ components:
       type: object
       required: [page, per_page, last_page, total, items]
       properties:
+        arcade:
+          type: object
+          description: Present only for an arcade query, even on an empty page. The name is the current canonical arcade mention label.
+          required: [id, name]
+          properties:
+            id: {type: string}
+            name: {type: string}
         game_series_ids:
           type: array
           items: {type: string}
-          description: Distinct nonempty games across all active posts matching author, flair and has_images, before game filtering and pagination. The info filter includes games from both tip and news posts.
+          description: Distinct nonempty games across all active posts matching arcade, author, flair and has_images, before game filtering and pagination. The info filter includes games from both tip and news posts.
         author_received_like_count:
           type: integer
           description: Present only when both `author` and `flair=achievement` are given. All-time likes from other users on the author's active achievement posts, independent of game filter and pagination.
@@ -4992,6 +4999,10 @@ paths:
           in: query
           schema: {type: string}
           description: Restrict to this author before pagination.
+        - name: arcade
+          in: query
+          schema: {type: string, minLength: 1}
+          description: One public, non-closed arcade ID. Selects only active photo achievements with a validated tag for that arcade before sorting, counting, pagination and game facets. Only achievement is allowed when flair is supplied.
         - name: flair
           in: query
           schema: {type: string, enum: [achievement, question, tip, news, event, art, chitchat, info]}
@@ -5018,6 +5029,11 @@ paths:
               schema: {$ref: '#/components/schemas/CommunityPostList'}
         '400':
           description: Invalid filter, sort, locale or pagination.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          description: The requested arcade is missing, private or closed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
