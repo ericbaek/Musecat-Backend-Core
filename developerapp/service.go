@@ -13,6 +13,7 @@ import (
 
 	"github.com/ericbaek/musecat-backend-core/delegation"
 	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 )
 
 const (
@@ -48,6 +49,17 @@ type change struct {
 	form    *Form
 	testers []string
 	note    string
+}
+
+func requireMember(app core.App, actor string) error {
+	member, err := awards.DeveloperMember(app, actor)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return errForbidden
+	}
+	return nil
 }
 
 func getRow(app core.App, id, actor string, review bool) (*core.Record, error) {
@@ -99,6 +111,11 @@ func mutate(app core.App, m *delegation.Manager, actor string, c change) (result
 		}
 		if c.op.review() && !access.IsStaff(tx, user) {
 			return errForbidden
+		}
+		if !c.op.review() {
+			if err := requireMember(tx, actor); err != nil {
+				return err
+			}
 		}
 		var row *core.Record
 		if c.op == create {

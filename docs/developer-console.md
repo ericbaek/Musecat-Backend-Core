@@ -1,9 +1,15 @@
 # Developer console
 
-The optional console lets a signed-in Musecat user request a confidential
+The optional console lets a signed-in Musecat developer program member request a confidential
 server client. Staff review its display name, purpose, contact address, privacy
 policy, audience, exact callback URLs and requested capabilities. The owner
 cannot review their own app, including when they are a moderator or admin.
+
+The active `developer_program` award identifies members. Hiding a badge does
+not remove membership. Without membership the developer page offers the
+application form. Staff can still review other applications independently.
+Membership changes affect management access. Use suspension to stop a
+previously approved app.
 
 ## Enabling a deployment
 

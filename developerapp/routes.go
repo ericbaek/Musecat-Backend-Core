@@ -35,6 +35,13 @@ func RegisterRoutes(se *core.ServeEvent, m *delegation.Manager) {
 		)
 		if review {
 			group.Bind(access.RequireStaff())
+		} else {
+			group.BindFunc(func(re *core.RequestEvent) error {
+				if err := requireMember(re.App, re.Auth.Id); err != nil {
+					return respond(re, nil, err)
+				}
+				return re.Next()
+			})
 		}
 		group.GET("", func(re *core.RequestEvent) error {
 			q := re.Request.URL.Query()

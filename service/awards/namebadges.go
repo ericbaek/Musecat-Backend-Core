@@ -514,13 +514,21 @@ func RefreshAllNameBadges(app core.App, now time.Time) (int, error) {
 	return len(ids), nil
 }
 
+// DeveloperMember checks the staff-awarded program membership, even if the
+// badge is not displayed. Membership is never an administrative role.
+func DeveloperMember(app core.App, id string) (bool, error) {
+	rec, err := findAward(app, id, AwardDeveloper, "")
+	return err == nil && rec != nil && rec.GetDateTime("revoked_at").IsZero(), err
+}
+
 // NameBadgeState is what the badge editor needs.
 type NameBadgeState struct {
-	Candidates []NameBadge `json:"candidates"`
-	Picks      []string    `json:"picks"`
-	Auto       bool        `json:"auto"`
-	Current    []NameBadge `json:"current"`
-	Max        int         `json:"max"`
+	DeveloperProgram bool        `json:"developerProgram"`
+	Candidates       []NameBadge `json:"candidates"`
+	Picks            []string    `json:"picks"`
+	Auto             bool        `json:"auto"`
+	Current          []NameBadge `json:"current"`
+	Max              int         `json:"max"`
 	// Open tells clients to edit countries here rather than separately.
 	Open bool `json:"open"`
 }
@@ -529,7 +537,9 @@ type NameBadgeState struct {
 func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBadgeState, error) {
 	state := NameBadgeState{Candidates: []NameBadge{}, Picks: []string{}, Current: []NameBadge{}, Max: MaxNameBadges}
 	if !Open() {
-		return state, nil
+		member, err := DeveloperMember(app, user.Id)
+		state.DeveloperProgram = member
+		return state, err
 	}
 	candidates, err := candidateBadges(app, user, now)
 	if err != nil {
@@ -538,6 +548,7 @@ func LoadNameBadgeState(app core.App, user *core.Record, now time.Time) (NameBad
 	picks, picked := NamePicks(user)
 	state.Open = true
 	state.Candidates = clean(candidates)
+	state.DeveloperProgram = slices.ContainsFunc(candidates, func(b NameBadge) bool { return b.Kind == BadgeDeveloper })
 	state.Current = ResolveNameBadges(candidates, picks, picked, now)
 	if picked {
 		for _, b := range state.Current {

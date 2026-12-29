@@ -20,6 +20,7 @@ import (
 	"github.com/ericbaek/musecat-backend-core/developerapp"
 	"github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/service/access"
+	"github.com/ericbaek/musecat-backend-core/service/awards"
 	"github.com/ericbaek/musecat-backend-core/testutil"
 	"github.com/ericbaek/musecat-backend-core/testutil/accessfixture"
 )
@@ -87,6 +88,11 @@ func fixtureApp(t *testing.T) *fixture {
 	}
 	f.owner, f.staff, f.tester = seed("appowner"), seed("reviewer"), seed("apptester")
 	accessfixture.Grant(t, f.app, f.staff.record, "moderator")
+	for _, actor := range []account{f.owner, f.tester} {
+		if _, err := awards.GrantManual(f.app, actor.record.Id, awards.AwardDeveloper, f.staff.record.Id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.m = f.manager()
 	r, err := apis.NewRouter(f.app)
 	if err != nil {
@@ -406,4 +412,41 @@ func TestConcurrentRotationIssuesOnlyOneSecret(t *testing.T) {
 	if err := f.m.AuthenticateClient(registered.App.ClientID, registered.Secret); err == nil {
 		t.Fatal("previous secret still active")
 	}
+}
+
+func TestProgramMembershipIndependentOfDisplayAndStaff(t *testing.T) {
+	f := fixtureApp(t)
+	f.check(f.staff.token, "GET", ownerPath, nil, 403)
+	f.check(f.staff.token, "POST", ownerPath, payload{"form": sample()}, 403)
+	f.check(f.staff.token, "GET", reviewPath, nil, 200)
+	f.check(f.owner.token, "GET", reviewPath, nil, 403)
+	u := f.owner.record
+	// Choosing to display no badge cannot opt the account out of the program.
+	u.Set(awards.FieldNameBadgePicks, []string{})
+	if err := f.app.Save(u); err != nil {
+		t.Fatal(err)
+	}
+	state, err := awards.LoadNameBadgeState(f.app, u, time.Now())
+	if err != nil || !state.DeveloperProgram {
+		t.Fatal("hidden membership", err)
+	}
+	app := f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 200).App
+	award, err := f.app.FindFirstRecordByData(awards.CollectionUserAward, "user", u.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	award.Set("revoked_at", time.Now())
+	if err = f.app.Save(award); err != nil {
+		t.Fatal(err)
+	}
+	state, err = awards.LoadNameBadgeState(f.app, u, time.Now())
+	if err != nil || state.DeveloperProgram {
+		t.Fatal("revoked program membership", err)
+	}
+	f.check(f.owner.token, "GET", ownerPath, nil, 403)
+	f.check(f.owner.token, "POST", ownerPath+"/"+app.ID+"/submit", payload{"version": 1}, 403)
+	if _, err = awards.GrantManual(f.app, u.Id, awards.AwardDeveloper, f.staff.record.Id, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.check(f.owner.token, "POST", ownerPath+"/"+app.ID+"/submit", payload{"version": 1}, 200)
 }

@@ -221,7 +221,7 @@ a historical actor snapshot or a username.
 - `service/access/roles` loads active `staff_role` and `arcade_member` rows for
   non-withdrawn users. Lists use the batch loaders. A staff member is an `admin`
   or `moderator`. A `designer` can also create official accounts. Only admins
-  can inspect another user's bot console. The `developer_program` award is cosmetic.
+  can inspect another user's bot console. The `developer_program` award grants no bot or staff permissions.
 - A live `owner` membership applies to one existing arcade. `manager` is
   reserved. The creator of a draft retains the separate draft policy.
 - `service/awards.LoadPerks` resolves unrevoked `user_award` records at request
@@ -1706,7 +1706,8 @@ Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before sa
 
 `developerapp` owns the optional [developer console](developer-console.md).
 Management routes use active Musecat sessions and remain outside the public
-OAuth contract. Owners control drafts, testers and secrets. Staff may review
+OAuth contract. Active `developer_program` members control their own drafts, testers and secrets.
+The award ledger is checked independently of nickname picks, even before public badge launch. Staff may review
 another owner's submissions, suspend an app and reinstate its prior status.
 Version checks, the approved snapshot, append-only event history and OAuth
 registration changes commit together. Only a committed configuration reaches
