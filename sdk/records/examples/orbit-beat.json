@@ -1,0 +1,35 @@
+{
+  "spec": "musecat-records/v1",
+  "service": "orbit-beat",
+  "game_schema": "musecat-game/orbit-beat/v1",
+  "sub": "demo-orbit-player",
+  "visibility": "public",
+  "updated_at": "2025-12-28T03:00:00Z",
+  "source": { "name": "Orbit Beat Demo" },
+  "player": { "name": "Nova", "title": "Star Pilot", "level": 12, "team": "Aster" },
+  "fields": [
+    { "key": "skill", "type": "decimal", "label": { "en": "Skill" }, "value": 14.85, "precision": 2 },
+    { "key": "season_grade", "type": "rank", "label": { "en": "Season grade" }, "value": "S" },
+    { "key": "first_play", "type": "date", "label": { "en": "Debut" }, "value": "2025-05-03" }
+  ],
+  "sections": [],
+  "recent_plays": {
+    "plays": [
+      {
+        "id": "round-008",
+        "played_at": "2025-12-28T11:57:00+09:00",
+        "song": { "id": "track-7", "title": "Moonrise", "artist": "Example Trio" },
+        "chart": { "id": "7-A", "difficulty": "Advanced", "level": "11+", "mode": "Solo" },
+        "fields": [
+          { "key": "accuracy", "type": "percent", "label": { "en": "Accuracy" }, "value": 99.2345, "precision": 4 },
+          { "key": "streak", "type": "integer", "label": { "en": "Max streak" }, "value": 673 }
+        ]
+      }
+    ],
+    "total": 8
+  },
+  "selection": [
+    { "key": "fields.world_rank", "status": "no_data" },
+    { "key": "sections.team", "status": "denied" }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@musecat/records",
+  "version": "0.1.0",
+  "description": "Create and validate musecat-records/v1 game records for Musecat profiles",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./schema.json": "./schema.json"
+  },
+  "files": ["index.js", "index.d.ts", "schema.json", "examples", "README.md"],
+  "scripts": { "test": "node --test test/*.test.js" }
+}
