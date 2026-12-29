@@ -15,6 +15,16 @@ func (m *Manager) RegisterLifecycle(app core.App, active func(core.App, *core.Re
 		return
 	}
 	m.registerImporter(app, active)
+	if p, ok := m.lookup("maishift"); ok && p.Adapter == "maishift" {
+		var checks maishiftRechecks
+		app.Cron().MustAdd("maishift_authorizations", "* * * * *", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := checks.run(ctx, app, m); err != nil {
+				app.Logger().Warn("Could not verify maishift authorizations")
+			}
+		})
+	}
 	app.OnRecordAfterDeleteSuccess(Accounts).BindFunc(func(e *core.RecordEvent) error {
 		p, ok := m.lookup(e.Record.GetString("provider"))
 		var c credentials

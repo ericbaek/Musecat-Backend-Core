@@ -173,8 +173,8 @@ func (p *Provider) configure() bool {
 		p.TokenURL = p.Issuer + "/api/oauth/token"
 		p.RevokeURL = p.Issuer + "/api/oauth/revoke"
 		p.UserInfoURL = p.Issuer + "/api/v1/me"
-		p.Scopes = []string{"profile"}
-		p.Services = []Service{{ID: "maimai", Name: "maimai DX · " + strings.ToUpper(p.Region), Scopes: []string{"records", "offline.access"}}}
+		p.Scopes = []string{"profile", "offline.access"}
+		p.Services = []Service{{ID: "maimai", Name: "maimai DX · " + strings.ToUpper(p.Region), Scopes: []string{"records"}}}
 		return true
 	}
 	if (p.Attribution != nil && !validLabel(*p.Attribution)) || p.Adapter != "" || p.ID == "maishift" || p.Region != "" || strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || p.Issuer == maishiftOrigin || p.SubjectField == "" || !validScopes(p.Scopes) {
@@ -211,6 +211,15 @@ func (p *Provider) configure() bool {
 // A provider change cannot route an existing bearer token to a different
 // service. Rotating only the application secret preserves existing links.
 func (p Provider) binding() string {
+	// Moving offline.access from the game to the base grant does not
+	// invalidate existing maishift links. The saved scopes, never these
+	// defaults, decide whether a particular grant can be renewed.
+	if p.Adapter == "maishift" && len(p.Services) == 1 && p.Services[0].ID == "maimai" &&
+		slices.Equal(p.Scopes, []string{"profile", "offline.access"}) && slices.Equal(p.Services[0].Scopes, []string{"records"}) {
+		p.Scopes = []string{"profile"}
+		p.Services = slices.Clone(p.Services)
+		p.Services[0].Scopes = []string{"records", "offline.access"}
+	}
 	p.ClientSecret = ""
 	p.AllowedUserIDs = nil
 	return fingerprint(p)

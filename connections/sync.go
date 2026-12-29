@@ -224,6 +224,11 @@ func grantedHistory(r *core.Record) bool {
 // lost response must not cause a second exchange of the same credential.
 func (m *Manager) renew(ctx context.Context, app core.App, account *core.Record, p Provider, c credentials) (credentials, error) {
 	if !validCredential(c.RefreshToken) {
+		// A missing refresh token can mean the result of a rotation was
+		// lost. It proves neither revocation nor permission to reuse it.
+		if p.Adapter == "maishift" {
+			return credentials{}, ErrProvider
+		}
 		return credentials{}, errAuthorization
 	}
 	var scopes []string

@@ -67,7 +67,7 @@ func (m *Manager) token(ctx context.Context, p Provider, input url.Values, scope
 	if payload.Error == "invalid_client" && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusBadRequest) {
 		return empty, errors.Join(ErrProvider, errClientRejected)
 	}
-	if payload.Error == "invalid_grant" {
+	if payload.Error == "invalid_grant" && (p.Adapter != "maishift" || res.StatusCode == http.StatusBadRequest) {
 		return empty, errAuthorization
 	}
 	if res.StatusCode != 200 || payload.Error != "" || !validCredential(payload.Access) || !strings.EqualFold(payload.Type, "Bearer") || payload.Expires <= 0 || payload.Expires > 366*24*60*60 || (payload.Refresh != "" && !validCredential(payload.Refresh)) {
@@ -78,12 +78,15 @@ func (m *Manager) token(ctx context.Context, p Provider, input url.Values, scope
 		granted := strings.Fields(*payload.Scope)
 		for _, s := range scopes {
 			if !slices.Contains(granted, s) {
+				if p.Adapter == "maishift" {
+					return empty, ErrProvider
+				}
 				return empty, errAuthorization
 			}
 		}
 	}
 	if p.Adapter == "maishift" && slices.Contains(scopes, "offline.access") && payload.Refresh == "" {
-		return empty, errAuthorization
+		return empty, ErrProvider
 	}
 	return credentials{AccessToken: payload.Access, RefreshToken: payload.Refresh, Expiry: time.Now().UTC().Add(time.Duration(payload.Expires) * time.Second)}, nil
 }
@@ -108,7 +111,8 @@ func (m *Manager) identity(ctx context.Context, p Provider, access string) (stri
 		var info struct {
 			PlayerID string `json:"playerId"`
 		}
-		err := maishiftGet(ctx, m.client, p.ClientSecret, access, p.Region, "/me", &info)
+		// Without a region /me also identifies players who have no synced scores.
+		err := maishiftQuery(ctx, m.client, p.ClientSecret, access, "/me", nil, &info)
 		return info.PlayerID, err
 	}
 	raw, err := m.get(ctx, p.UserInfoURL, access, 65536)
