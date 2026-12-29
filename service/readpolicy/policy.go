@@ -1,7 +1,10 @@
 // Package readpolicy exposes a deployment-owned check before arcade detail is returned.
 package readpolicy
 
-import "github.com/pocketbase/pocketbase/core"
+import (
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+)
 
 type Policy func(*core.RequestEvent, []string) error
 
@@ -13,6 +16,9 @@ func Register(app core.App, policy Policy) { app.Store().Set(storeKey, policy) }
 // policy preserves standalone Core behavior. Rejections must precede JSON writes.
 func Check(re *core.RequestEvent, ids ...string) error {
 	policy, _ := re.App.Store().Get(storeKey).(Policy)
+	if policy == nil && IsExplorer(re) {
+		return apis.NewApiError(503, "Explorer detail protection unavailable.", nil)
+	}
 	if policy == nil || len(ids) == 0 {
 		return nil
 	}

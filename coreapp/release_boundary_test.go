@@ -35,9 +35,16 @@ func TestOAuthFoundationExcludesUnpromotedIntegrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/integrations/providers", "/user/connections", "/user/records", "/user/authorizations", "/oauth/authorize", "/.well-known/openid-configuration", "/developer/apps", "/developer/v1/account/user"} {
+	for _, path := range []string{"/integrations/providers", "/user/connections", "/user/records", "/user/authorizations", "/oauth/authorize", "/.well-known/openid-configuration", "/developer/apps", "/moderation/developer/apps", "/developer/explorer.md", "/developer/v1/account/user"} {
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusNotFound {
+			t.Errorf("%s returned %d, want 404", path, response.Code)
+		}
+	}
+	for _, path := range []string{"/explorer/requests", "/explorer/exchange", "/explorer/bind", "/explorer/context", "/explorer/decision"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
 		if response.Code != http.StatusNotFound {
 			t.Errorf("%s returned %d, want 404", path, response.Code)
 		}

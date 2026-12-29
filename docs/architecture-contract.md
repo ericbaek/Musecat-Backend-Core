@@ -1572,9 +1572,9 @@ per-change backfill and photo eligibility preserve that policy across web/API
 handoffs. Deferred rewards for actual web changes use their persisted origin,
 including when a bot later publishes them. Legacy rewards are not reclassified.
 
-Bot API rollout is independent of the excluded external integration release.
-Future OAuth adapters may share attribution and domain policy; this release does
-not register Developer Center or broaden existing OAuth scopes.
+Bot API rollout is independent of the developer console. Its keys confer no
+authority over client registration, OAuth grants or Explorer selection.
+
 ### Deployment public-read policy
 
 `service/readpolicy.Register` installs an optional, app-scoped check before public
@@ -1701,6 +1701,56 @@ proximity and visit history do not establish a link or prove where a game was pl
 Admins may read another account's bot console through `GET /user/bot-keys?user=<id>` and `/user/changelog?user=<id>&bot=all|<key-id>`. Bot names remain owner-only; foreign key metadata omits the name and never includes secrets. Other roles cannot inspect foreign consoles. Issuance and revocation remain scoped to the authenticated owner. Public user-history summaries retain redacted bot attribution for activity badges without exposing edit details.
 
 Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before saving. Each photo is limited to 10 MiB and 64,000,000 pixels. Header-only dimension validation avoids allocating the decoded image; ordinary 48MP photos remain supported. The pixel bound complements optimized thumbnails and does not re-encode the original.
+
+## Reviewed developer apps
+
+`developerapp` owns the optional [developer console](developer-console.md).
+Management routes use active Musecat sessions and remain outside the public
+OAuth contract. Owners control drafts, testers and secrets. Staff may review
+another owner's submissions, suspend an app and reinstate its prior status.
+Version checks, the approved snapshot, append-only event history and OAuth
+registration changes commit together. Only a committed configuration reaches
+the in-memory registry. Full applies the guarded forward migration independently
+of the runtime flags.
+
+The reviewed snapshot controls exact callbacks, audience and permissions.
+Selection is independent of OAuth scopes. Console apps cannot request arcade
+search or delegated detail. Development mode restricts both capabilities to
+the owner and assigned testers. Withdrawal deletes the owner's apps and
+dependent grants within the account transaction. Console usage contains only
+per-client daily counts.
+
+## Hosted Explorer and developer console
+
+The optional [developer console](developer-console.md) manages server clients.
+Account-authenticated owners edit drafts and testers. A different eligible
+reviewer approves the configuration, pauses selection or suspends the app.
+The last approved snapshot controls access while an edit is under review.
+Version checks, events and capability invalidation are transactional. Issuing
+a replacement secret invalidates outstanding selections and OAuth grants.
+A selection-only pause invalidates launches and codes without affecting
+existing OAuth grants. Resuming cannot revive a previous selection.
+Static OAuth registrations retain their own scopes. Console registrations
+cannot request `arcade:read` or direct search access.
+
+[Explorer](explorer.md) is a first-party Web surface. A browser, partner key,
+bot or delegated token cannot assert its internal forwarding marker. A
+marked request requires authenticated client IP forwarding and Full read
+enforcement. Missing attribution, policies or guard responses stop the flow.
+Search and nearby expose only counted open public summaries. The nearby
+country summary cannot leak off-page IDs. Each detail is subject to the
+same deployment read policy even without game expansion. Explorer never
+receives a crawler or sitemap exception.
+
+The optional picker requires an approved client and exact redirect URI.
+The server exchanges the launch handle for a browser-bound request. A
+logged-in user must have been admitted to the selected detail recently and
+explicitly confirm the selection. A cancellation may be anonymous. The
+callback carries state with a single-use code or denial. Redemption checks
+client credentials, PKCE, current app and account eligibility, and venue
+visibility again in the consuming transaction. It yields only a public
+venue ID, name and URL. This grants no user, directory or OAuth access.
+Full owns the independent guarded migrations and read-access store.
 
 ## Sign in with Musecat (OIDC pilot)
 

@@ -45,6 +45,7 @@ func configureRuntime(app *pocketbase.PocketBase) error {
 		return err
 	}
 	coreapp.Configure(app, coreapp.Config{
+		DeveloperConsole:      os.Getenv("MUSECAT_DEVELOPER_CONSOLE") == "1",
 		Delegation:            oauthServer,
 		ClientIPForwardSecret: strings.TrimSpace(os.Getenv("MUSECAT_IP_FORWARD_SECRET")),
 		GeoResolver:           resolver,

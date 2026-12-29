@@ -12,10 +12,14 @@ const Usage = "oauth_client_usage"
 
 // Aggregate counters contain no user identifiers, URLs, codes, or credentials.
 func EnsureUsageSchema(app core.App) error {
+	return EnsureLockedCollection(app, usageSchema())
+}
+
+func usageSchema() *core.Collection {
 	c := core.NewBaseCollection(Usage)
 	c.Fields.Add(&core.TextField{Name: "client", Required: true, Max: 128}, &core.TextField{Name: "day", Required: true, Max: 10}, &core.SelectField{Name: "kind", Required: true, MaxSelect: 1, Values: []string{"api", "code", "refresh"}}, &core.NumberField{Name: "requests", OnlyInt: true}, &core.NumberField{Name: "errors", OnlyInt: true})
 	c.AddIndex("idx_oauth_usage_day", true, "client, day, kind", "")
-	return ensureCollection(app, c)
+	return c
 }
 
 func (m *Manager) AccessClient(app core.App, raw string) string {

@@ -59,6 +59,9 @@ type Client struct {
 	// registrations (Developer Center) supply it instead of Secret so plaintext
 	// never leaves the one-time generation response.
 	SecretHash string `json:"-"`
+	// OwnerID is set only for console-managed clients. Never expose it to the
+	// caller or allow a static configuration to claim a dynamic app's owner.
+	OwnerID string `json:"-"`
 	// LogoURI, PolicyURI and TermsURI are shown on the consent page. Production
 	// clients must publish a privacy policy before users can be asked to connect.
 	LogoURI   string `json:"logo_uri,omitempty"`
@@ -75,13 +78,14 @@ type registeredClient struct {
 // dynamic set supplied through Reload. Lookups are lock-protected so approved
 // Developer Center applications activate without a restart.
 type Manager struct {
-	oidcKeys   []oidcKey
-	issuer     string
-	consentURL string
-	static     []Client
-	mu         sync.RWMutex
-	clients    map[string]registeredClient
-	checkUser  func(core.App, *core.Record) error
+	oidcKeys                  []oidcKey
+	issuer                    string
+	consentURL                string
+	static                    []Client
+	mu                        sync.RWMutex
+	clients                   map[string]registeredClient
+	nextReload, appliedReload uint64
+	checkUser                 func(core.App, *core.Record) error
 }
 
 func (m *Manager) lookup(id string) (registeredClient, bool) {
@@ -203,10 +207,9 @@ func NewManager(issuer, consentURL string, clients []Client, check func(core.App
 	return m, nil
 }
 
-// Reload replaces the dynamic client set while keeping the static executable set.
-// It validates the merged registry before swapping and then synchronizes persistent
-// registration epochs, so a changed or removed client invalidates its grants exactly as
-// a configuration change at startup does. A nil Manager (OAuth disabled) rejects reloads.
+// Reload stages the combined registry inside the caller's transaction. The
+// in-memory client set changes only after the matching epochs are committed.
+// A delayed callback may not replace a newer committed registry.
 func (m *Manager) Reload(app core.App, dynamic []Client) error {
 	if m == nil {
 		return fmt.Errorf("OAuth delegation is not configured")
@@ -215,10 +218,27 @@ func (m *Manager) Reload(app core.App, dynamic []Client) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	m.clients = built
-	m.mu.Unlock()
-	return SynchronizeClients(app, m)
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := synchronizeRegistrations(tx, built); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		m.nextReload++
+		seq := m.nextReload
+		m.mu.Unlock()
+		tx.TxInfo().OnComplete(func(err error) error {
+			if err == nil {
+				m.mu.Lock()
+				if m.appliedReload < seq {
+					m.clients = built
+					m.appliedReload = seq
+				}
+				m.mu.Unlock()
+			}
+			return nil
+		})
+		return nil
+	})
 }
 
 // Check validates a prospective dynamic set against the static set without swapping.

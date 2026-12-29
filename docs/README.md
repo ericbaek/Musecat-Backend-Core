@@ -29,3 +29,5 @@ When adding or changing an endpoint:
 - [Configured developer OAuth API](developer-api.md)
 - [Developer wire contract](developer-openapi.yaml)
 - [Sign in with Musecat](sign-in-with-musecat.md)
+- [Developer console and review](developer-console.md)
+- [Hosted Explorer and one-time selection](explorer.md)

@@ -1,8 +1,9 @@
 # Musecat Developer API
 
 "Sign in with Musecat" (OpenID Connect) plus read-only access to data the user
-approves. This is a pilot: clients are registered by the deployment owner, every
-scope is read-only, and write or general-account delegation is not available.
+approves. The deployment owner configures static clients and may enable
+reviewed applications through the Musecat developer console.
+The pilot grants read-only scopes.
 
 ## Scopes
 
@@ -13,7 +14,7 @@ scope is read-only, and write or general-account delegation is not available.
 | `games:read` | Games the account plays | `GET /developer/v1/me/games` |
 | `favorites:read` | Favorite arcades in the user's order (public arcades only, at most 100) | `GET /developer/v1/me/favorites` |
 | `visits:read` | Per-arcade visit counts and latest visit day, per-country totals | `GET /developer/v1/me/visits` |
-| `arcade:read` | Public arcade detail, as an anonymous reader | `GET /developer/v1/arcade` |
+| `arcade:read` | Public arcade detail for approved static clients only, as an anonymous reader | `GET /developer/v1/arcade` |
 
 `profile` requires `openid`. Email, the global user ID, bio, roles and credentials are
 never shared. Once the user approves, the app receives these values even when the user
@@ -23,7 +24,12 @@ The user approves or denies the whole request; there are no per-item checkboxes.
 
 ## Request a client
 
-The pilot is invite-only and has no self-service registration. Send your Musecat contact:
+If the deployment offers the developer console, submit a draft for staff review
+and generate the server secret after approval. Console applications require
+`openid` for OAuth and cannot request `arcade:read`. They can request
+[Explorer selection](explorer.md) as a separate capability where enabled.
+
+For static registration, send the following information to your Musecat contact.
 
 - app name, one-sentence description, and an optional HTTPS logo URL
 - exact callback URLs (HTTPS; `http://127.0.0.1:PORT/...` loopback only for a development client)
@@ -35,14 +41,14 @@ You receive a client ID and a secret through a private channel. A development cl
 only for the listed test accounts; a production client works for every Musecat user. Key
 your accounts on `sub`, not `preferred_username`: usernames can change.
 
-## How clients are registered (operator)
+## Static registration (operator)
 
-The deployment owner registers each client through `MUSECAT_OAUTH_CLIENTS` with a
+The deployment owner registers each static client through `MUSECAT_OAUTH_CLIENTS` with a
 unique ID, display name, stable server secret of at least 32 characters, exact
 callback URLs, explicit scopes and a privacy policy URL (`policy_uri`, required for
 production clients). Optional `logo_uri` and `tos_uri` appear on the consent page.
 Keep secrets and opaque access/refresh tokens on the partner server. There is no
-dynamic registration, password grant, implicit grant or browser-only client.
+anonymous dynamic registration, password grant, implicit grant or browser-only client.
 
 Production callbacks require exact HTTPS URLs. A configured development client
 may use exact HTTP loopback callbacks and limits consent/token use to its explicit

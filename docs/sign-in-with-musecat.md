@@ -7,6 +7,11 @@ It follows [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html) an
 
 ## Enable an application
 
+Where the developer console is enabled, submit the app for staff review and
+generate the server secret after approval. Console apps support `openid`,
+`profile`, `games:read`, `favorites:read` and `visits:read`. Developer console
+approval for Explorer selection is independent of OAuth.
+
 The deployment owner configures a confidential static client with the `openid`
 scope and any of `profile`, `games:read`, `favorites:read`, `visits:read` and
 `arcade:read`, exact callbacks, a privacy policy URL and a stable server secret in

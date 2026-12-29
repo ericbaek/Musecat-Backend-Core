@@ -24,7 +24,11 @@ var developerHTML []byte
 //go:embed sign-in-with-musecat.md
 var signInGuide []byte
 
+//go:embed explorer.md
+var explorerGuide []byte
+
 func DeveloperOpenAPI() []byte { return append([]byte(nil), developerSpec...) }
 func DeveloperGuide() []byte   { return append([]byte(nil), developerGuide...) }
 func DeveloperHTML() []byte    { return append([]byte(nil), developerHTML...) }
 func SignInGuide() []byte      { return append([]byte(nil), signInGuide...) }
+func ExplorerGuide() []byte    { return append([]byte(nil), explorerGuide...) }

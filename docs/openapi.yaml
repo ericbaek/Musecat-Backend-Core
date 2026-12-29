@@ -19,6 +19,10 @@ tags:
     description: Public lookup endpoints for unified search.
   - name: Arcades
     description: Public arcade read endpoints.
+  - name: Explorer
+    description: Reviewed server clients can start a hosted selection and redeem one result. Browser steps require authenticated Musecat Web forwarding and enforced Full read access.
+  - name: Developer console
+    description: Optional Musecat account endpoints for owners and staff. Requires an active user session. Delegated tokens and bot keys cannot manage clients. Responses are private and never cached.
   - name: Moderator
     description: Moderator-facing arcade and content review endpoints.
   - name: Support
@@ -31,6 +35,15 @@ tags:
     description: Authenticated arcade editing endpoints.
 components:
   securitySchemes:
+    explorerPartner:
+      type: http
+      scheme: basic
+      description: Reviewed client ID and secret, used by the partner server over TLS.
+    explorerWeb:
+      type: apiKey
+      in: header
+      name: X-Musecat-Forward-Secret
+      description: Musecat Web only. Also requires authenticated client IP forwarding, the Explorer marker and Full enforcement.
     botKeyAuth:
       type: http
       scheme: bearer
@@ -46,6 +59,16 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    DeveloperAppID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[a-z0-9]{15}$'}
+    DeveloperAppPage:
+      name: page
+      in: query
+      description: One-based page of up to 25 apps, most recently updated first.
+      schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
     LimitQuery:
       name: limit
       in: query
@@ -72,6 +95,80 @@ components:
       schema:
         type: string
   schemas:
+    ExplorerHandle:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+    ExplorerLaunch:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri, state, code_challenge, code_challenge_method]
+      properties:
+        redirect_uri: {type: string, format: uri, description: The exact reviewed callback.}
+        state: {type: string, pattern: '^[A-Za-z0-9._~-]{22,128}$', description: Random value generated and verified by the partner.}
+        code_challenge: {$ref: '#/components/schemas/ExplorerHandle'}
+        code_challenge_method: {type: string, const: S256}
+    ExplorerLaunchResponse:
+      type: object
+      additionalProperties: false
+      required: [request, expires_in]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        expires_in: {type: integer, const: 600}
+    ExplorerRedemption:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri, code, code_verifier]
+      properties:
+        redirect_uri: {type: string, format: uri}
+        code: {$ref: '#/components/schemas/ExplorerHandle'}
+        code_verifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$'}
+    ExplorerVenue:
+      type: object
+      additionalProperties: false
+      required: [id, name, url]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        url: {type: string, format: uri}
+    ExplorerBrowser:
+      type: object
+      additionalProperties: false
+      required: [request, session]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        session: {$ref: '#/components/schemas/ExplorerHandle'}
+    ExplorerBound:
+      type: object
+      additionalProperties: false
+      required: [request]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+    ExplorerContext:
+      type: object
+      additionalProperties: false
+      required: [name, host, development]
+      properties:
+        name: {type: string}
+        host: {type: string}
+        development: {type: boolean}
+    ExplorerDecision:
+      type: object
+      additionalProperties: false
+      required: [request, session]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        session: {$ref: '#/components/schemas/ExplorerHandle'}
+        arcade: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+        cancel: {type: boolean, const: true}
+      oneOf:
+        - required: [arcade]
+        - required: [cancel]
+    ExplorerReturn:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri]
+      properties:
+        redirect_uri: {type: string, format: uri, description: Reviewed callback with state and a one-time code or access_denied.}
     NativeCredentials:
       type: object
       required: [access_token, refresh_token, expires_in, user_id]
@@ -3881,6 +3978,127 @@ components:
     InquiryBotNode: {"type":"object","properties":{"id":{"type":"string","maxLength":64},"text":{"type":"string","maxLength":2000},"choices":{"type":"array","maxItems":6,"items":{"$ref":"#/components/schemas/InquiryBotChoice"}}},"required":["id","text","choices"]}
     InquiryBotConfig: {"type":"object","properties":{"enabled":{"type":"boolean"},"start":{"type":"string"},"nodes":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/InquiryBotNode"}}},"required":["enabled","start","nodes"]}
     InquiryBotPreview: {"type": "object", "required": ["text", "choices", "revision", "createdAt"], "properties": {"text": {"type": "string"}, "choices": {"type": "array", "items": {"$ref": "#/components/schemas/InquiryBotChoice"}}, "revision": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}}}
+    DeveloperAppForm:
+      type: object
+      additionalProperties: false
+      required: [name, description, contact_email, redirect_uris, policy_uri, scopes, development, explorer_pick]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, description: Up to 128 UTF-8 bytes.}
+        description: {type: string, minLength: 1, maxLength: 500, description: Up to 1024 UTF-8 bytes.}
+        contact_email: {type: string, format: email, maxLength: 254}
+        redirect_uris:
+          type: array
+          description: Exact HTTPS callbacks without queries or fragments. Development clients may also use HTTP or HTTPS on localhost, 127.0.0.1 or [::1].
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: {type: string, format: uri, maxLength: 2048}
+        policy_uri: {type: string, maxLength: 2048, description: HTTPS privacy policy URL. May be empty for development clients.}
+        scopes:
+          type: array
+          uniqueItems: true
+          description: OAuth requires openid. An empty list is allowed only with Explorer selection enabled.
+          items: {type: string, enum: [openid, profile, 'games:read', 'favorites:read', 'visits:read']}
+        development: {type: boolean, description: Limit grants and selection to the owner and designated testers.}
+        explorer_pick: {type: boolean, description: Request approval for a single user-confirmed arcade selection. Grants no search or detail endpoint.}
+    DeveloperApp:
+      type: object
+      required: [id, client_id, version, status, form, approved_form, has_secret, pick_paused, tester_usernames, review_note, usage, events, is_owner, owner_username]
+      properties:
+        id: {type: string, pattern: '^[a-z0-9]{15}$'}
+        client_id: {type: string, pattern: '^mc_[a-z0-9]{15}$'}
+        version: {type: integer, minimum: 1}
+        status: {type: string, enum: [draft, submitted, approved, rejected, suspended]}
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+        approved_form:
+          description: Last approved configuration. Remains live during edits and re-review unless suspended. Null before first approval.
+          oneOf:
+            - {$ref: '#/components/schemas/DeveloperAppForm'}
+            - {type: 'null'}
+        has_secret: {type: boolean}
+        pick_paused: {type: boolean, description: Selection is paused independently of the approved OAuth grants.}
+        tester_usernames: {type: array, items: {type: string}, maxItems: 10}
+        review_note: {type: string, maxLength: 500}
+        owner_username: {type: string}
+        is_owner: {type: boolean}
+        events:
+          type: array
+          description: Latest 25 changes by descending version. Empty in lists.
+          maxItems: 25
+          items:
+            type: object
+            required: [version, kind, at, note]
+            properties:
+              version: {type: integer, minimum: 1}
+              kind: {type: string, enum: [created, updated, testers, submitted, approved, rejected, suspended, reinstated, pick_paused, pick_resumed, secret_generated]}
+              at: {type: string, format: date-time}
+              note: {type: string, maxLength: 500}
+        usage:
+          type: array
+          description: Per-client totals for 14 UTC days through today in ascending order. Empty in lists.
+          maxItems: 14
+          items:
+            type: object
+            required: [day, api, codes, refreshes, errors, explorer_requests, explorer_exchanges]
+            properties:
+              day: {type: string, format: date}
+              api: {type: integer, minimum: 0}
+              codes: {type: integer, minimum: 0}
+              refreshes: {type: integer, minimum: 0}
+              errors: {type: integer, minimum: 0}
+              explorer_requests: {type: integer, minimum: 0}
+              explorer_exchanges: {type: integer, minimum: 0}
+    DeveloperAppList:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: {type: array, maxItems: 25, items: {$ref: '#/components/schemas/DeveloperApp'}}
+        has_more: {type: boolean}
+    DeveloperAppDetail:
+      type: object
+      required: [app]
+      properties:
+        app: {$ref: '#/components/schemas/DeveloperApp'}
+    DeveloperAppSecret:
+      allOf:
+        - {$ref: '#/components/schemas/DeveloperAppDetail'}
+        - type: object
+          required: [secret]
+          properties:
+            secret: {type: string, description: Returned once for immediate server-side storage.}
+    DeveloperAppCreate:
+      type: object
+      additionalProperties: false
+      required: [form]
+      properties:
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+    DeveloperAppUpdate:
+      type: object
+      additionalProperties: false
+      required: [version, form]
+      properties:
+        version: {type: integer, minimum: 1}
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+    DeveloperAppTesters:
+      type: object
+      additionalProperties: false
+      required: [version, usernames]
+      properties:
+        version: {type: integer, minimum: 1}
+        usernames: {type: array, uniqueItems: true, maxItems: 10, items: {type: string, minLength: 1, maxLength: 128}}
+    DeveloperAppVersion:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+    DeveloperAppReview:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        note: {type: string, maxLength: 500, description: Visible to the owner. Required for rejection and suspension.}
     DelegatedProfile:
       type: object
       required: [sub, musecat_level]
@@ -3893,6 +4111,90 @@ components:
         musecat_level: {type: integer}
         musecat_country: {type: string, description: "Primary profile country (ISO 3166-1 alpha-2), omitted when unset."}
 paths:
+  /developer/explorer.md:
+    get:
+      tags: [Explorer]
+      summary: Partner integration guide for hosted arcade browsing and selection
+      description: Available when the optional picker is enabled.
+      security: []
+      responses:
+        '200':
+          description: Markdown guide with launch and exchange examples.
+          content:
+            text/markdown:
+              schema: {type: string}
+  /explorer/requests:
+    post:
+      tags: [Explorer]
+      security: [{explorerPartner: []}]
+      summary: Create a one-time browser launch
+      description: Open the localized Musecat Explorer start page within ten minutes. Supply the launch handle and optionally a supported game slug.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerLaunch'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerLaunchResponse'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/exchange:
+    post:
+      tags: [Explorer]
+      security: [{explorerPartner: []}]
+      summary: Redeem a one-time selection code
+      description: Redeem within sixty seconds using the same confidential client, exact redirect URI and PKCE verifier. No account ID, location, OAuth tokens, other venues or search results are returned.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerRedemption'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerVenue'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/bind:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: []}]
+      summary: Bind a launch to the browser (Musecat Web only)
+      description: Replaces the launch handle atomically. The independent session secret must stay in an HttpOnly cookie.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBrowser'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBound'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/context:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: [], bearerAuth: []}, {explorerWeb: []}]
+      summary: Read app identity for a bound request (Musecat Web only)
+      description: An authenticated preview binds the request to the eligible user. This endpoint never returns a venue.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBrowser'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerContext'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/decision:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: [], bearerAuth: []}, {explorerWeb: []}]
+      summary: Confirm or cancel a selection (Musecat Web only)
+      description: A selection requires an active user, a matching authenticated preview, a public open venue and a reservation in the Full exposure ledger. Anonymous users can cancel an unclaimed request.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerDecision'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerReturn'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '401': {description: Musecat login required.}
+        '403': {description: Account cannot select.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
   /community/post/view:
     put:
       summary: Lease the signed-in account's currently visible achievement detail
@@ -4116,6 +4418,7 @@ paths:
     get:
       tags: [Search]
       summary: /search
+      description: In authenticated Musecat Web Explorer mode only open public arcades are searched, the limit is capped at ten and each returned ID counts toward the summary budget. No delegated client can enable this mode.
       parameters:
         - name: q
           in: query
@@ -4175,7 +4478,8 @@ paths:
       description: |
         Returns only a public arcade (open or closed) and relation ids by default.
         Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or admin/moderator draft read.
-        Only game-expanded responses (`expand=game` or `expand=all`) invoke the deployment game-detail quota; basic/location-only and relation-ID reads retain request-rate limits without consuming that quota.
+        Normal requests invoke the deployment game-detail quota for game-expanded responses (`expand=game` or `expand=all`).
+        Authenticated Musecat Web Explorer requests require the deployment read guard for every detail read, even with no expansion. Closed and private venues return 404.
         When `expand=game`, each `game.items[]` entry includes `version`, `series`, `updated`, and the editable game fields.
         Unauthenticated callers receive redacted sensitive data: `tag` is null, `location` and `updated` are empty strings, `price` retains only representative items with `hasHiddenPrices=true` and `accept=null`, and `expand=hour` returns only today's schedule for the arcade timezone.
       parameters:
@@ -4792,6 +5096,9 @@ paths:
         Guests and restricted accounts receive venue summaries without game_series or game fields.
         expand=true exposes game details only to active authenticated users.
         Guest campaign summaries are empty because they contain game version bundles.
+        Authenticated Musecat Web Explorer requests return open public summaries even when signed in.
+        They ignore expansion and closed-venue inclusion, suppress campaign and game data, and limit nearest venue IDs to the current counted page.
+        A page rejected by the summary policy is never returned.
         Deployment read policies may reject an entire expanded page with 429.
       parameters:
         - name: include_closed
@@ -11050,6 +11357,7 @@ paths:
         - botKeyAuth: []
       tags: [Search]
       summary: /search
+      description: In authenticated Musecat Web Explorer mode only open public arcades are searched, the limit is capped at ten and each returned ID counts toward the summary budget. No delegated client can enable this mode.
       parameters:
         - name: q
           in: query
@@ -12851,6 +13159,237 @@ paths:
 
 
 
+  /developer/apps:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: List my developer apps
+      parameters: [{$ref: '#/components/parameters/DeveloperAppPage'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppList'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Create a draft application (up to eight per owner)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppCreate'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Inspect my app and its aggregate usage
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+    put:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Save the next draft without changing the current approval
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppUpdate'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/testers:
+    put:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Replace the development tester list using current usernames
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppTesters'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/submit:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Submit a draft or rejected application for review
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppVersion'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/secret:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Issue or rotate a confidential client secret after approval
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppVersion'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppSecret'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: List all developer apps as staff
+      parameters: [{$ref: '#/components/parameters/DeveloperAppPage'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppList'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Inspect an application as staff
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/approve:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Approve the submitted configuration (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/reject:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Reject the submission with a reason (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/suspend:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Suspend all access with a reason (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/pause-pick:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Pause selection with a reason while preserving OAuth (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/resume-pick:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Resume selection without reviving old codes (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/reinstate:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Restore the pre-suspension state (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
   /developer/sign-in-with-musecat.md:
     get:
       tags: [OAuth delegation]
