@@ -3,9 +3,13 @@
 Use Explorer when someone needs to find a nearby arcade, check its machines
 or choose a place to meet. Musecat hosts the entire search and detail view.
 An app can offer browsing with a link. Returning one choice also requires
-a reviewed application, a server backend and the user's confirmation.
+a registered application, a server backend and the user's confirmation.
+Production access requires review.
 
 ## Open a browser
+
+Try the [meeting app example](../examples/explorer-meeting/README.md) locally
+to see browsing, confirmation and cancellation without losing a draft.
 
 Open `https://musecat.app/kr/explorer?game=maimai` in a top-level browser.
 Use `kr`, `en` or `jp`. Omit `game` for all games. The user may grant location
@@ -19,7 +23,10 @@ session. Mobile apps should use the system browser.
    **Explorer selection**, enter an exact HTTPS callback and submit the app.
    For local development you can register an HTTP loopback callback and
    designate testers. No OAuth scope is required for selection.
-2. After approval, issue a secret and store it on your server. Use the API
+2. For a new development app, issue a test secret from the saved draft. Only
+   the owner and up to ten named testers can confirm choices before approval.
+   Production clients must wait for approval and issue a fresh secret.
+   Store each secret on your server. Use the API
    origin supplied by your deployment for both POSTs below. Use HTTPS,
    HTTP Basic with the client ID and secret, JSON and no query parameters.
    Do not expose the secret, the verifier or the user's location in a link.
