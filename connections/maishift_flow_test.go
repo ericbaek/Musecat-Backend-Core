@@ -177,8 +177,11 @@ func TestMaiFlowImport(t *testing.T) {
 	f := newMaiFlow(t)
 	f.catalog()
 	initial := f.view("view")
-	if !initial.History || initial.Running || !initial.HasMore || len(initial.Snapshots) != 2 || !initial.Snapshots[0].Ready || initial.Snapshots[1].Ready {
+	if !initial.History || !initial.Running || !initial.HasMore || len(initial.Snapshots) != 2 || !initial.Snapshots[0].Ready || initial.Snapshots[1].Ready {
 		t.Fatal("latest matching frame should be available immediately")
+	}
+	if f.view("stop").Running {
+		t.Fatal("manual pagination requires a paused import")
 	}
 	for _, action := range []string{"frame", "chart"} {
 		if _, err := f.run(action, 999); !errors.Is(err, sql.ErrNoRows) {

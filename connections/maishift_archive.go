@@ -174,6 +174,11 @@ func (m *Manager) saveHead(tx core.App, account *core.Record, page *maiPage, pro
 			latest.Ready = true
 		}
 	}
+	// Only the first refresh for a new history grant starts the queue.
+	// Never restart a stopped or completed import on a later refresh.
+	if a.record == nil && grantedHistory(account) {
+		a.Running = a.unfinished()
+	}
 	return m.saveArchive(tx, account, a)
 }
 func slotFor(account *core.Record, id int64) string {
@@ -188,7 +193,9 @@ func (m *Manager) past(app core.App, account *core.Record, id int64) (*MaiFrame,
 }
 func (m *Manager) storePast(tx core.App, account *core.Record, id int64, f *MaiFrame) error {
 	purpose := detailPurpose(account, id)
-	stamp, err := m.sealFrame(f, purpose)
+	past := *f
+	past.OwnerProfile = nil
+	stamp, err := m.sealFrame(&past, purpose)
 	if err != nil {
 		return err
 	}

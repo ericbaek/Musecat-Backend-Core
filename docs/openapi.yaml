@@ -4058,7 +4058,7 @@ components:
         history:
           type: boolean
           default: false
-          description: Request separate history consent. Only valid for maishift with the maimai service.
+          description: Start a private snapshot import after separate history consent. Only valid for maishift with the maimai service.
         publish_current:
           type: boolean
           default: false
@@ -4503,6 +4503,15 @@ components:
       required: [region, fields, latest, snapshots, history, hasMore, running]
       properties:
         region: {type: string, enum: [intl, jp, na]}
+        ownerProfile:
+          type: object
+          additionalProperties: false
+          description: Owner-only in-game profile from the latest authorized sync. Never published or included with historical frames.
+          properties:
+            name: {type: string, maxLength: 64}
+            title: {type: string, maxLength: 128}
+            tier: {type: string, enum: [NORMAL, BRONZE, SILVER, GOLD, RAINBOW]}
+            regions: {type: array, maxItems: 3, uniqueItems: true, items: {type: string, enum: [intl, jp, na]}}
         fields: {$ref: '#/components/schemas/ConnectionFields'}
         latest: {$ref: '#/components/schemas/MaishiftFrame'}
         snapshots: {type: array, description: Owner-only history index ordered newest first., items: {$ref: '#/components/schemas/MaishiftSnapshot'}}

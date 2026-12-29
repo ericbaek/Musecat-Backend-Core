@@ -81,21 +81,31 @@ the name, attribution, endpoints and app-specific identity check.
 
 | User choice | Requested external permissions |
 | --- | --- |
-| Identity only, `services: []` | `profile` |
+| Identity only, `services: []` | `profile`, `offline.access` |
 | `services: ["maimai"]` | `profile`, `records`, `offline.access` |
 | Same service with `history: true` | The preceding permissions plus `history` |
 
 History is optional. It authorizes private synchronization snapshots. It never
-authorizes publishing them. The records grant requires a refresh token.
+authorizes publishing them. New maishift grants require a refresh token.
+The server periodically checks that the grant remains active, including for
+private and identity-only accounts. A confirmed invalid user token or refresh
+grant removes that connection and its dependent records. Transport failures,
+app key errors, rate limits and local expiration alone cannot revoke a link.
+A scan handles at most eight accounts per minute and waits 15 minutes between
+passes. This is a fallback for revocations at maishift. Disconnecting directly
+in Musecat deletes the data immediately.
 
 ### Optional sharing during the first maishift link
 
-Offer an unchecked choice explaining what will be visible on the profile.
-Send the following body to `POST /user/connections/start` only when the
-member explicitly selects it.
+On the first link, the two-step setup offers to import history and to
+share current profile achievements. Both controls start enabled. Explain the
+audience and the selected scope before proceeding. Users can turn off either
+option, link only their identity or cancel. The final action explicitly names
+publication when enabled. Only after that action send the selected choices
+to `POST /user/connections/start`. For both options enabled, send
 
 ```json
-{"provider":"maishift","services":["maimai"],"publish_current":true}
+{"provider":"maishift","services":["maimai"],"history":true,"publish_current":true}
 ```
 
 Omit `publish_current` or send `false` for the usual private flow. Only a new
@@ -246,7 +256,10 @@ All actions except `view` and `chart` require the history grant. Except for
 owner view. Check `problem` and `retryAt` even after success. `hasMore` refers
 to index pagination. Each snapshot's `ready` flag means its full frame is saved.
 A refresh with history consent can populate the index and save the latest
-matching frame. Background import requires an explicit `resume`. Stopping
+matching frame. The first refresh starts background import of any remaining
+snapshots. After a stop, only `resume` restarts the import. The latest owner
+view may include `ownerProfile` with game name, title, tier and recorded regions.
+Friend codes, avatars and playlists are not stored. Stopping
 pauses bulk import, while separate card refreshes can still update the head.
 A sync is a snapshot, never an individual play. No recent-play timeline is
 inferred from these data.

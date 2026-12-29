@@ -17,10 +17,11 @@ import (
 // MaiFrame is deliberately separate from the generic partner envelope.
 // Account handles, app-scoped identifiers and raw upstream objects stay out.
 type MaiFrame struct {
-	SyncedAt time.Time  `json:"syncedAt"`
-	Version  int64      `json:"version"`
-	Records  []MaiScore `json:"records"`
-	Best     struct {
+	OwnerProfile *MaiOwnerProfile `json:"ownerProfile,omitempty"` // encrypted latest frame only
+	SyncedAt     time.Time        `json:"syncedAt"`
+	Version      int64            `json:"version"`
+	Records      []MaiScore       `json:"records"`
+	Best         struct {
 		New []int64 `json:"new"`
 		Old []int64 `json:"old"`
 	} `json:"best"`

@@ -52,7 +52,11 @@ func maishiftGet(ctx context.Context, client *http.Client, apiKey, token, region
 
 func maishiftQuery(ctx context.Context, client *http.Client, apiKey, token, path string, q url.Values, out any) error {
 	const origin = "https://maimai.shiftpsh.com/api/v1"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path+"?"+q.Encode(), nil)
+	endpoint := origin + path
+	if len(q) > 0 {
+		endpoint += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return errMaishiftData
 	}
@@ -150,10 +154,15 @@ func (v *maishiftPlayCount) UnmarshalJSON(raw []byte) error {
 }
 
 type maishiftProfile struct {
-	PlayerID string `json:"playerId"`
-	Handle   string `json:"handle"`
-	Region   string `json:"region"`
+	PlayerID string   `json:"playerId"`
+	Handle   string   `json:"handle"`
+	Regions  []string `json:"regions"`
+	Region   string   `json:"region"`
 	Profile  struct {
+		Title struct {
+			Text string `json:"text"`
+			Tier string `json:"tier"`
+		} `json:"title"`
 		Name       string            `json:"name"`
 		Rating     maishiftNumber    `json:"rating"`
 		ClassRank  string            `json:"classRank"`
@@ -162,6 +171,46 @@ type maishiftProfile struct {
 		PlayCount  maishiftPlayCount `json:"playCount"`
 		SyncedAt   time.Time         `json:"syncedAt"`
 	} `json:"profile"`
+}
+
+// MaiOwnerProfile is private even if the player publishes every score.
+// Only retain short, displayable fields from the authorized /me response.
+type MaiOwnerProfile struct {
+	Name    string   `json:"name,omitempty"`
+	Title   string   `json:"title,omitempty"`
+	Tier    string   `json:"tier,omitempty"`
+	Regions []string `json:"regions,omitempty"`
+}
+
+func (p maishiftProfile) ownerProfile() *MaiOwnerProfile {
+	clean := func(s string, limit int) string {
+		s = strings.TrimSpace(s)
+		if !utf8.ValidString(s) || utf8.RuneCountInString(s) > limit || strings.IndexFunc(s, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == utf8.RuneError
+		}) >= 0 {
+			return ""
+		}
+		return s
+	}
+	v := &MaiOwnerProfile{Name: clean(p.Profile.Name, 64), Title: clean(p.Profile.Title.Text, 128)}
+	if v.Title != "" {
+		switch p.Profile.Title.Tier {
+		case "NORMAL", "BRONZE", "SILVER", "GOLD", "RAINBOW":
+			v.Tier = p.Profile.Title.Tier
+		}
+	}
+	for _, r := range p.Regions {
+		switch r {
+		case "intl", "jp", "na":
+			if !slices.Contains(v.Regions, r) {
+				v.Regions = append(v.Regions, r)
+			}
+		}
+	}
+	if v.Name == "" && v.Title == "" && len(v.Regions) == 0 {
+		return nil
+	}
+	return v
 }
 
 func (p maishiftProfile) validFor(subject, region string) bool {
@@ -571,8 +620,15 @@ func fetchMaishift(ctx context.Context, client *http.Client, apiKey, accessToken
 	if !mine.matches(me) {
 		return empty, errMaishiftData
 	}
+	result := func(visibility string, source maishiftProfile, scores maishiftRecords) (RecordEnvelope, error) {
+		envelope, err := maishiftEnvelope(subject, visibility, source, scores)
+		if err == nil {
+			envelope.latest.OwnerProfile = me.ownerProfile()
+		}
+		return envelope, err
+	}
 	private := func() (RecordEnvelope, error) {
-		return maishiftEnvelope(subject, "private", me, mine)
+		return result("private", me, mine)
 	}
 	if !maishiftPublicHandle(me.Handle) {
 		return private()
@@ -608,5 +664,5 @@ func fetchMaishift(ctx context.Context, client *http.Client, apiKey, accessToken
 	if !me.sameSnapshot(confirmed) {
 		return private()
 	}
-	return maishiftEnvelope(subject, "public", public, records)
+	return result("public", public, records)
 }

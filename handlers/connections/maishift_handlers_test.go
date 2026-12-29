@@ -56,6 +56,9 @@ func (f *maiRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 		out["profile"] = input{"rating": 12345, "name": "private-player", "syncedAt": maiCurrent}
 		if path == "/me" {
 			out["playerId"] = testSubject
+			out["regions"] = []string{"intl", "bad", "jp", "intl"}
+			out["profile"].(input)["title"] = input{"text": "private-title", "tier": "GOLD"}
+			out["profile"].(input)["friendCode"] = "unneeded"
 		} else if f.private {
 			status = 403
 		}
@@ -167,7 +170,7 @@ func (f *maiRoutes) publicMai(token, query string, status int) []byte {
 	if before != f.calls {
 		f.t.Fatal("public GET contacted maishift")
 	}
-	for _, private := range []string{f.id, f.owner.record.Id, "private-player", "playerId", "handle", "Unranked chart", maiPast, "987654", "rate_limited", "retryAt", "snapshotId"} {
+	for _, private := range []string{f.id, f.owner.record.Id, "private-player", "private-title", "ownerProfile", "unneeded", "playerId", "handle", "Unranked chart", maiPast, "987654", "rate_limited", "retryAt", "snapshotId"} {
 		if bytes.Contains(raw, []byte(private)) {
 			f.t.Fatal("non-public data in public response")
 		}
@@ -222,7 +225,11 @@ func TestMaishiftPrivateArchiveAndPublicSelection(t *testing.T) {
 		t.Fatal("unexpected chart data before cache warmup")
 	}
 
-	v = maiDecode[links.MaiData](t, f.command(owner, "view", 0, 200))
+	raw := f.command(owner, "view", 0, 200)
+	v = maiDecode[links.MaiData](t, raw)
+	if p := v.OwnerProfile; p == nil || p.Name != "private-player" || p.Title != "private-title" || p.Tier != "GOLD" || !slices.Equal(p.Regions, []string{"intl", "jp"}) || bytes.Contains(raw, []byte("unneeded")) || !v.Running {
+		t.Fatal("missing owner metadata, excessive fields or history import did not start")
+	}
 	if !v.History || v.Region != "intl" || len(v.Snapshots) != 2 || !v.Snapshots[0].Ready || v.Snapshots[1].Ready || v.Latest == nil || len(v.Latest.Records) != 3 || v.Latest.Records[0].Info == nil {
 		t.Fatal("owner did not receive the full latest frame, metadata and archive index")
 	}
@@ -376,6 +383,7 @@ func TestMaishiftRateLimitIsPrivateAndEnforced(t *testing.T) {
 	f := newMaiRoutes(t, true, "maimai")
 	f.expose("sections.best_new")
 	f.limited = true
+	f.command(f.owner.token, "stop", 0, 200)
 	f.command(f.owner.token, "frame", 81, 429)
 	v := maiDecode[links.MaiData](t, f.command(f.owner.token, "view", 0, 200))
 	if v.RetryAt == nil || time.Until(*v.RetryAt) < time.Minute || v.Problem != "rate_limited" {

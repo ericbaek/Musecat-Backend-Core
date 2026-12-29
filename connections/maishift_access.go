@@ -33,15 +33,16 @@ func (in MaiCommand) valid() bool {
 }
 
 type MaiData struct {
-	Region    string        `json:"region"`
-	Fields    []RecordField `json:"fields"`
-	Latest    *MaiFrame     `json:"latest"`
-	Snapshots []MaiSnapshot `json:"snapshots"`
-	History   bool          `json:"history"`
-	HasMore   bool          `json:"hasMore"`
-	Running   bool          `json:"running"`
-	RetryAt   *time.Time    `json:"retryAt,omitempty"`
-	Problem   string        `json:"problem,omitempty"`
+	OwnerProfile *MaiOwnerProfile `json:"ownerProfile,omitempty"`
+	Region       string           `json:"region"`
+	Fields       []RecordField    `json:"fields"`
+	Latest       *MaiFrame        `json:"latest"`
+	Snapshots    []MaiSnapshot    `json:"snapshots"`
+	History      bool             `json:"history"`
+	HasMore      bool             `json:"hasMore"`
+	Running      bool             `json:"running"`
+	RetryAt      *time.Time       `json:"retryAt,omitempty"`
+	Problem      string           `json:"problem,omitempty"`
 }
 type MaiChartDetail struct {
 	Points       []MaiPoint       `json:"points"`
@@ -111,9 +112,12 @@ func (m *Manager) readMai(ctx context.Context, app core.App, s *maiSource, owner
 	if owner || slices.ContainsFunc(v.Fields, func(field RecordField) bool { return field.Key == "region" }) {
 		v.Region = s.provider.Region
 	}
-	if !owner {
+	if owner {
+		v.OwnerProfile = f.OwnerProfile
+	} else {
 		f.public(*s.payload)
 	}
+	f.OwnerProfile = nil
 	if v.History {
 		a, err := m.archive(app, s.account)
 		if err != nil {
