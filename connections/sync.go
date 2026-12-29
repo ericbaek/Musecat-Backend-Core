@@ -282,46 +282,77 @@ func (m *Manager) renew(ctx context.Context, app core.App, account *core.Record,
 	return updated, nil
 }
 
+// Keep a bounded cursor across cron ticks. A fixed upper bound lets each
+// sweep finish even when other records become due while it is in progress.
+type publicRefreshQueue struct {
+	mu                  sync.Mutex
+	cutoff, fetched, id string
+}
+
 // Refresh only opted-in public services. A bounded queue is independent of
 // profile traffic and never serves an expired snapshot if a job falls behind.
 func (m *Manager) refreshPublic(ctx context.Context, app core.App, active func(core.App, *core.Record) error) error {
-	var due []struct {
-		Connection string `db:"connection"`
-		Service    string `db:"service"`
+	q := &m.publicRefresh
+	if ctx.Err() != nil || !q.mu.TryLock() {
+		return nil
 	}
+	defer q.mu.Unlock()
+	const pageSize = 64
+	const layout = "2006-01-02 15:04:05.000Z"
 	now := time.Now().UTC()
-	err := app.DB().NewQuery(`SELECT s.connection,s.service
- FROM external_service_connection s JOIN external_service_record r ON s.connection=r.connection AND s.service=r.service
- WHERE s.visibility='public' AND r.fetched<={:cutoff} AND (r.retry_at='' OR r.retry_at<={:now})
- ORDER BY r.fetched LIMIT 64`).Bind(dbx.Params{"cutoff": now.Add(-10 * time.Minute).Format("2006-01-02 15:04:05.000Z"), "now": now.Format("2006-01-02 15:04:05.000Z")}).All(&due)
-	if err != nil {
-		return err
+	if q.cutoff == "" {
+		q.cutoff = now.Add(-10 * time.Minute).Format(layout)
 	}
 	remaining := 4
-	for _, g := range due {
-		if ctx.Err() != nil || remaining == 0 {
-			break
+	for page := 0; page < 2 && remaining > 0 && ctx.Err() == nil; page++ {
+		var due []struct {
+			ID         string `db:"id"`
+			Fetched    string `db:"fetched"`
+			Connection string `db:"connection"`
+			Service    string `db:"service"`
 		}
-		r, err := app.FindRecordById(Accounts, g.Connection)
+		err := app.DB().NewQuery(`SELECT r.id,r.fetched,s.connection,s.service
+ FROM external_service_connection s JOIN external_service_record r ON s.connection=r.connection AND s.service=r.service
+ WHERE s.visibility='public' AND r.fetched<={:cutoff} AND (r.retry_at='' OR r.retry_at<={:now})
+ AND (r.fetched,r.id)>({:fetched},{:id})
+ ORDER BY r.fetched,r.id LIMIT {:limit}`).WithContext(ctx).Bind(dbx.Params{
+			"cutoff": q.cutoff, "now": now.Format(layout), "fetched": q.fetched, "id": q.id, "limit": pageSize + 1,
+		}).All(&due)
 		if err != nil {
-			continue
+			return err
 		}
-		if p, ok := m.providerFor(r); !ok || p.Development {
-			continue
-		}
-		check := func(tx core.App) error {
-			user, err := tx.FindRecordById("user", r.GetString("user"))
-			if err != nil {
-				return err
+		for _, g := range due[:min(len(due), pageSize)] {
+			if ctx.Err() != nil || remaining == 0 {
+				return nil
 			}
-			return active(tx, user)
+			// Advance even for disabled providers, inactive users and busy
+			// accounts, without modifying the saved card or its freshness.
+			q.fetched, q.id = g.Fetched, g.ID
+			r, err := app.FindRecordById(Accounts, g.Connection)
+			if err != nil {
+				continue
+			}
+			if p, ok := m.providerFor(r); !ok || p.Development {
+				continue
+			}
+			check := func(tx core.App) error {
+				user, err := tx.FindRecordById("user", r.GetString("user"))
+				if err != nil {
+					return err
+				}
+				return active(tx, user)
+			}
+			if check(app) != nil {
+				continue
+			}
+			remaining--
+			if err = m.refreshCard(ctx, app, r, g.Service, check); errors.Is(err, ErrRate) {
+				return nil
+			}
 		}
-		if check(app) != nil {
-			continue
-		}
-		remaining--
-		if err = m.refreshCard(ctx, app, r, g.Service, check); errors.Is(err, ErrRate) {
-			break
+		if len(due) <= pageSize {
+			q.cutoff, q.fetched, q.id = "", "", ""
+			return nil
 		}
 	}
 	return nil

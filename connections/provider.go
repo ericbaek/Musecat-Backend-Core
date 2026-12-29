@@ -64,10 +64,11 @@ type ProviderInfo struct {
 }
 
 type Manager struct {
-	maiCatalog maishiftCatalogCache
-	providers  map[string]Provider
-	aead       cipher.AEAD
-	client     *http.Client
+	publicRefresh publicRefreshQueue
+	maiCatalog    maishiftCatalogCache
+	providers     map[string]Provider
+	aead          cipher.AEAD
+	client        *http.Client
 	// Serialize rotating refresh credentials per account. Never hold a
 	// database writer while an external request is in flight.
 	refresh [128]sync.Mutex
