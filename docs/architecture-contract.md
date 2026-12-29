@@ -221,7 +221,7 @@ a historical actor snapshot or a username.
 - `service/access/roles` loads active `staff_role` and `arcade_member` rows for
   non-withdrawn users. Lists use the batch loaders. A staff member is an `admin`
   or `moderator`. A `designer` can also create official accounts. Only admins
-  can inspect another user's bot console. The `developer_program` award is cosmetic.
+  can inspect another user's bot console. The `developer_program` award grants no bot or staff permissions.
 - A live `owner` membership applies to one existing arcade. `manager` is
   reserved. The creator of a draft retains the separate draft policy.
 - `service/awards.LoadPerks` resolves unrevoked `user_award` records at request
@@ -1572,9 +1572,9 @@ per-change backfill and photo eligibility preserve that policy across web/API
 handoffs. Deferred rewards for actual web changes use their persisted origin,
 including when a bot later publishes them. Legacy rewards are not reclassified.
 
-Bot API rollout is independent of the excluded external integration release.
-Future OAuth adapters may share attribution and domain policy; this release does
-not register Developer Center or broaden existing OAuth scopes.
+Bot API rollout is independent of the developer console. Its keys confer no
+authority over client registration, OAuth grants or Explorer selection.
+
 ### Deployment public-read policy
 
 `service/readpolicy.Register` installs an optional, app-scoped check before public
@@ -1701,6 +1701,75 @@ proximity and visit history do not establish a link or prove where a game was pl
 Admins may read another account's bot console through `GET /user/bot-keys?user=<id>` and `/user/changelog?user=<id>&bot=all|<key-id>`. Bot names remain owner-only; foreign key metadata omits the name and never includes secrets. Other roles cannot inspect foreign consoles. Issuance and revocation remain scoped to the authenticated owner. Public user-history summaries retain redacted bot attribution for activity badges without exposing edit details.
 
 Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before saving. Each photo is limited to 10 MiB and 64,000,000 pixels. Header-only dimension validation avoids allocating the decoded image; ordinary 48MP photos remain supported. The pixel bound complements optimized thumbnails and does not re-encode the original.
+
+## Hosted Explorer and developer console
+
+`developerapp` owns the optional [developer console](developer-console.md).
+Management requires an active account and the `developer_program` award.
+Its grant, independent of the nickname badge selection, controls the owner's
+management access. This includes the period before public badges launch.
+An eligible staff member other than the owner reviews each application and
+may pause selection, suspend the app or reinstate its previous status.
+Revoking membership stops test access. Suspend an approved app separately.
+
+Until first approval, only a development app in draft or pending review may
+issue a test secret. Only its active owner and up to ten assigned active
+testers can complete the configured flows. Editing that draft, rejection,
+suspension or first approval retires the test credential and outstanding
+authorizations and selections. Submitting the unchanged draft does not.
+A first production configuration has no audience until approved. The last
+approved snapshot remains authoritative during later edits and reviews or
+rejection. Development access stays limited to the owner and named testers.
+
+Version checks, the approved snapshot, events and capability invalidation
+commit together before the registry changes. Secret rotation invalidates
+outstanding selections and OAuth grants. A selection-only pause invalidates
+launches and codes without affecting existing OAuth grants. Resuming cannot
+revive an old selection. Withdrawal deletes owned apps and dependent grants
+in the account transaction. Usage is limited to per-client daily counts.
+Static OAuth clients retain their own scopes. Console clients cannot request
+`arcade:read` or direct search access.
+
+[Explorer](explorer.md) is a first-party Web surface. A browser, partner key,
+bot or delegated token cannot assert its internal forwarding marker. A
+marked request requires authenticated client IP forwarding and Full read
+enforcement. Missing attribution, policies or guard responses stop the flow.
+Search and nearby expose only counted open public summaries. The nearby
+country summary cannot leak off-page IDs. Each detail is subject to the
+same deployment read policy even without game expansion. Explorer never
+receives a crawler or sitemap exception.
+
+The optional picker requires an eligible client with selection enabled and
+an exact redirect URI.
+The server exchanges the launch handle for a browser-bound request. A
+logged-in user must have been admitted to the selected detail recently and
+explicitly confirm the selection. A cancellation may be anonymous. The
+callback carries state with a single-use code or denial. Redemption checks
+client credentials, PKCE, current app and account eligibility, and venue
+visibility again in the consuming transaction. It yields only a public
+venue ID, name and URL. This grants no user, directory or OAuth access.
+Full owns the independent guarded migrations and read-access store.
+
+## Provider connections and profile cards
+
+`connections` owns the [inbound provider contract](profile-connections.md).
+An operator registers providers separately from developer clients. Linking
+never issues a delegated Musecat token. Authorization uses a session-bound,
+single-use attempt, PKCE and a provider-specific redirect. A stable provider
+subject cannot be claimed by another account. Encrypted provider credentials,
+raw snapshots, grant scopes and historical comparisons remain owner-only.
+Changing grants resets publication. Disconnect and account withdrawal remove
+dependent state. A remote revoke failure cannot keep local access alive.
+
+A public read only projects a fresh, eligible snapshot from storage. It cannot
+contact the provider. It requires a public source, an active unblocked profile,
+a non-development provider and a saved selection. Newly returned fields are
+not selected implicitly. Changes check the owner and connection version.
+The API filters private records and server-side identifiers, including on the
+maishift detail route. Public charts are limited to explicitly shared Best
+groups. The full history index, time series and chart search are private.
+The Full deployment owns migration `1796900002_profile_connections.go`.
+All underlying collections are closed to direct client access.
 
 ## Sign in with Musecat (OIDC pilot)
 

@@ -7,6 +7,13 @@ It follows [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html) an
 
 ## Enable an application
 
+Members can create a development app in the [developer console](developer-console.md).
+Before the first approval, a test secret allows only the owner and up to ten
+named testers to sign in. For general access, submit a production app for
+staff review and issue the production secret after approval. Console apps support `openid`,
+`profile`, `games:read`, `favorites:read` and `visits:read`. Developer console
+approval for Explorer selection is independent of OAuth.
+
 The deployment owner configures a confidential static client with the `openid`
 scope and any of `profile`, `games:read`, `favorites:read`, `visits:read` and
 `arcade:read`, exact callbacks, a privacy policy URL and a stable server secret in

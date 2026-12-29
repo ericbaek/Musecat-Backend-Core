@@ -14,8 +14,11 @@ import (
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/ericbaek/musecat-backend-core/arcadearea"
+	"github.com/ericbaek/musecat-backend-core/connections"
 	"github.com/ericbaek/musecat-backend-core/delegation"
+	"github.com/ericbaek/musecat-backend-core/developerapp"
 	"github.com/ericbaek/musecat-backend-core/docs"
+	"github.com/ericbaek/musecat-backend-core/explorer"
 	"github.com/ericbaek/musecat-backend-core/geo"
 	"github.com/ericbaek/musecat-backend-core/handlers"
 	announcementhandler "github.com/ericbaek/musecat-backend-core/handlers/announcement"
@@ -36,6 +39,7 @@ import (
 	arcadesns "github.com/ericbaek/musecat-backend-core/handlers/arcade/sns"
 	arcadeversion "github.com/ericbaek/musecat-backend-core/handlers/arcade/version"
 	communityhandler "github.com/ericbaek/musecat-backend-core/handlers/community"
+	connectionhandler "github.com/ericbaek/musecat-backend-core/handlers/connections"
 	delegationhandler "github.com/ericbaek/musecat-backend-core/handlers/delegation"
 	gamecataloghandler "github.com/ericbaek/musecat-backend-core/handlers/gamecatalog"
 	messaginghandler "github.com/ericbaek/musecat-backend-core/handlers/messaging"
@@ -67,6 +71,9 @@ type Config struct {
 
 	// Delegation is the optional "Sign in with Musecat" OAuth/OIDC server. Nil disables it.
 	Delegation            *delegation.Manager
+	Connections           *connections.Manager
+	DeveloperConsole      bool
+	ExplorerPick          bool
 	GeoResolver           *geo.OfflineResolver
 	Documentation         DocumentationConfig
 	ClientIPForwardSecret string
@@ -92,7 +99,16 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		configureDefaultRateLimits(se.App)
 		RegisterDocumentationRoutes(se, config.Documentation)
 		registerAPIRoutes(se, config.NativeAuthClients)
-		if err := delegation.SynchronizeClients(se.App, config.Delegation); err != nil {
+		connectionhandler.RegisterRoutes(se, config.Connections)
+		synchronize := delegation.SynchronizeClients
+		if config.DeveloperConsole {
+			synchronize = developerapp.SynchronizeClients
+			developerapp.RegisterRoutes(se, config.Delegation)
+			if config.ExplorerPick {
+				explorer.RegisterRoutes(se)
+			}
+		}
+		if err := synchronize(se.App, config.Delegation); err != nil {
 			return err
 		}
 		delegationhandler.RegisterRoutes(se, config.Delegation)
@@ -113,6 +129,20 @@ func configureDefaultRateLimits(app core.App) {
 	settings := app.Settings()
 	settings.RateLimits.Enabled = true
 	defaults := []core.RateLimitRule{
+		{Label: "POST /user/connections/start", MaxRequests: 10, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/user/connections/", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /user/connections", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /user/records/maishift", MaxRequests: 40, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /user/connections/maishift", MaxRequests: 40, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "GET /user/records", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/explorer/", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /explorer/requests", MaxRequests: 30, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /explorer/decision", MaxRequests: 10, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "POST /developer/apps", MaxRequests: 10, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/developer/apps", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/developer/apps/", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/moderation/developer/apps", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
+		{Label: "/moderation/developer/apps/", MaxRequests: 60, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "/bot/v1/", MaxRequests: 120, Duration: 60, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/exchange", MaxRequests: 30, Duration: 600, Audience: core.RateLimitRuleAudienceAll},
 		{Label: "POST /native/session/refresh", MaxRequests: 120, Duration: 60, Audience: core.RateLimitRuleAudienceAll},

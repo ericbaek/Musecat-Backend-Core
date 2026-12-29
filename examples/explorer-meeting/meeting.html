@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모임 작성 · 리듬 모임</title>
+<style nonce="NONCE">
+  * { box-sizing:border-box }
+  body { margin:0; background:#f5f6f7; color:#171d26; font:16px/1.55 system-ui,sans-serif; word-break:keep-all }
+  main { max-width:540px; margin:5vh auto; padding:0 20px }
+  h1 { font-size:30px; letter-spacing:-.04em; margin:4px 0 22px }
+  h2 { margin:0; font-size:18px }
+  p { margin:6px 0 0 }
+  small, #status { display:block; color:#515e69; font-size:14px }
+  section { padding:22px; background:white; border-radius:20px; margin:14px 0 }
+  label { display:block; font-size:14px; font-weight:650; min-width:0 }
+  input, button { font:inherit; min-height:46px; width:100%; border-radius:10px; padding:10px 12px }
+  input { font-size:16px; font-weight:400; border:1px solid #858e98; background:white; color:inherit; margin-top:6px; min-width:0 }
+  button { border:none; cursor:pointer; background:#11574f; color:white; font-weight:650; margin:16px 0 6px }
+  button:hover { background:#083d38 }
+  a { color:#14564d; text-underline-offset:4px }
+  :focus-visible { outline:3px solid #2457ca; outline-offset:3px }
+  .schedule { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr)); gap:12px; margin-top:14px }
+  .schedule label:first-child { min-width:min(100%,155px) }
+  #place { overflow-wrap:anywhere; font-size:21px; font-weight:680 }
+  .browse { display:block; text-align:center; padding:11px; font-size:15px }
+  @media(min-width:490px){ .schedule { grid-template-columns:1.35fr 1fr .75fr } }
+  @media(max-width:489px){ .schedule label:first-child { grid-column:1/-1 } }
+</style>
+<main>
+  <small>리듬 모임</small>
+  <h1>모임 작성</h1>
+  <section aria-label="일정">
+    <label>모임 이름<input id="title" maxlength="80" value="마이마이 번개"></label>
+    <div class="schedule">
+      <label>날짜<input id="day" type="date"></label>
+      <label>시간<input id="time" type="time" value="18:30"></label>
+      <label>인원<input id="count" type="number" min="2" max="30" value="4"></label>
+    </div>
+  </section>
+  <section>
+    <h2>모임 장소</h2>
+    <div aria-live="polite">
+      <p id="place"></p>
+      <a id="detail" hidden target="_blank" rel="noopener noreferrer">뮤즈캣에서 보기</a>
+      <p id="status"></p>
+    </div>
+    <button id="choose" type="button">마이마이 오락실 선택</button>
+    <a class="browse" href="WEB_ORIGIN/kr/explorer?game=maimai" target="_blank" rel="noopener noreferrer">선택 없이 둘러보기</a>
+  </section>
+  <small>모임 초안은 이 탭에 남아 있어요. 뮤즈캣에서는 직접 선택한 오락실 한 곳만 받아요.</small>
+</main>
+<script nonce="NONCE">
+  const el = id => document.getElementById(id);
+  for (const id of ["title", "day", "time", "count"]) {
+    const field = el(id);
+    try { field.value = sessionStorage.getItem("meeting:" + id) ?? field.value; } catch {}
+    field.addEventListener("input", () => {
+      try { sessionStorage.setItem("meeting:" + id, field.value); } catch {}
+    });
+  }
+  const messages = {
+    idle: "주변에서 찾거나 매장 이름을 검색해 보세요.",
+    waiting: "선택 창을 닫았다면 기존 장소가 유지돼요. 다시 선택할 수 있어요.",
+    chosen: "이 오락실을 모임 장소로 선택했어요.",
+    cancelled: "선택을 취소했어요. 장소는 그대로예요.",
+    expired: "시간이 지났어요. 다시 선택해 주세요.",
+    limited: "요청이 많아요. 잠시 후 다시 시도해 주세요.",
+    error: "장소가 바뀌지 않았어요. 다시 시도해 주세요.",
+  };
+  let revision = 0;
+  async function refresh() {
+    const current = ++revision;
+    try {
+      const response = await fetch("/meet/place", { cache:"no-store" });
+      if (!response.ok) throw new Error();
+      const { place, status } = await response.json();
+      if (current !== revision) return;
+      el("status").textContent = messages[status];
+      el("place").textContent = place?.name ?? "";
+      el("detail").hidden = !place;
+      if (place) el("detail").href = place.url;
+      el("choose").textContent = place ? "다른 오락실 선택" : "마이마이 오락실 선택";
+    } catch {
+      if (current === revision) el("status").textContent = "결과를 확인할 수 없어요. 이 탭을 새로 고쳐 주세요.";
+    }
+  }
+  el("choose").addEventListener("click", () => {
+    revision++;
+    const popup = matchMedia("(min-width: 800px)").matches ? ",popup,width=620,height=820" : "";
+    window.open("/meet/open", "_blank", "noopener" + popup);
+    el("status").textContent = "새 창에서 선택해 주세요. 열리지 않으면 팝업을 허용해 주세요.";
+  });
+  // 다른 탭에는 변경 신호만 남긴다. 결과는 우리 서버에서 다시 읽는다.
+  addEventListener("storage", event => { if (event.key === "meeting-refresh") refresh(); });
+  addEventListener("focus", refresh);
+  addEventListener("pageshow", refresh);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</html>

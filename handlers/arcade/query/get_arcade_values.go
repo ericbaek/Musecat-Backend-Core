@@ -60,6 +60,10 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 			"error": "arcade not found",
 		})
 	}
+	explorer := readpolicy.IsExplorer(re)
+	if explorer && (allowDraft || rec.GetBool("closed")) {
+		return re.JSON(http.StatusNotFound, map[string]any{"error": "arcade not found"})
+	}
 	viewer := re.Auth
 	if allowDraft {
 		re.Response.Header().Set("Cache-Control", "private, no-store")
@@ -106,14 +110,14 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	}
 
 	if !allowDraft {
-		if want["game"] {
+		if want["game"] || explorer {
 			if err := readpolicy.Check(re, rec.Id); err != nil {
 				return err
 			}
 		}
 		// Analytics is deliberately best effort and never changes the public
 		// detail response if event persistence is temporarily unavailable.
-		if delegated {
+		if delegated || explorer {
 			_ = arcadeanalytics.RecordPageView(re.App, rec.Id, "", nil)
 		} else {
 			_ = arcadeanalytics.RecordPageView(re.App, rec.Id, q.Get("source"), q["game_series"])
@@ -121,7 +125,7 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 	}
 
 	var officialAccounts []*core.Record
-	if !delegated {
+	if !delegated && !explorer {
 		officialAccounts, err = roles.Responders(re.App, rec.Id, false, 0)
 	}
 	if err != nil {
@@ -158,7 +162,7 @@ func getArcadeValues(re *core.RequestEvent, allowDraft, delegated bool) error {
 		"created":            rec.Get("created"),
 		"updated":            rec.Get("updated"),
 	}
-	if delegated {
+	if delegated || explorer {
 		admin = map[string]any{
 			"id":       rec.Id,
 			"public":   true,

@@ -1,8 +1,9 @@
 # Musecat Developer API
 
 "Sign in with Musecat" (OpenID Connect) plus read-only access to data the user
-approves. This is a pilot: clients are registered by the deployment owner, every
-scope is read-only, and write or general-account delegation is not available.
+approves. The deployment owner configures static clients and may enable
+self-managed registrations through the Musecat developer console.
+The pilot grants read-only scopes.
 
 ## Scopes
 
@@ -13,7 +14,7 @@ scope is read-only, and write or general-account delegation is not available.
 | `games:read` | Games the account plays | `GET /developer/v1/me/games` |
 | `favorites:read` | Favorite arcades in the user's order (public arcades only, at most 100) | `GET /developer/v1/me/favorites` |
 | `visits:read` | Per-arcade visit counts and latest visit day, per-country totals | `GET /developer/v1/me/visits` |
-| `arcade:read` | Public arcade detail, as an anonymous reader | `GET /developer/v1/arcade` |
+| `arcade:read` | Public arcade detail for approved static clients only, as an anonymous reader | `GET /developer/v1/arcade` |
 
 `profile` requires `openid`. Email, the global user ID, bio, roles and credentials are
 never shared. Once the user approves, the app receives these values even when the user
@@ -23,10 +24,30 @@ The user approves or denies the whole request; there are no per-item checkboxes.
 
 ## Request a client
 
-The pilot is invite-only and has no self-service registration. Send your Musecat contact:
+If the deployment offers the developer console, active
+developer program members can register exact callback URLs and choose the
+required capabilities. Console apps require `openid` for OAuth and cannot
+request `arcade:read`. [Explorer selection](explorer.md) is a separate
+capability and can be used without OAuth where enabled.
+
+**Development.** Before first approval, save a development draft and issue a
+test secret. Only the owner and up to ten named testers can authorize or
+confirm a selection. Each person signs in and consents separately. Submitting
+the unchanged draft keeps the test secret valid. Editing the form, a review
+decision, suspension or loss of developer membership invalidates it.
+
+**Production.** Register production callbacks and a privacy policy, disable
+development mode and submit for independent staff review. Production access
+requires approval. Issue a new secret after first approval and whenever an
+approved change switches between development and production. An approved
+development app still limits access to its owner and testers. Keep secrets
+on the partner server. Rotation invalidates the previous secret, pending
+selections and OAuth grants.
+
+For static registration, send the following information to your Musecat contact.
 
 - app name, one-sentence description, and an optional HTTPS logo URL
-- exact callback URLs (HTTPS; `http://127.0.0.1:PORT/...` loopback only for a development client)
+- exact HTTPS callback URLs (development clients can also use HTTP on `localhost`, `127.0.0.1` or `[::1]`)
 - the scopes you need and why
 - a privacy policy URL (required for production) and optional terms URL
 - for a development client, the Musecat usernames of your test accounts
@@ -35,14 +56,14 @@ You receive a client ID and a secret through a private channel. A development cl
 only for the listed test accounts; a production client works for every Musecat user. Key
 your accounts on `sub`, not `preferred_username`: usernames can change.
 
-## How clients are registered (operator)
+## Static registration (operator)
 
-The deployment owner registers each client through `MUSECAT_OAUTH_CLIENTS` with a
+The deployment owner registers each static client through `MUSECAT_OAUTH_CLIENTS` with a
 unique ID, display name, stable server secret of at least 32 characters, exact
 callback URLs, explicit scopes and a privacy policy URL (`policy_uri`, required for
 production clients). Optional `logo_uri` and `tos_uri` appear on the consent page.
 Keep secrets and opaque access/refresh tokens on the partner server. There is no
-dynamic registration, password grant, implicit grant or browser-only client.
+anonymous dynamic registration, password grant, implicit grant or browser-only client.
 
 Production callbacks require exact HTTPS URLs. A configured development client
 may use exact HTTP loopback callbacks and limits consent/token use to its explicit

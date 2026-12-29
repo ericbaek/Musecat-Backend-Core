@@ -7,6 +7,7 @@ import (
 
 	"github.com/pocketbase/pocketbase"
 
+	"github.com/ericbaek/musecat-backend-core/connections"
 	"github.com/ericbaek/musecat-backend-core/coreapp"
 	"github.com/ericbaek/musecat-backend-core/delegation"
 	"github.com/ericbaek/musecat-backend-core/geo"
@@ -44,7 +45,15 @@ func configureRuntime(app *pocketbase.PocketBase) error {
 	if err := oauthServer.ConfigureOIDC(os.Getenv("MUSECAT_OIDC_SIGNING_KEYS")); err != nil {
 		return err
 	}
+	links, err := connections.ParseConfig(os.Getenv("MUSECAT_EXTERNAL_PROVIDERS"), os.Getenv("MUSECAT_EXTERNAL_CONNECTION_KEY"))
+	if err != nil {
+
+		return fmt.Errorf("configure profile connections: %w", err)
+	}
+	links.RegisterLifecycle(app, userhandler.CheckActiveUser)
 	coreapp.Configure(app, coreapp.Config{
+		Connections:           links,
+		DeveloperConsole:      os.Getenv("MUSECAT_DEVELOPER_CONSOLE") == "1",
 		Delegation:            oauthServer,
 		ClientIPForwardSecret: strings.TrimSpace(os.Getenv("MUSECAT_IP_FORWARD_SECRET")),
 		GeoResolver:           resolver,

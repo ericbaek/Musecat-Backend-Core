@@ -59,6 +59,12 @@ type Client struct {
 	// registrations (Developer Center) supply it instead of Secret so plaintext
 	// never leaves the one-time generation response.
 	SecretHash string `json:"-"`
+	// OwnerID is set only for console-managed clients. Never expose it to the
+	// caller or allow a static configuration to claim a dynamic app's owner.
+	OwnerID string `json:"-"`
+	// CheckRegistration is an optional live policy for console test clients.
+	// Its database checks run for pending requests and existing grants alike.
+	CheckRegistration func(core.App) error `json:"-"`
 	// LogoURI, PolicyURI and TermsURI are shown on the consent page. Production
 	// clients must publish a privacy policy before users can be asked to connect.
 	LogoURI   string `json:"logo_uri,omitempty"`
@@ -75,13 +81,14 @@ type registeredClient struct {
 // dynamic set supplied through Reload. Lookups are lock-protected so approved
 // Developer Center applications activate without a restart.
 type Manager struct {
-	oidcKeys   []oidcKey
-	issuer     string
-	consentURL string
-	static     []Client
-	mu         sync.RWMutex
-	clients    map[string]registeredClient
-	checkUser  func(core.App, *core.Record) error
+	oidcKeys                  []oidcKey
+	issuer                    string
+	consentURL                string
+	static                    []Client
+	mu                        sync.RWMutex
+	clients                   map[string]registeredClient
+	nextReload, appliedReload uint64
+	checkUser                 func(core.App, *core.Record) error
 }
 
 func (m *Manager) lookup(id string) (registeredClient, bool) {
@@ -203,10 +210,9 @@ func NewManager(issuer, consentURL string, clients []Client, check func(core.App
 	return m, nil
 }
 
-// Reload replaces the dynamic client set while keeping the static executable set.
-// It validates the merged registry before swapping and then synchronizes persistent
-// registration epochs, so a changed or removed client invalidates its grants exactly as
-// a configuration change at startup does. A nil Manager (OAuth disabled) rejects reloads.
+// Reload stages the combined registry inside the caller's transaction. The
+// in-memory client set changes only after the matching epochs are committed.
+// A delayed callback may not replace a newer committed registry.
 func (m *Manager) Reload(app core.App, dynamic []Client) error {
 	if m == nil {
 		return fmt.Errorf("OAuth delegation is not configured")
@@ -215,10 +221,27 @@ func (m *Manager) Reload(app core.App, dynamic []Client) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	m.clients = built
-	m.mu.Unlock()
-	return SynchronizeClients(app, m)
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := synchronizeRegistrations(tx, built); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		m.nextReload++
+		seq := m.nextReload
+		m.mu.Unlock()
+		tx.TxInfo().OnComplete(func(err error) error {
+			if err == nil {
+				m.mu.Lock()
+				if m.appliedReload < seq {
+					m.clients = built
+					m.appliedReload = seq
+				}
+				m.mu.Unlock()
+			}
+			return nil
+		})
+		return nil
+	})
 }
 
 // Check validates a prospective dynamic set against the static set without swapping.
@@ -311,12 +334,30 @@ func ParseConfig(raw, issuer, consentURL string, check func(core.App, *core.Reco
 	return NewManager(issuer, consentURL, clients, check)
 }
 func (m *Manager) AuthenticateClient(id, secret string) error {
+	return m.authenticateClient(nil, id, secret)
+}
+
+// AuthenticateRequest checks the committed registration as well as the secret.
+// A cached client may outlive its owner's membership or a key rotation.
+func (m *Manager) AuthenticateRequest(app core.App, id, secret string) error {
+	if app == nil {
+		return &OAuthError{Code: "temporarily_unavailable", Status: 503}
+	}
+	return m.authenticateClient(app, id, secret)
+}
+
+func (m *Manager) authenticateClient(app core.App, id, secret string) error {
 	if m == nil {
 		return &OAuthError{Code: "temporarily_unavailable", Status: 503}
 	}
 	c, ok := m.lookup(id)
 	if !ok || !same(c.secretHash, hash(secret)) {
 		return &OAuthError{Code: "invalid_client", Status: 401}
+	}
+	if app != nil && c.OwnerID != "" {
+		if _, err := m.clientHash(app, c); err != nil {
+			return &OAuthError{Code: "invalid_client", Status: 401}
+		}
 	}
 	return nil
 }

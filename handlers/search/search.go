@@ -19,6 +19,7 @@ import (
 	userhandler "github.com/ericbaek/musecat-backend-core/handlers/user"
 	"github.com/ericbaek/musecat-backend-core/service/access"
 	"github.com/ericbaek/musecat-backend-core/service/awards"
+	"github.com/ericbaek/musecat-backend-core/service/readpolicy"
 )
 
 const maxSearchLimit = 100
@@ -76,7 +77,13 @@ func Search(re *core.RequestEvent) error {
 		})
 	}
 
-	userIDs, err := searchUserIDs(re.App, q, limit)
+	var userIDs []string
+	explorer := readpolicy.IsExplorer(re)
+	if explorer {
+		limit = min(limit, 10)
+	} else {
+		userIDs, err = searchUserIDs(re.App, q, limit)
+	}
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{
 			"error":   "failed to search users",
@@ -103,12 +110,15 @@ func Search(re *core.RequestEvent) error {
 	}
 	usersCompletedAt := time.Now()
 
-	arcades, err := buildArcadeResults(arcadeCandidates, q, limit, lat, lon, hasLocation)
+	arcades, err := buildArcadeResults(arcadeCandidates, q, limit, lat, lon, hasLocation, explorer)
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{
 			"error":   "failed to build arcade search results",
 			"details": err.Error(),
 		})
+	}
+	if err := readpolicy.CheckSummaries(re, arcades); err != nil {
+		return err
 	}
 	arcadesCompletedAt := time.Now()
 
@@ -302,9 +312,12 @@ type arcadeSearchResult struct {
 	payload map[string]any
 }
 
-func buildArcadeResults(arcadeCandidates []arcadequery.ArcadeCandidate, query string, limit int, userLat, userLon float64, hasLocation bool) ([]map[string]any, error) {
+func buildArcadeResults(arcadeCandidates []arcadequery.ArcadeCandidate, query string, limit int, userLat, userLon float64, hasLocation, openOnly bool) ([]map[string]any, error) {
 	results := make([]arcadeSearchResult, 0, limit)
 	for idx, candidate := range arcadeCandidates {
+		if openOnly && candidate.Closed {
+			continue
+		}
 		rank, ok := arcadeTextRank(query, candidate)
 		if !ok {
 			continue

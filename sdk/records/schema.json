@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Musecat records v1",
+  "description": "Provider response for a single verified subject. Use the SDK for UTF-8 byte limits, hostname parsing, service and subject binding, cross-field consistency, timestamps and bounds on the full JSON body.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec", "service", "sub", "visibility", "updated_at", "source", "fields", "sections"],
+  "properties": {
+    "spec": { "const": "musecat-records/v1" },
+    "service": { "$ref": "#/$defs/key" },
+    "sub": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+    "visibility": { "enum": ["public", "private"] },
+    "updated_at": { "$ref": "#/$defs/datetime" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+        "url": { "$ref": "#/$defs/httpsUrl" }
+      }
+    },
+    "game_schema": { "type": "string", "pattern": "^musecat-game/[a-z][a-z0-9_-]{0,63}/v1$" },
+    "player": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+        "team": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+        "level": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+      }
+    },
+    "fields": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/field" } },
+    "sections": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/section" } },
+    "recent_plays": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plays"],
+      "properties": {
+        "plays": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/play" } },
+        "total": { "$ref": "#/$defs/count" },
+        "more_url": { "$ref": "#/$defs/httpsUrl" }
+      }
+    },
+    "selection": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/selection" } }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "httpsUrl": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^https://(?=[A-Za-z0-9.-]{1,253}(?::443)?(?:/|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?!(?:[0-9]+|0[xX][0-9A-Fa-f]*|[Ll][Oo][Cc][Aa][Ll](?:[Hh][Oo][Ss][Tt])?)(?::|/|$))[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?::443)?(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[A-Fa-f0-9]{2})*)?$",
+      "format": "uri"
+    },
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["en"],
+      "properties": {
+        "en": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+        "ko": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+        "ja": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "integer": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "number": { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "datetime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$"
+    },
+    "metricType": { "enum": ["integer", "decimal", "percent", "string", "rank", "date", "datetime"] },
+    "cell": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/number" }, { "type": "string", "maxLength": 256 }] },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "type", "value"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "label": { "$ref": "#/$defs/label" },
+        "type": { "$ref": "#/$defs/metricType" },
+        "value": { "$ref": "#/$defs/cell" },
+        "precision": { "type": "integer", "minimum": 0, "maximum": 6 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "integer" } } },
+          "then": { "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/integer" }] } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "decimal" } } },
+          "then": { "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/number" }] } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "percent" } } },
+          "then": { "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/number" }] } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } } },
+          "then": { "properties": { "value": { "anyOf": [{ "type": "null" }, { "type": "string", "maxLength": 256 }] } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "rank" } } },
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [{ "type": "null" }, { "anyOf": [{ "$ref": "#/$defs/integer" }, { "type": "string", "maxLength": 32 }] }]
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "date" } } },
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [{ "type": "null" }, { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d\\d-\\d\\d$" }]
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "datetime" } } },
+          "then": { "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/datetime" }] } } }
+        }
+      ]
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "type"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "label": { "$ref": "#/$defs/label" },
+        "type": { "$ref": "#/$defs/metricType" }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "columns", "rows"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "label": { "$ref": "#/$defs/label" },
+        "columns": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/column" } },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/cell" } }
+        },
+        "total": { "$ref": "#/$defs/count" },
+        "more_url": { "$ref": "#/$defs/httpsUrl" }
+      }
+    },
+    "play": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["played_at", "song", "chart", "fields"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+        "played_at": { "$ref": "#/$defs/datetime" },
+        "song": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+            "title": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+            "artist": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+            "image_url": { "$ref": "#/$defs/httpsUrl" }
+          }
+        },
+        "chart": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["difficulty"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+            "difficulty": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+            "level": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "\\S" },
+            "mode": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" }
+          }
+        },
+        "fields": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/field" } }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "status"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^(?:player|fields|sections|recent_plays|(?:fields|sections)\\.[a-z][a-z0-9_-]{0,63})$"
+        },
+        "status": { "enum": ["denied", "no_data", "unsupported"] }
+      }
+    }
+  }
+}

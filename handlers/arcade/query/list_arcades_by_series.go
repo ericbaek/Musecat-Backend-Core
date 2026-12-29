@@ -67,12 +67,13 @@ type nearbyGameFilterQuery struct {
 // 기본은 공개·영업 중인 매장이며, 중복 확인용 include_closed=true일 때 공개 폐업 매장도 포함한다.
 func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 	q := re.Request.URL.Query()
+	isExplorer := readpolicy.IsExplorer(re)
 	includeClosed := false
 	if values, ok := q["include_closed"]; ok {
 		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
 			return re.JSON(http.StatusBadRequest, map[string]any{"error": "include_closed must be true or false"})
 		}
-		includeClosed = values[0] == "true"
+		includeClosed = !isExplorer && values[0] == "true"
 	}
 	// Acknowledge the opt-in even on an empty page. Importers must be able to
 	// distinguish zero matches from an older server that ignored the filter.
@@ -121,7 +122,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		})
 	}
 	// Guests receive venue summaries only, including when expand=true is requested.
-	expandGame = expandGame && viewer != nil
+	expandGame = !isExplorer && expandGame && viewer != nil
 	distanceLimitKm, hasDistanceLimit, err := parseDistanceLimit(q.Get("distance_limit"))
 	if err != nil {
 		return re.JSON(http.StatusBadRequest, map[string]any{
@@ -231,9 +232,9 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 	expandedIDs := make([]string, 0, len(selected))
 	for _, result := range selected {
 		candidate := result.candidate
-		item := candidate.Summary(true, viewer != nil)
+		item := candidate.Summary(true, viewer != nil && !isExplorer)
 		item["distance_km"] = result.distance
-		if viewer == nil {
+		if viewer == nil || isExplorer {
 			delete(item, "game")
 		} else if game := games[candidate.GameID]; game != nil {
 			if len(gameFilters) > 0 {
@@ -245,7 +246,7 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 		items = append(items, item)
 	}
 	campaignSummaries := []map[string]any{}
-	if viewer != nil && len(items) > 0 {
+	if !isExplorer && viewer != nil && len(items) > 0 {
 		campaignFilters := make([]arcadeinternal.NearbyCampaignFilter, 0, len(gameFilters))
 		for _, filter := range gameFilters {
 			campaignFilters = append(campaignFilters, arcadeinternal.NearbyCampaignFilter(filter))
@@ -265,7 +266,21 @@ func ListArcadesBySeriesAndLocation(re *core.RequestEvent) error {
 			})
 		}
 	}
+	if err := readpolicy.CheckSummaries(re, items); err != nil {
+		return err
+	}
+	// Never return IDs of venues outside the counted page.
 	countryTotals := summarizeCountryTotals(results)
+	if isExplorer {
+		// The country pills show totals, but only the current page can
+		// contribute a nearest venue or its distance.
+		pageTotals := summarizeCountryTotals(selected)
+		for country, visible := range pageTotals {
+			visible.Total = countryTotals[country].Total
+			pageTotals[country] = visible
+		}
+		countryTotals = pageTotals
+	}
 	response := map[string]any{
 		"page":           page,
 		"per_page":       nearbyPageSize,

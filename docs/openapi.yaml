@@ -19,6 +19,16 @@ tags:
     description: Public lookup endpoints for unified search.
   - name: Arcades
     description: Public arcade read endpoints.
+  - name: Explorer
+    description: Registered server clients with Explorer selection can start a hosted request and redeem one result. A development client can use a test secret before first review. Production requires staff approval. Browser steps require authenticated Musecat Web forwarding and enforced Full read access.
+  - name: Profile connections
+    description: |
+      Optional Musecat profile feature independent of delegated developer grants. Disabled routes return 404.
+      Management requires an active user session. No query parameters are accepted on these management routes.
+      POST bodies must be a single application/json object up to 16 KiB without unknown fields.
+      Responses use Cache-Control private, no-store and Referrer-Policy no-referrer.
+  - name: Developer console
+    description: Optional Musecat account endpoints for owners and staff. Requires an active user session. Owners need active developer_program membership. Staff cannot review their own apps. Delegated tokens and bot keys cannot manage clients. Responses are private and never cached.
   - name: Moderator
     description: Moderator-facing arcade and content review endpoints.
   - name: Support
@@ -31,6 +41,15 @@ tags:
     description: Authenticated arcade editing endpoints.
 components:
   securitySchemes:
+    explorerPartner:
+      type: http
+      scheme: basic
+      description: The partner server sends its registered client ID and active secret over TLS. This includes development test secrets.
+    explorerWeb:
+      type: apiKey
+      in: header
+      name: X-Musecat-Forward-Secret
+      description: Musecat Web only. Also requires authenticated client IP forwarding, the Explorer marker and Full enforcement.
     botKeyAuth:
       type: http
       scheme: bearer
@@ -46,6 +65,22 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    ProfileRecordsUser:
+      name: user
+      in: query
+      required: true
+      description: Exactly one Musecat user ID. A username or external provider identifier is not accepted.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{15}$'}
+    DeveloperAppID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[a-z0-9]{15}$'}
+    DeveloperAppPage:
+      name: page
+      in: query
+      description: One-based page of up to 25 apps, most recently updated first.
+      schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
     LimitQuery:
       name: limit
       in: query
@@ -71,7 +106,119 @@ components:
       description: Target username.
       schema:
         type: string
+  responses:
+    ConnectionOK:
+      description: Applied. Reload GET /user/connections for the current revision and record status.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [ok]
+            properties:
+              ok: {type: boolean, const: true}
+    ConnectionInvalid:
+      description: Invalid or expired request. Use only the documented parameters and JSON fields.
+    ConnectionSession:
+      description: A current Musecat user session is required.
+    ConnectionForbidden:
+      description: Account restrictions prevent this operation.
+    ConnectionMissing:
+      description: Route disabled or profile, connection, service, record or requested detail unavailable to this viewer.
+    ConnectionConflict:
+      description: Stale revision, conflicting identity or concurrent change. Reload before acting again.
+      content:
+        application/json:
+          schema: {type: object, required: [error], properties: {error: {const: connection_conflict}}}
+    ConnectionLimited:
+      description: Request limit, concurrent fetch or provider backoff. A connection-level refusal returns rate_limited. Check the owner view for a retry time.
+    ConnectionCheckFailed:
+      description: Unable to confirm the current account restrictions.
+    ConnectionProviderFailure:
+      description: Account verification failed or the provider returned an error (provider_unavailable). Reload the owner view. Revoked authorization can remove the link.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ConnectionUnavailable:
+      description: Provider or connection data unavailable for this user or deployment.
+      content:
+        application/json:
+          schema: {type: object, required: [error], properties: {error: {const: service_unavailable}}}
   schemas:
+    ExplorerHandle:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+    ExplorerLaunch:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri, state, code_challenge, code_challenge_method]
+      properties:
+        redirect_uri: {type: string, format: uri, description: The exact callback URL registered for the active configuration.}
+        state: {type: string, pattern: '^[A-Za-z0-9._~-]{22,128}$', description: Random value generated and verified by the partner.}
+        code_challenge: {$ref: '#/components/schemas/ExplorerHandle'}
+        code_challenge_method: {type: string, const: S256}
+    ExplorerLaunchResponse:
+      type: object
+      additionalProperties: false
+      required: [request, expires_in]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        expires_in: {type: integer, const: 600}
+    ExplorerRedemption:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri, code, code_verifier]
+      properties:
+        redirect_uri: {type: string, format: uri, description: Must match the registered callback URL used at launch.}
+        code: {$ref: '#/components/schemas/ExplorerHandle'}
+        code_verifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$'}
+    ExplorerVenue:
+      type: object
+      additionalProperties: false
+      required: [id, name, url]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        url: {type: string, format: uri}
+    ExplorerBrowser:
+      type: object
+      additionalProperties: false
+      required: [request, session]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        session: {$ref: '#/components/schemas/ExplorerHandle'}
+    ExplorerBound:
+      type: object
+      additionalProperties: false
+      required: [request]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+    ExplorerContext:
+      type: object
+      additionalProperties: false
+      required: [name, host, development]
+      properties:
+        name: {type: string}
+        host: {type: string}
+        development: {type: boolean}
+    ExplorerDecision:
+      type: object
+      additionalProperties: false
+      required: [request, session]
+      properties:
+        request: {$ref: '#/components/schemas/ExplorerHandle'}
+        session: {$ref: '#/components/schemas/ExplorerHandle'}
+        arcade: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+        cancel: {type: boolean, const: true}
+      oneOf:
+        - required: [arcade]
+        - required: [cancel]
+    ExplorerReturn:
+      type: object
+      additionalProperties: false
+      required: [redirect_uri]
+      properties:
+        redirect_uri: {type: string, format: uri, description: Registered callback with state and a one-time code or access_denied.}
     NativeCredentials:
       type: object
       required: [access_token, refresh_token, expires_in, user_id]
@@ -3881,6 +4028,695 @@ components:
     InquiryBotNode: {"type":"object","properties":{"id":{"type":"string","maxLength":64},"text":{"type":"string","maxLength":2000},"choices":{"type":"array","maxItems":6,"items":{"$ref":"#/components/schemas/InquiryBotChoice"}}},"required":["id","text","choices"]}
     InquiryBotConfig: {"type":"object","properties":{"enabled":{"type":"boolean"},"start":{"type":"string"},"nodes":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/InquiryBotNode"}}},"required":["enabled","start","nodes"]}
     InquiryBotPreview: {"type": "object", "required": ["text", "choices", "revision", "createdAt"], "properties": {"text": {"type": "string"}, "choices": {"type": "array", "items": {"$ref": "#/components/schemas/InquiryBotChoice"}}, "revision": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}}}
+    ConnectionKey:
+      type: string
+      pattern: '^[a-z][a-z0-9_-]{0,63}$'
+    ConnectionId:
+      type: string
+      pattern: '^[a-z0-9]{15}$'
+      description: Musecat connection ID from the owner's list.
+    ConnectionVersion:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: Opaque current revision from GET /user/connections. Re-read after changes.
+    ConnectionSelector:
+      type: string
+      pattern: '^(player|recent_plays|(fields|sections)\.[a-z][a-z0-9_-]{0,63})$'
+      description: One complete player block, recent plays list, named field or named section.
+    ConnectionStart:
+      type: object
+      additionalProperties: false
+      required: [provider, services]
+      properties:
+        provider: {$ref: '#/components/schemas/ConnectionKey'}
+        services:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ConnectionKey'}
+          description: IDs listed by the selected provider. Use an empty array to link identity only.
+        history:
+          type: boolean
+          default: false
+          description: Start a private snapshot import after separate history consent. Only valid for maishift with the maimai service.
+        publish_current:
+          type: boolean
+          default: false
+          description: >-
+            Optional one-time opt-in at the first non-development maishift link.
+            On a verified, upstream-public first sync, publish the available
+            maimai summary metrics and Best 15/35 sections. History always stays
+            private. A failed or private initial sync cannot opt in on retry.
+      if:
+        anyOf:
+          - {required: [history], properties: {history: {const: true}}}
+          - {required: [publish_current], properties: {publish_current: {const: true}}}
+      then:
+        properties:
+          provider: {const: maishift}
+          services: {const: [maimai]}
+    ConnectionAuthorization:
+      type: object
+      additionalProperties: false
+      required: [authorization_url, expires_at]
+      properties:
+        authorization_url: {type: string, format: uri, description: Sensitive single-use authorization URL with S256 PKCE challenge and state.}
+        expires_at: {type: string, format: date-time}
+    ConnectionComplete:
+      type: object
+      additionalProperties: false
+      required: [provider, state]
+      oneOf:
+        - required: [code]
+        - required: [error]
+      properties:
+        provider: {$ref: '#/components/schemas/ConnectionKey'}
+        state: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        code: {type: string, minLength: 1, maxLength: 4096, description: At most 4096 bytes.}
+        error: {type: string, minLength: 1, maxLength: 256, description: At most 256 bytes. Consumes the matching attempt and returns 400.}
+        iss: {type: string, format: uri, description: Exact configured issuer when provided. Required if require_issuer is enabled.}
+    ConnectionTarget:
+      type: object
+      additionalProperties: false
+      required: [id, version]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionId'}
+        version: {$ref: '#/components/schemas/ConnectionVersion'}
+    ConnectionRefresh:
+      type: object
+      additionalProperties: false
+      required: [id, version, service]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionId'}
+        version: {$ref: '#/components/schemas/ConnectionVersion'}
+        service: {$ref: '#/components/schemas/ConnectionKey'}
+    ConnectionVisibility:
+      type: object
+      additionalProperties: false
+      required: [id, version, service, visibility, fields]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionId'}
+        version: {$ref: '#/components/schemas/ConnectionVersion'}
+        service: {$ref: '#/components/schemas/ConnectionKey'}
+        visibility: {type: string, enum: [private, public]}
+        fields:
+          type: array
+          maxItems: 30
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ConnectionSelector'}
+      if: {properties: {visibility: {const: public}}}
+      then: {properties: {fields: {minItems: 1}}}
+      else: {properties: {fields: {maxItems: 0}}}
+    ConnectionLabel:
+      type: object
+      additionalProperties: false
+      required: [en]
+      properties:
+        en: {type: string}
+        ko: {type: string}
+        ja: {type: string}
+    ConnectionProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name, development, records, services]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionKey'}
+        name: {type: string}
+        attribution: {$ref: '#/components/schemas/ConnectionLabel'}
+        development: {type: boolean, description: Only explicitly allowed users. Publication disabled.}
+        records: {type: boolean, description: This provider supports a records transport.}
+        services:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, scopes]
+            properties:
+              id: {$ref: '#/components/schemas/ConnectionKey'}
+              name: {type: string}
+              scopes: {type: array, maxItems: 64, items: {type: string}, description: Additional external scopes requested for this service.}
+    ConnectionMetric:
+      type: [string, number, 'null']
+      minimum: -9007199254740991
+      maximum: 9007199254740991
+      description: Value must match the declared type. Null is unknown. Percent uses displayed units and may exceed 100.
+    ConnectionColumn:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: {$ref: '#/components/schemas/ConnectionKey'}
+        label: {$ref: '#/components/schemas/ConnectionLabel'}
+        type: {type: string, enum: [integer, decimal, string, percent, datetime, date, rank]}
+    ConnectionField:
+      type: object
+      allOf: [{$ref: '#/components/schemas/ConnectionColumn'}]
+      unevaluatedProperties: false
+      required: [value]
+      properties:
+        value: {$ref: '#/components/schemas/ConnectionMetric'}
+        precision: {type: integer, minimum: 0, maximum: 6}
+    ConnectionFields:
+      type: array
+      maxItems: 24
+      items: {$ref: '#/components/schemas/ConnectionField'}
+    ConnectionTable:
+      type: object
+      required: [key, label, columns, rows]
+      properties:
+        key: {$ref: '#/components/schemas/ConnectionKey'}
+        label: {$ref: '#/components/schemas/ConnectionLabel'}
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ConnectionColumn'
+            unevaluatedProperties: false
+        rows:
+          type: array
+          maxItems: 50
+          description: Each row has one value per column in column order.
+          items: {type: array, minItems: 1, maxItems: 8, items: {$ref: '#/components/schemas/ConnectionMetric'}}
+        total: {type: integer, minimum: 0, maximum: 9007199254740991}
+    ConnectionPlay:
+      type: object
+      required: [played_at, song, chart, fields]
+      properties:
+        played_at: {type: string, format: date-time}
+        song:
+          type: object
+          required: [title]
+          properties:
+            title: {type: string}
+            artist: {type: string}
+        chart:
+          type: object
+          required: [difficulty]
+          properties:
+            difficulty: {type: string}
+            level: {type: string}
+            mode: {type: string}
+        fields: {type: array, maxItems: 16, items: {$ref: '#/components/schemas/ConnectionField'}}
+    ConnectionCard:
+      type: object
+      description: Common fields in the Musecat projection. The verified provider subject is never returned.
+      required: [spec, service, updated_at, fields]
+      properties:
+        spec: {type: string, const: musecat-records/v1}
+        service: {$ref: '#/components/schemas/ConnectionKey'}
+        game_schema: {type: string, pattern: '^musecat-game/[a-z][a-z0-9_-]{0,63}/v1$'}
+        updated_at: {type: string, format: date-time}
+        player:
+          type: object
+          additionalProperties: false
+          properties:
+            name: {type: string}
+            title: {type: string}
+            level: {type: integer, minimum: 0, maximum: 1000000}
+            team: {type: string}
+        fields: {$ref: '#/components/schemas/ConnectionFields'}
+    ConnectionOwnerCard:
+      type: object
+      allOf: [{$ref: '#/components/schemas/ConnectionCard'}]
+      unevaluatedProperties: false
+      required: [visibility, source, sections]
+      properties:
+        visibility: {type: string, enum: [private, public], description: Upstream permission. Independent of the Musecat publication setting.}
+        source:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: {type: string}
+            url: {type: string, format: uri}
+        sections:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/ConnectionTable'
+            properties:
+              more_url: {type: string, format: uri}
+            unevaluatedProperties: false
+        recent_plays:
+          type: object
+          additionalProperties: false
+          required: [plays]
+          properties:
+            total: {type: integer, minimum: 0, maximum: 9007199254740991}
+            more_url: {type: string, format: uri}
+            plays:
+              type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/ConnectionPlay'
+                unevaluatedProperties: false
+                properties:
+                  id: {type: string}
+                  song:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      id: {type: string}
+                      title: {type: string}
+                      artist: {type: string}
+                      image_url: {type: string, format: uri}
+                  chart:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      id: {type: string}
+                      difficulty: {type: string}
+                      level: {type: string}
+                      mode: {type: string}
+        selection:
+          type: array
+          maxItems: 64
+          description: Upstream omissions. Never use missing metrics as zero.
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, status]
+            properties:
+              key: {type: string, pattern: '^(player|recent_plays|(fields|sections)(\.[a-z][a-z0-9_-]{0,63})?)$'}
+              status: {type: string, enum: [denied, no_data, unsupported]}
+    ConnectionPublicCard:
+      type: object
+      description: Selected data only. Excludes provider links, external play/song/chart IDs and omission reasons.
+      allOf: [{$ref: '#/components/schemas/ConnectionCard'}]
+      unevaluatedProperties: false
+      required: [visibility, source, sections]
+      properties:
+        visibility: {type: string, const: public}
+        source:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: {type: string, description: Configured provider display name.}
+        sections:
+          type: array
+          maxItems: 4
+          items: {$ref: '#/components/schemas/ConnectionTable', unevaluatedProperties: false}
+        recent_plays:
+          type: object
+          additionalProperties: false
+          required: [plays]
+          properties:
+            total: {type: integer, minimum: 0, maximum: 9007199254740991}
+            plays:
+              type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/ConnectionPlay'
+                unevaluatedProperties: false
+                properties:
+                  song: {type: object, additionalProperties: false, properties: {title: {type: string}, artist: {type: string}}}
+                  chart: {type: object, additionalProperties: false, properties: {difficulty: {type: string}, level: {type: string}, mode: {type: string}}}
+    ConnectionRecordView:
+      type: object
+      additionalProperties: false
+      required: [status, fetched_at, updated_at, payload]
+      properties:
+        status: {type: string, enum: [ok, private, unsupported, unavailable]}
+        fetched_at: {type: [string, 'null'], format: date-time, description: Last fetch attempt. Null before the first attempt.}
+        updated_at: {type: [string, 'null'], format: date-time}
+        retry_at: {type: string, format: date-time, description: Future retry time if the provider limited a refresh.}
+        error: {type: string, enum: [rate_limited, fetch_failed, stale]}
+        payload:
+          oneOf: [{$ref: '#/components/schemas/ConnectionOwnerCard'}, {type: 'null'}]
+      if: {properties: {status: {const: ok}}}
+      then: {properties: {payload: {type: object}, updated_at: {type: string}, fetched_at: {type: string}}}
+      else: {properties: {payload: {type: 'null'}, updated_at: {type: 'null'}}}
+    ProfileConnection:
+      type: object
+      additionalProperties: false
+      required: [id, provider, version, scopes, services, created, updated]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionId'}
+        provider: {$ref: '#/components/schemas/ConnectionKey'}
+        version: {$ref: '#/components/schemas/ConnectionVersion'}
+        created: {type: string, format: date-time}
+        updated: {type: string, format: date-time}
+        scopes: {type: array, items: {type: string}, description: External scopes for this grant.}
+        services:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [service, visibility, fields, record]
+            properties:
+              service: {$ref: '#/components/schemas/ConnectionKey'}
+              visibility: {type: string, enum: [private, public], description: Musecat publication consent.}
+              fields: {type: array, maxItems: 30, uniqueItems: true, items: {$ref: '#/components/schemas/ConnectionSelector'}}
+              record: {$ref: '#/components/schemas/ConnectionRecordView'}
+    ProfileConnections:
+      type: object
+      additionalProperties: false
+      required: [providers, connections]
+      properties:
+        providers: {type: array, maxItems: 16, items: {$ref: '#/components/schemas/ConnectionProvider'}}
+        connections: {type: array, items: {$ref: '#/components/schemas/ProfileConnection'}}
+    ProfilePublicRecords:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [provider, provider_name, service, service_name, fetched_at, updated_at, payload]
+            properties:
+              provider: {$ref: '#/components/schemas/ConnectionKey'}
+              provider_name: {type: string}
+              attribution: {$ref: '#/components/schemas/ConnectionLabel'}
+              service: {$ref: '#/components/schemas/ConnectionKey'}
+              service_name: {type: string}
+              fetched_at: {type: string, format: date-time}
+              updated_at: {type: string, format: date-time}
+              payload: {$ref: '#/components/schemas/ConnectionPublicCard'}
+    MaishiftId:
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+    MaishiftCommand:
+      type: object
+      additionalProperties: false
+      required: [id, action]
+      properties:
+        id: {$ref: '#/components/schemas/ConnectionId'}
+        action: {type: string, enum: [view, frame, chart, more, retry, resume, stop]}
+        chartId: {$ref: '#/components/schemas/MaishiftId'}
+        snapshotId: {$ref: '#/components/schemas/MaishiftId'}
+      oneOf:
+        - properties: {action: {const: frame}}
+          required: [snapshotId]
+          not: {required: [chartId]}
+        - properties: {action: {const: chart}}
+          required: [chartId]
+          not: {required: [snapshotId]}
+        - properties: {action: {enum: [view, more, retry, resume, stop]}}
+          not: {anyOf: [{required: [chartId]}, {required: [snapshotId]}]}
+    MaishiftDifficulty:
+      type: string
+      enum: [BASIC, ADVANCED, EXPERT, MASTER, RE_MASTER]
+    MaishiftChartInfo:
+      type: object
+      additionalProperties: false
+      required: [songId, charts]
+      properties:
+        songId: {type: integer, minimum: 0, maximum: 9007199254740991}
+        artist: {type: string}
+        versionName: {type: string}
+        jacketUrl: {type: string, format: uri, description: Optional allowlisted SEGA image. Do not prefetch or proxy it.}
+        charts:
+          description: Difficulties for the same song. A chart's presence here discloses no player score.
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [chartId, difficulty, level, internalLevel, estimated]
+            properties:
+              chartId: {$ref: '#/components/schemas/MaishiftId'}
+              difficulty: {$ref: '#/components/schemas/MaishiftDifficulty'}
+              level: {type: string}
+              internalLevel: {type: integer, minimum: 0, description: Chart constant in tenths.}
+              estimated: {type: boolean}
+    MaishiftResult:
+      type: object
+      required: [achievement, dxScore, dxScoreMax, combo, sync, rating, internalLevel, ratingAccurate]
+      properties:
+        achievement: {type: integer, minimum: 0, maximum: 1010000, description: 'Divide by 10000 for percent. 1007840 means 100.7840%.'}
+        dxScore: {type: integer, minimum: 0, description: No greater than dxScoreMax.}
+        dxScoreMax: {type: integer, minimum: 0}
+        combo: {type: string, enum: [PLAYED, FULL_COMBO, FULL_COMBO_PLUS, ALL_PERFECT, ALL_PERFECT_PLUS]}
+        sync: {type: string, enum: [PLAYED, SYNC_PLAY, FULL_SYNC, FULL_SYNC_PLUS, FULL_SYNC_DX, FULL_SYNC_DX_PLUS]}
+        rating: {type: integer, minimum: 0}
+        internalLevel: {type: integer, minimum: 0, description: Chart constant in tenths.}
+        ratingAccurate: {type: boolean, description: False marks an estimated rating.}
+    MaishiftScore:
+      type: object
+      allOf: [{$ref: '#/components/schemas/MaishiftResult'}]
+      unevaluatedProperties: false
+      required: [chartId, title, type, difficulty, level]
+      properties:
+        chartId: {$ref: '#/components/schemas/MaishiftId'}
+        title: {type: string}
+        type: {type: string, enum: [DX, STANDARD]}
+        difficulty: {$ref: '#/components/schemas/MaishiftDifficulty'}
+        level: {type: string}
+        info: {$ref: '#/components/schemas/MaishiftChartInfo'}
+    MaishiftFrame:
+      type: object
+      additionalProperties: false
+      required: [syncedAt, version, records, best]
+      properties:
+        syncedAt: {type: string, format: date-time, description: Snapshot sync time. No play time is inferred.}
+        version: {type: integer, minimum: 0, description: Game version at sync.}
+        records: {type: array, maxItems: 20000, items: {$ref: '#/components/schemas/MaishiftScore'}}
+        best:
+          type: object
+          description: Chart IDs in provider order. Do not refill empty slots from the other list.
+          additionalProperties: false
+          required: [new, old]
+          properties:
+            new: {type: array, maxItems: 15, uniqueItems: true, items: {$ref: '#/components/schemas/MaishiftId'}}
+            old: {type: array, maxItems: 35, uniqueItems: true, items: {$ref: '#/components/schemas/MaishiftId'}}
+    MaishiftSnapshot:
+      type: object
+      additionalProperties: false
+      required: [id, syncedAt, rating, version, ready]
+      properties:
+        id: {$ref: '#/components/schemas/MaishiftId'}
+        syncedAt: {type: string, format: date-time}
+        rating: {type: integer, minimum: 0}
+        version: {type: [integer, 'null'], minimum: 0}
+        ready: {type: boolean, description: The full frame is available locally.}
+    MaishiftOwnerView:
+      type: object
+      additionalProperties: false
+      required: [region, fields, latest, snapshots, history, hasMore, running]
+      properties:
+        region: {type: string, enum: [intl, jp, na]}
+        ownerProfile:
+          type: object
+          additionalProperties: false
+          description: Owner-only in-game profile from the latest authorized sync. Never published or included with historical frames.
+          properties:
+            name: {type: string, maxLength: 64}
+            title: {type: string, maxLength: 128}
+            tier: {type: string, enum: [NORMAL, BRONZE, SILVER, GOLD, RAINBOW]}
+            regions: {type: array, maxItems: 3, uniqueItems: true, items: {type: string, enum: [intl, jp, na]}}
+        fields: {$ref: '#/components/schemas/ConnectionFields'}
+        latest: {$ref: '#/components/schemas/MaishiftFrame'}
+        snapshots: {type: array, description: Owner-only history index ordered newest first., items: {$ref: '#/components/schemas/MaishiftSnapshot'}}
+        history: {type: boolean, description: This authorization includes history.}
+        hasMore: {type: boolean, description: An older index page is available.}
+        running: {type: boolean, description: Background history import enabled and unfinished.}
+        retryAt: {type: string, format: date-time}
+        problem: {type: string, enum: [rate_limited, unavailable]}
+    MaishiftPublicView:
+      type: object
+      additionalProperties: false
+      required: [region, fields, latest, snapshots, history, hasMore, running]
+      properties:
+        region: {type: string, enum: ['', intl, jp, na], description: Empty unless fields.region was explicitly selected.}
+        fields: {$ref: '#/components/schemas/ConnectionFields', description: Selected summary metrics only.}
+        latest:
+          $ref: '#/components/schemas/MaishiftFrame'
+          description: Only records in selected Best sections. Unselected lists and their records are empty.
+          properties:
+            records: {maxItems: 50}
+        snapshots: {type: array, maxItems: 0}
+        history: {type: boolean, const: false}
+        hasMore: {type: boolean, const: false}
+        running: {type: boolean, const: false}
+    MaishiftDistribution:
+      type: object
+      additionalProperties: false
+      required: [computedAt, bands]
+      properties:
+        computedAt: {type: string, format: date-time}
+        bands:
+          type: array
+          maxItems: 14
+          description: Coarse rating bands. Never reconstruct suppressed or residual counts.
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, players, suppressed, counts]
+            properties:
+              from: {type: integer, minimum: 13000, maximum: 16750}
+              to: {type: integer, minimum: 13500, maximum: 17000}
+              suppressed: {type: boolean}
+              players: {type: [integer, 'null'], minimum: 5}
+              counts:
+                type: [object, 'null']
+                description: Exact buckets. Score buckets can sum to fewer than players. Combo buckets are not cumulative.
+                required: [LT_94, AAA, S, S_PLUS, SS, SS_PLUS, SSS, SSS_PLUS_WITHOUT_AP, ALL_PERFECT_PLUS, FULL_COMBO, FULL_COMBO_PLUS, ALL_PERFECT]
+                maxProperties: 12
+                additionalProperties: {type: integer, minimum: 0}
+            if: {properties: {suppressed: {const: true}}}
+            then: {properties: {players: {type: 'null'}, counts: {type: 'null'}}}
+            else: {properties: {players: {type: integer}, counts: {type: object}}}
+    MaishiftOwnerChart:
+      type: object
+      additionalProperties: false
+      required: [points]
+      properties:
+        points:
+          type: array
+          description: Saved syncs for this chart in chronological order. Empty without a history grant or matching frames.
+          items:
+            $ref: '#/components/schemas/MaishiftResult'
+            unevaluatedProperties: false
+            required: [syncedAt]
+            properties:
+              syncedAt: {type: string, format: date-time}
+        distribution: {$ref: '#/components/schemas/MaishiftDistribution'}
+    MaishiftPublicChart:
+      type: object
+      additionalProperties: false
+      required: [points]
+      properties:
+        points: {type: array, maxItems: 0}
+        distribution: {$ref: '#/components/schemas/MaishiftDistribution', description: Only returned on a cache hit.}
+    MaishiftReply:
+      oneOf:
+        - {$ref: '#/components/schemas/MaishiftOwnerView'}
+        - {$ref: '#/components/schemas/MaishiftFrame'}
+        - {$ref: '#/components/schemas/MaishiftOwnerChart'}
+        - type: object
+          additionalProperties: false
+          required: [stopped]
+          properties:
+            stopped: {type: boolean, const: true}
+    DeveloperAppForm:
+      type: object
+      additionalProperties: false
+      required: [name, description, contact_email, redirect_uris, policy_uri, scopes, development, explorer_pick]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, description: Up to 128 UTF-8 bytes.}
+        description: {type: string, minLength: 1, maxLength: 500, description: Up to 1024 UTF-8 bytes.}
+        contact_email: {type: string, format: email, maxLength: 254}
+        redirect_uris:
+          type: array
+          description: Exact HTTPS callbacks without queries or fragments. Development clients may also use HTTP or HTTPS on localhost, 127.0.0.1 or [::1].
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: {type: string, format: uri, maxLength: 2048}
+        policy_uri: {type: string, maxLength: 2048, description: HTTPS privacy policy URL. May be empty for development clients.}
+        scopes:
+          type: array
+          uniqueItems: true
+          description: OAuth requires openid. An empty list is allowed only with Explorer selection enabled.
+          items: {type: string, enum: [openid, profile, 'games:read', 'favorites:read', 'visits:read']}
+        development: {type: boolean, description: Limit grants and selection to the owner and designated testers.}
+        explorer_pick: {type: boolean, description: Enable one user-confirmed arcade selection per request. Grants no search or detail endpoint.}
+    DeveloperApp:
+      type: object
+      required: [id, client_id, version, status, form, approved_form, has_secret, pick_paused, tester_usernames, review_note, usage, events, is_owner, owner_username]
+      properties:
+        id: {type: string, pattern: '^[a-z0-9]{15}$'}
+        client_id: {type: string, pattern: '^mc_[a-z0-9]{15}$'}
+        version: {type: integer, minimum: 1}
+        status: {type: string, enum: [draft, submitted, approved, rejected, suspended]}
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+        approved_form:
+          description: Last approved configuration. Remains live during edits and re-review unless suspended. Null before first approval.
+          oneOf:
+            - {$ref: '#/components/schemas/DeveloperAppForm'}
+            - {type: 'null'}
+        has_secret: {type: boolean}
+        pick_paused: {type: boolean, description: Selection is paused independently of the approved OAuth grants.}
+        tester_usernames: {type: array, items: {type: string}, maxItems: 10}
+        review_note: {type: string, maxLength: 500}
+        owner_username: {type: string}
+        is_owner: {type: boolean}
+        events:
+          type: array
+          description: Latest 25 changes by descending version. Empty in lists.
+          maxItems: 25
+          items:
+            type: object
+            required: [version, kind, at, note]
+            properties:
+              version: {type: integer, minimum: 1}
+              kind: {type: string, enum: [created, updated, testers, submitted, approved, rejected, suspended, reinstated, pick_paused, pick_resumed, secret_generated]}
+              at: {type: string, format: date-time}
+              note: {type: string, maxLength: 500}
+        usage:
+          type: array
+          description: Per-client totals for 14 UTC days through today in ascending order. Empty in lists.
+          maxItems: 14
+          items:
+            type: object
+            required: [day, api, codes, refreshes, errors, explorer_requests, explorer_exchanges]
+            properties:
+              day: {type: string, format: date}
+              api: {type: integer, minimum: 0}
+              codes: {type: integer, minimum: 0}
+              refreshes: {type: integer, minimum: 0}
+              errors: {type: integer, minimum: 0}
+              explorer_requests: {type: integer, minimum: 0}
+              explorer_exchanges: {type: integer, minimum: 0}
+    DeveloperAppList:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: {type: array, maxItems: 25, items: {$ref: '#/components/schemas/DeveloperApp'}}
+        has_more: {type: boolean}
+    DeveloperAppDetail:
+      type: object
+      required: [app]
+      properties:
+        app: {$ref: '#/components/schemas/DeveloperApp'}
+    DeveloperAppSecret:
+      allOf:
+        - {$ref: '#/components/schemas/DeveloperAppDetail'}
+        - type: object
+          required: [secret]
+          properties:
+            secret: {type: string, description: Returned once for immediate server-side storage.}
+    DeveloperAppCreate:
+      type: object
+      additionalProperties: false
+      required: [form]
+      properties:
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+    DeveloperAppUpdate:
+      type: object
+      additionalProperties: false
+      required: [version, form]
+      properties:
+        version: {type: integer, minimum: 1}
+        form: {$ref: '#/components/schemas/DeveloperAppForm'}
+    DeveloperAppTesters:
+      type: object
+      additionalProperties: false
+      required: [version, usernames]
+      properties:
+        version: {type: integer, minimum: 1}
+        usernames: {type: array, uniqueItems: true, maxItems: 10, items: {type: string, minLength: 1, maxLength: 128}}
+    DeveloperAppVersion:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+    DeveloperAppReview:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        note: {type: string, maxLength: 500, description: Visible to the owner. Required for rejection and suspension.}
     DelegatedProfile:
       type: object
       required: [sub, musecat_level]
@@ -3893,6 +4729,90 @@ components:
         musecat_level: {type: integer}
         musecat_country: {type: string, description: "Primary profile country (ISO 3166-1 alpha-2), omitted when unset."}
 paths:
+  /developer/explorer.md:
+    get:
+      tags: [Explorer]
+      summary: Partner integration guide for hosted arcade browsing and selection
+      description: Available when the optional picker is enabled.
+      security: []
+      responses:
+        '200':
+          description: Markdown guide with launch and exchange examples.
+          content:
+            text/markdown:
+              schema: {type: string}
+  /explorer/requests:
+    post:
+      tags: [Explorer]
+      security: [{explorerPartner: []}]
+      summary: Create a one-time browser launch
+      description: Open the localized Musecat Explorer start page with the launch handle and optionally a supported game slug. Complete selection within ten minutes of creating the request.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerLaunch'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerLaunchResponse'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/exchange:
+    post:
+      tags: [Explorer]
+      security: [{explorerPartner: []}]
+      summary: Redeem a one-time selection code
+      description: Redeem within sixty seconds using the same confidential client, exact redirect URI and PKCE verifier. No account ID, location, OAuth tokens, other venues or search results are returned.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerRedemption'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerVenue'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/bind:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: []}]
+      summary: Bind a launch to the browser (Musecat Web only)
+      description: Replaces the launch handle atomically. The independent session secret must stay in an HttpOnly cookie.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBrowser'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBound'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/context:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: [], bearerAuth: []}, {explorerWeb: []}]
+      summary: Read app identity for a bound request (Musecat Web only)
+      description: An authenticated preview binds the request to the eligible user. This endpoint never returns a venue.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerBrowser'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerContext'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
+  /explorer/decision:
+    post:
+      tags: [Explorer]
+      security: [{explorerWeb: [], bearerAuth: []}, {explorerWeb: []}]
+      summary: Confirm or cancel a selection (Musecat Web only)
+      description: A selection requires an active user, a matching authenticated preview, a public open venue and a reservation in the Full exposure ledger. Anonymous users can cancel an unclaimed request.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerDecision'}}}
+      responses:
+        '200': {description: Private non-cacheable response., content: {application/json: {schema: {$ref: '#/components/schemas/ExplorerReturn'}}}}
+        '400': {description: Malformed or unavailable request.}
+        '401': {description: Musecat login required.}
+        '403': {description: Account cannot select.}
+        '429': {description: Rate or exposure limit reached.}
+        '503': {description: Required protection or service unavailable.}
   /community/post/view:
     put:
       summary: Lease the signed-in account's currently visible achievement detail
@@ -4116,6 +5036,7 @@ paths:
     get:
       tags: [Search]
       summary: /search
+      description: In authenticated Musecat Web Explorer mode only open public arcades are searched, the limit is capped at ten and each returned ID counts toward the summary budget. No delegated client can enable this mode.
       parameters:
         - name: q
           in: query
@@ -4175,7 +5096,8 @@ paths:
       description: |
         Returns only a public arcade (open or closed) and relation ids by default.
         Private arcades always return `404`; use authenticated `GET /arcade/draft` for a creator or admin/moderator draft read.
-        Only game-expanded responses (`expand=game` or `expand=all`) invoke the deployment game-detail quota; basic/location-only and relation-ID reads retain request-rate limits without consuming that quota.
+        Normal requests invoke the deployment game-detail quota for game-expanded responses (`expand=game` or `expand=all`).
+        Authenticated Musecat Web Explorer requests require the deployment read guard for every detail read, even with no expansion. Closed and private venues return 404.
         When `expand=game`, each `game.items[]` entry includes `version`, `series`, `updated`, and the editable game fields.
         Unauthenticated callers receive redacted sensitive data: `tag` is null, `location` and `updated` are empty strings, `price` retains only representative items with `hasHiddenPrices=true` and `accept=null`, and `expand=hour` returns only today's schedule for the arcade timezone.
       parameters:
@@ -4792,6 +5714,9 @@ paths:
         Guests and restricted accounts receive venue summaries without game_series or game fields.
         expand=true exposes game details only to active authenticated users.
         Guest campaign summaries are empty because they contain game version bundles.
+        Authenticated Musecat Web Explorer requests return open public summaries even when signed in.
+        They ignore expansion and closed-venue inclusion, suppress campaign and game data, and limit nearest venue IDs to the current counted page.
+        A page rejected by the summary policy is never returned.
         Deployment read policies may reject an entire expanded page with 429.
       parameters:
         - name: include_closed
@@ -5726,7 +6651,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Wearable badges (candidates), eligible picks, whether picks are automatic, the badges shown now, and the slot count. All earned badge types including hidden feats, lifetime milestones and season medals are eligible. Feats are manual picks only, even when automatic selection leaves empty slots. At most one supporter badge may be shown. Season supporter trophies require active perks through the end of the following season. Founding badges remain wearable after perks expire. Empty before launch.
+          description: Includes developerProgram indicating active membership even when badge display is closed. Wearable badges (candidates), eligible picks, whether picks are automatic, the badges shown now, and the slot count. All earned badge types including hidden feats, lifetime milestones and season medals are eligible. Feats are manual picks only, even when automatic selection leaves empty slots. At most one supporter badge may be shown. Season supporter trophies require active perks through the end of the following season. Founding badges remain wearable after perks expire. Empty before launch.
     post:
       tags: [Support]
       summary: Choose the badges shown next to the nickname
@@ -11050,6 +11975,7 @@ paths:
         - botKeyAuth: []
       tags: [Search]
       summary: /search
+      description: In authenticated Musecat Web Explorer mode only open public arcades are searched, the limit is capped at ten and each returned ID counts toward the summary budget. No delegated client can enable this mode.
       parameters:
         - name: q
           in: query
@@ -12851,6 +13777,248 @@ paths:
 
 
 
+  /developer/apps:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: List my developer apps
+      description: Owner endpoints require current developer_program membership. Badge display preferences and staff permissions are independent.
+      parameters: [{$ref: '#/components/parameters/DeveloperAppPage'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppList'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Create a draft application (up to eight per owner)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppCreate'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Inspect my app and its aggregate usage
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+    put:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Save the next draft without changing the current approval
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppUpdate'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/testers:
+    put:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Replace the development tester list using current usernames
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppTesters'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/submit:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Submit a draft or rejected application for review
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppVersion'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /developer/apps/{id}/secret:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Issue or rotate a test or approved client secret
+      description: |
+        Before first approval, only a development app in draft or submitted status can issue a test secret.
+        Only the owner and up to ten registered testers can authorize or confirm a selection.
+        Submitting the unchanged draft keeps the test secret valid. Editing the form, a review decision,
+        suspension or loss of developer membership invalidates it.
+        After first approval, issue a new secret for the approved configuration. That configuration
+        stays active while edits are pending or rejected, unless suspended. Production requires staff
+        approval. Switching between development and production requires a new secret after approval.
+        Store the secret immediately on the partner server. The plaintext appears only in this response.
+        Rotation invalidates the previous secret, pending selections and OAuth grants.
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppVersion'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppSecret'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: List all developer apps as staff
+      parameters: [{$ref: '#/components/parameters/DeveloperAppPage'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppList'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}:
+    get:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Inspect an application as staff
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/approve:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Approve the submitted configuration (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/reject:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Reject the submission with a reason (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/suspend:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Suspend all access with a reason (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/pause-pick:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Pause selection with a reason while preserving OAuth (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/resume-pick:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Resume selection without reviving old codes (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
+  /moderation/developer/apps/{id}/reinstate:
+    post:
+      tags: [Developer console]
+      security: [{bearerAuth: []}]
+      summary: Restore the pre-suspension state (staff except the owner)
+      parameters: [{$ref: '#/components/parameters/DeveloperAppID'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppReview'}}}
+      responses:
+        '200': {description: Private application data, content: {application/json: {schema: {$ref: '#/components/schemas/DeveloperAppDetail'}}}}
+        '400': {description: Invalid request.}
+        '401': {description: Sign in with a Musecat account.}
+        '403': {description: Account or role cannot perform this operation.}
+        '404': {description: Application not found or inaccessible.}
+        '409': {description: Stale version or disallowed transition or application limit.}
+        '503': {description: Registration service or required OAuth configuration unavailable.}
   /developer/sign-in-with-musecat.md:
     get:
       tags: [OAuth delegation]
@@ -13079,7 +14247,7 @@ paths:
                   publication:
                     type: string
                     enum: [development, production]
-                    description: Development applications are limited to the owner and designated testers. Static executable registrations default to production.
+                    description: A console development app is limited to the owner and up to ten testers, including when using a test secret before first review. Static registrations default to production. A static development client allows only explicitly configured accounts.
                   expires_at:
                     type: string
                     format: date-time
@@ -13403,6 +14571,211 @@ paths:
                   type: string
       security:
       - oauthClientBasic: []
+  /user/connections:
+    get:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: List eligible providers and my connected accounts
+      description: No query parameters. Includes private previews and service-level publication settings. When a provider becomes unavailable the owner can still disconnect using the returned ID and revision. Scopes and services may be empty.
+      responses:
+        '200':
+          description: Owner view without credentials or external subjects.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProfileConnections'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionCheckFailed'}
+  /user/connections/start:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Begin an external account connection
+      description: Create a five-minute S256 PKCE attempt bound to the current account, session, provider and configuration. Replaces an earlier attempt for this user and issuer. Only the server chooses scopes and callback URLs. Explicit publish_current consent is bound to this attempt. An existing link for the same issuer returns 409 when this option is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionStart'}
+      responses:
+        '200':
+          description: Redirect the same browser to authorization_url. Do not log the URL.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionAuthorization'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionCheckFailed'}
+        '503': {$ref: '#/components/responses/ConnectionUnavailable'}
+  /user/connections/complete:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Complete or decline an external connection
+      description: Musecat callback server only. Pass exactly one of code and error. A claimed exchange is single-use even on network failure. Successful reauthorization replaces all service grants, clears cached records and history and resets publication to private. The callback cannot add publication consent. On a new link, success confirms the exchange even if the optional initial publication failed. Read the owner list for the current visibility and version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionComplete'}
+      responses:
+        '200': {$ref: '#/components/responses/ConnectionOK'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionProviderFailure'}
+        '503': {$ref: '#/components/responses/ConnectionUnavailable'}
+  /user/connections/refresh:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Refresh one authorized game's card
+      description: Use the current revision. Wait at least 60 seconds between fetches of a service and respect retry_at. Provider-private and unsupported results can return 200 with a new status in the owner list. Failures may also change the revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionRefresh'}
+      responses:
+        '200': {$ref: '#/components/responses/ConnectionOK'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionProviderFailure'}
+        '503': {$ref: '#/components/responses/ConnectionUnavailable'}
+  /user/connections/visibility:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Choose which parts of a game card to publish
+      description: Supply the complete selection. Public requires a fresh upstream-public card, one or more available selectors and a non-development provider. Private requires an empty fields array. Public access never includes synchronization history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionVisibility'}
+      responses:
+        '200': {$ref: '#/components/responses/ConnectionOK'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionCheckFailed'}
+  /user/connections/disconnect:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Remove my external account connection
+      description: Cancel pending attempts and delete local grants, card data and saved history. Works even when the provider has been removed from the active list. Remote revocation is best effort.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionTarget'}
+      responses:
+        '200': {$ref: '#/components/responses/ConnectionOK'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionCheckFailed'}
+  /user/connections/maishift:
+    post:
+      tags: [Profile connections]
+      security: [{bearerAuth: []}]
+      summary: Read my maishift details or manage history import
+      description: |
+        Use the maishift connection ID. No version, player handle, provider URL or cursor is accepted.
+        view returns the owner view. chart takes chartId for a current record or a known difficulty of that song and returns chart detail.
+        With the history grant, frame takes a listed snapshotId and returns a saved or newly fetched frame.
+        more loads the next index page while paused. retry retries failed work or reloads the head while paused.
+        resume enables background import of unfinished data. stop pauses it without deleting saved frames.
+        Controls return the updated view. If the source is unavailable after stopping, the reply may contain only stopped=true.
+        Other actions need a fresh card. Inspect problem and retryAt even after a 200 response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MaishiftCommand'}
+      responses:
+        '200':
+          description: Owner view, single frame, chart detail or stop acknowledgement, according to action.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MaishiftReply'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '401': {$ref: '#/components/responses/ConnectionSession'}
+        '403': {$ref: '#/components/responses/ConnectionForbidden'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {description: Request body exceeds 16 KiB.}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '502': {$ref: '#/components/responses/ConnectionProviderFailure'}
+        '503': {$ref: '#/components/responses/ConnectionUnavailable'}
+  /user/records:
+    get:
+      tags: [Profile connections]
+      security: [{}, {bearerAuth: []}]
+      summary: Read a profile's published game cards
+      description: Public projection even for the owner. Reads local data only. An active profile with no eligible cards returns an empty items list. An invalid supplied session or a block in either direction makes the profile unavailable.
+      parameters:
+        - {$ref: '#/components/parameters/ProfileRecordsUser'}
+      responses:
+        '200':
+          description: Fresh cards limited to each game's explicit publication selection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProfilePublicRecords'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+  /user/records/maishift:
+    get:
+      tags: [Profile connections]
+      security: [{}, {bearerAuth: []}]
+      summary: Read a published maishift view or chart distribution
+      description: Without chart, return selected fields and published Best records only. With chart, return empty points and an optional cached distribution for an exposed chart or a known difficulty of the same song. No history, provider calls or arbitrary chart lookups. The same viewer restrictions apply as on GET /user/records.
+      parameters:
+        - {$ref: '#/components/parameters/ProfileRecordsUser'}
+        - name: chart
+          in: query
+          description: Optional single chart ID in canonical decimal notation without leading zeros or sign.
+          schema: {$ref: '#/components/schemas/MaishiftId'}
+      responses:
+        '200':
+          description: Published view or public chart detail.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/MaishiftPublicView'}
+                  - {$ref: '#/components/schemas/MaishiftPublicChart'}
+        '400': {$ref: '#/components/responses/ConnectionInvalid'}
+        '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '429': {$ref: '#/components/responses/ConnectionLimited'}
+        '503': {$ref: '#/components/responses/ConnectionUnavailable'}
   /user/authorizations:
     get:
       tags:

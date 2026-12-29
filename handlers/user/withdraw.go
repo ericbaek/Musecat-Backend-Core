@@ -9,7 +9,9 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/connections"
 	"github.com/ericbaek/musecat-backend-core/delegation"
+	"github.com/ericbaek/musecat-backend-core/developerapp/ownership"
 	"github.com/ericbaek/musecat-backend-core/service/access"
 	"github.com/ericbaek/musecat-backend-core/service/access/roles"
 	"github.com/ericbaek/musecat-backend-core/service/displayname"
@@ -153,6 +155,13 @@ func Withdraw(re *core.RequestEvent) error {
 
 		if err := delegation.DeleteUserData(txApp, userRec.Id); err != nil {
 			return fmt.Errorf("failed to revoke delegated apps: %w", err)
+		}
+
+		if err := connections.DeleteUserData(txApp, userRec.Id); err != nil {
+			return fmt.Errorf("failed to clear external accounts: %w", err)
+		}
+		if err := ownership.DeleteUserData(txApp, userRec.Id); err != nil {
+			return fmt.Errorf("failed to close developer apps: %w", err)
 		}
 
 		// Unlink all OAuth providers so the same external account can sign up again later.

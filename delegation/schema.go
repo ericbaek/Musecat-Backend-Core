@@ -9,6 +9,28 @@ import (
 	"reflect"
 )
 
+func registrationSchema() *core.Collection {
+	registration := core.NewBaseCollection(Registrations)
+	registration.Fields.Add(&core.TextField{Name: "client", Required: true, Max: 128}, &core.TextField{Name: "config_hash", Required: true, Hidden: true, Max: 64}, &core.TextField{Name: "epoch", Required: true, Hidden: true, Max: 64}, &core.BoolField{Name: "enabled"})
+	registration.AddIndex("idx_oauth_registration_client", true, "client", "")
+	return registration
+}
+
+// CheckClientStorage verifies the existing OAuth client ledgers without creating
+// missing dependencies or writing any registration data.
+func CheckClientStorage(app core.App) error {
+	for _, want := range []*core.Collection{registrationSchema(), usageSchema()} {
+		got, err := app.FindCollectionByNameOrId(want.Name)
+		if err != nil {
+			return err
+		}
+		if err := checkLockedCollection(got, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func EnsureSchema(app core.App) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		users, err := tx.FindCollectionByNameOrId("user")
@@ -18,16 +40,13 @@ func EnsureSchema(app core.App) error {
 		if !users.IsAuth() {
 			return fmt.Errorf("user must be an auth collection")
 		}
-		registration := core.NewBaseCollection(Registrations)
-		registration.Fields.Add(&core.TextField{Name: "client", Required: true, Max: 128}, &core.TextField{Name: "config_hash", Required: true, Hidden: true, Max: 64}, &core.TextField{Name: "epoch", Required: true, Hidden: true, Max: 64}, &core.BoolField{Name: "enabled"})
-		registration.AddIndex("idx_oauth_registration_client", true, "client", "")
-		if err := ensureCollection(tx, registration); err != nil {
+		if err := EnsureLockedCollection(tx, registrationSchema()); err != nil {
 			return err
 		}
 		grant := core.NewBaseCollection(Grants)
 		grant.Fields.Add(&core.RelationField{Name: "user", CollectionId: users.Id, Required: true, MaxSelect: 1, CascadeDelete: true}, &core.TextField{Name: "client", Required: true, Max: 128}, &core.TextField{Name: "subject", Required: true, Hidden: true, Max: 64}, &core.TextField{Name: "generation", Required: true, Hidden: true, Max: 64}, &core.TextField{Name: "config_hash", Required: true, Hidden: true, Max: 64}, &core.TextField{Name: "account_key", Required: true, Hidden: true, Max: 64}, &core.JSONField{Name: "scopes", MaxSize: 4096}, &core.BoolField{Name: "revoked"}, &core.AutodateField{Name: "created", OnCreate: true}, &core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
 		grant.AddIndex("idx_oauth_grant_owner", true, "user, client", "")
-		if err := ensureCollection(tx, grant); err != nil {
+		if err := EnsureLockedCollection(tx, grant); err != nil {
 			return err
 		}
 		grant, err = tx.FindCollectionByNameOrId(Grants)
@@ -39,7 +58,7 @@ func EnsureSchema(app core.App) error {
 		request.Fields.Add(&core.TextField{Name: "nonce", Hidden: true, Max: 512})
 		request.AddIndex("idx_oauth_request_handle", true, "handle_hash", "")
 		request.AddIndex("idx_oauth_request_expires", false, "expires", "")
-		if err := ensureCollection(tx, request); err != nil {
+		if err := EnsureLockedCollection(tx, request); err != nil {
 			return err
 		}
 		for _, name := range []string{Codes, Tokens} {
@@ -54,14 +73,16 @@ func EnsureSchema(app core.App) error {
 				c.AddIndex("idx_oauth_access_hash", true, "access_hash", "")
 				c.AddIndex("idx_oauth_refresh_hash", true, "refresh_hash", "")
 			}
-			if err := ensureCollection(tx, c); err != nil {
+			if err := EnsureLockedCollection(tx, c); err != nil {
 				return err
 			}
 		}
 		return EnsureUsageSchema(tx)
 	})
 }
-func ensureCollection(app core.App, want *core.Collection) error {
+
+// EnsureLockedCollection creates or verifies an API-only base collection.
+func EnsureLockedCollection(app core.App, want *core.Collection) error {
 	got, err := app.FindCollectionByNameOrId(want.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return app.Save(want)
@@ -69,6 +90,10 @@ func ensureCollection(app core.App, want *core.Collection) error {
 	if err != nil {
 		return err
 	}
+	return checkLockedCollection(got, want)
+}
+
+func checkLockedCollection(got, want *core.Collection) error {
 	if !got.IsBase() || got.System || got.ListRule != nil || got.ViewRule != nil || got.CreateRule != nil || got.UpdateRule != nil || got.DeleteRule != nil {
 		return fmt.Errorf("%s must be a locked base collection", want.Name)
 	}
