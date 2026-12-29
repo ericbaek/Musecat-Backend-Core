@@ -153,7 +153,7 @@ func client(re *core.RequestEvent, m *delegation.Manager) (string, error) {
 	if e != nil {
 		return "", &delegation.OAuthError{Code: "invalid_client", Status: 401}
 	}
-	return id, m.AuthenticateClient(id, secret)
+	return id, m.AuthenticateRequest(re.App, id, secret)
 }
 func RegisterRoutes(se *core.ServeEvent, m *delegation.Manager) {
 	se.Router.Bind(&hook.Handler[*core.RequestEvent]{Id: "oauthResponsePrivacy", Priority: apis.DefaultSecurityHeadersMiddlewarePriority + 1, Func: func(re *core.RequestEvent) error {

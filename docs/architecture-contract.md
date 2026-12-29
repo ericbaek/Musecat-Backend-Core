@@ -1702,37 +1702,33 @@ Admins may read another account's bot console through `GET /user/bot-keys?user=<
 
 Community post and comment uploads validate JPEG/PNG/WebP/GIF metadata before saving. Each photo is limited to 10 MiB and 64,000,000 pixels. Header-only dimension validation avoids allocating the decoded image; ordinary 48MP photos remain supported. The pixel bound complements optimized thumbnails and does not re-encode the original.
 
-## Reviewed developer apps
-
-`developerapp` owns the optional [developer console](developer-console.md).
-Management routes use active Musecat sessions and remain outside the public
-OAuth contract. Active `developer_program` members control their own drafts, testers and secrets.
-The award ledger is checked independently of nickname picks, even before public badge launch. Staff may review
-another owner's submissions, suspend an app and reinstate its prior status.
-Version checks, the approved snapshot, append-only event history and OAuth
-registration changes commit together. Only a committed configuration reaches
-the in-memory registry. Full applies the guarded forward migration independently
-of the runtime flags.
-
-The reviewed snapshot controls exact callbacks, audience and permissions.
-Selection is independent of OAuth scopes. Console apps cannot request arcade
-search or delegated detail. Development mode restricts both capabilities to
-the owner and assigned testers. Withdrawal deletes the owner's apps and
-dependent grants within the account transaction. Console usage contains only
-per-client daily counts.
-
 ## Hosted Explorer and developer console
 
-The optional [developer console](developer-console.md) manages server clients.
-Account-authenticated owners edit drafts and testers. A different eligible
-reviewer approves the configuration, pauses selection or suspends the app.
-The last approved snapshot controls access while an edit is under review.
-Version checks, events and capability invalidation are transactional. Issuing
-a replacement secret invalidates outstanding selections and OAuth grants.
-A selection-only pause invalidates launches and codes without affecting
-existing OAuth grants. Resuming cannot revive a previous selection.
-Static OAuth registrations retain their own scopes. Console registrations
-cannot request `arcade:read` or direct search access.
+`developerapp` owns the optional [developer console](developer-console.md).
+Management requires an active account and the `developer_program` award.
+Its grant, independent of the nickname badge selection, controls the owner's
+management access. This includes the period before public badges launch.
+An eligible staff member other than the owner reviews each application and
+may pause selection, suspend the app or reinstate its previous status.
+Revoking membership stops test access. Suspend an approved app separately.
+
+Until first approval, only a development app in draft or pending review may
+issue a test secret. Only its active owner and up to ten assigned active
+testers can complete the configured flows. Editing that draft, rejection,
+suspension or first approval retires the test credential and outstanding
+authorizations and selections. Submitting the unchanged draft does not.
+A first production configuration has no audience until approved. The last
+approved snapshot remains authoritative during later edits and reviews or
+rejection. Development access stays limited to the owner and named testers.
+
+Version checks, the approved snapshot, events and capability invalidation
+commit together before the registry changes. Secret rotation invalidates
+outstanding selections and OAuth grants. A selection-only pause invalidates
+launches and codes without affecting existing OAuth grants. Resuming cannot
+revive an old selection. Withdrawal deletes owned apps and dependent grants
+in the account transaction. Usage is limited to per-client daily counts.
+Static OAuth clients retain their own scopes. Console clients cannot request
+`arcade:read` or direct search access.
 
 [Explorer](explorer.md) is a first-party Web surface. A browser, partner key,
 bot or delegated token cannot assert its internal forwarding marker. A
@@ -1743,7 +1739,8 @@ country summary cannot leak off-page IDs. Each detail is subject to the
 same deployment read policy even without game expansion. Explorer never
 receives a crawler or sitemap exception.
 
-The optional picker requires an approved client and exact redirect URI.
+The optional picker requires an eligible client with selection enabled and
+an exact redirect URI.
 The server exchanges the launch handle for a browser-bound request. A
 logged-in user must have been admitted to the selected detail recently and
 explicitly confirm the selection. A cancellation may be anonymous. The

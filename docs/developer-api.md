@@ -2,7 +2,7 @@
 
 "Sign in with Musecat" (OpenID Connect) plus read-only access to data the user
 approves. The deployment owner configures static clients and may enable
-reviewed applications through the Musecat developer console.
+self-managed registrations through the Musecat developer console.
 The pilot grants read-only scopes.
 
 ## Scopes
@@ -24,15 +24,30 @@ The user approves or denies the whole request; there are no per-item checkboxes.
 
 ## Request a client
 
-If the deployment offers the developer console, submit a draft for staff review
-and generate the server secret after approval. Console applications require
-`openid` for OAuth and cannot request `arcade:read`. They can request
-[Explorer selection](explorer.md) as a separate capability where enabled.
+If the deployment offers the developer console, active
+developer program members can register exact callback URLs and choose the
+required capabilities. Console apps require `openid` for OAuth and cannot
+request `arcade:read`. [Explorer selection](explorer.md) is a separate
+capability and can be used without OAuth where enabled.
+
+**Development.** Before first approval, save a development draft and issue a
+test secret. Only the owner and up to ten named testers can authorize or
+confirm a selection. Each person signs in and consents separately. Submitting
+the unchanged draft keeps the test secret valid. Editing the form, a review
+decision, suspension or loss of developer membership invalidates it.
+
+**Production.** Register production callbacks and a privacy policy, disable
+development mode and submit for independent staff review. Production access
+requires approval. Issue a new secret after first approval and whenever an
+approved change switches between development and production. An approved
+development app still limits access to its owner and testers. Keep secrets
+on the partner server. Rotation invalidates the previous secret, pending
+selections and OAuth grants.
 
 For static registration, send the following information to your Musecat contact.
 
 - app name, one-sentence description, and an optional HTTPS logo URL
-- exact callback URLs (HTTPS; `http://127.0.0.1:PORT/...` loopback only for a development client)
+- exact HTTPS callback URLs (development clients can also use HTTP on `localhost`, `127.0.0.1` or `[::1]`)
 - the scopes you need and why
 - a privacy policy URL (required for production) and optional terms URL
 - for a development client, the Musecat usernames of your test accounts

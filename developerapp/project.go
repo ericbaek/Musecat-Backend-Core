@@ -86,6 +86,14 @@ func projectRows(app core.App, rows []*core.Record, actor string) ([]application
 			return nil, err
 		}
 		owner := row.GetString("owner")
+		hasSecret := row.GetString("secret_hash") != ""
+		if live == nil && hasSecret {
+			if err := checkTestKey(app, owner, row.Id); err == errForbidden {
+				hasSecret = false
+			} else if err != nil {
+				return nil, err
+			}
+		}
 		ids = append(ids, owner)
 		for _, id := range testers[i] {
 			ids = append(ids, id)
@@ -93,7 +101,7 @@ func projectRows(app core.App, rows []*core.Record, actor string) ([]application
 		out[i] = application{
 			ID: row.Id, ClientID: "mc_" + row.Id, Version: row.GetInt("version"), Status: row.GetString("status"),
 			Form: form, ApprovedForm: live, TesterUsernames: []string{}, ReviewNote: row.GetString("review_note"),
-			HasSecret: row.GetString("secret_hash") != "", PickPaused: row.GetBool("pick_paused"),
+			HasSecret: hasSecret, PickPaused: row.GetBool("pick_paused"),
 			Usage: []usageDay{}, Events: []event{}, IsOwner: owner == actor,
 		}
 	}

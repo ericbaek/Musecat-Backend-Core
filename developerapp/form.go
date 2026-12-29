@@ -136,6 +136,24 @@ func readForm(row *core.Record, field string) (*Form, error) {
 	return form, nil
 }
 
+// A reviewed version always wins. Only a first development registration can
+// use its draft for testing, without marking it as reviewed or public.
+func activeForm(row *core.Record) (*Form, bool, error) {
+	status := row.GetString("status")
+	if status == Suspended {
+		return nil, false, nil
+	}
+	live, err := readForm(row, "approved_form")
+	if err != nil || live != nil || (status != Draft && status != Submitted) {
+		return live, false, err
+	}
+	draft, err := readForm(row, "form")
+	if err != nil || draft == nil || !draft.Development {
+		return nil, false, err
+	}
+	return draft, true, nil
+}
+
 func audience(row *core.Record) ([]string, error) {
 	if row.GetString("testers") == "" {
 		return nil, nil

@@ -79,11 +79,11 @@ func pickerRegistration(app core.App, clientID string) (PickerClient, *core.Reco
 	if err != nil || row.GetString("status") == Suspended || row.GetBool("pick_paused") || row.GetString("epoch") == "" || len(row.GetString("secret_hash")) != 64 {
 		return PickerClient{}, nil, nil, errForbidden
 	}
-	f, err := readForm(row, "approved_form")
+	f, testing, err := activeForm(row)
 	if err != nil || f == nil || !f.ExplorerPick {
 		return PickerClient{}, nil, nil, errForbidden
 	}
-	if _, err := activeUser(app, row.GetString("owner")); err != nil {
+	if _, err := activeUser(app, row.GetString("owner")); err != nil || testing && checkTestKey(app, row.GetString("owner"), id) != nil {
 		return PickerClient{}, nil, nil, errForbidden
 	}
 	return PickerClient{ID: clientID, OwnerID: row.GetString("owner"), Name: f.Name, Epoch: row.GetString("epoch"), Development: f.Development}, row, f, nil

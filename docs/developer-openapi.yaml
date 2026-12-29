@@ -824,7 +824,7 @@ paths:
                   publication:
                     type: string
                     enum: [development, production]
-                    description: Development applications are limited to the owner and designated testers. Static executable registrations default to production.
+                    description: A console development app is limited to the owner and up to ten testers, including when using a test secret before first review. Static registrations default to production. A static development client allows only explicitly configured accounts.
                   expires_at:
                     type: string
                     format: date-time

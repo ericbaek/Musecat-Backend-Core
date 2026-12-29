@@ -70,7 +70,8 @@ func (m *Manager) clientHash(app core.App, c registeredClient) (string, error) {
 	}
 	if c.OwnerID != "" {
 		owner, err := app.FindRecordById("user", c.OwnerID)
-		if err != nil || owner.GetString("username") == "" || m.checkUser(app, owner) != nil {
+		if err != nil || owner.GetString("username") == "" || m.checkUser(app, owner) != nil ||
+			c.CheckRegistration != nil && c.CheckRegistration(app) != nil {
 			return "", &OAuthError{Code: "access_denied", Status: 403}
 		}
 	}

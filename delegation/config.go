@@ -62,6 +62,9 @@ type Client struct {
 	// OwnerID is set only for console-managed clients. Never expose it to the
 	// caller or allow a static configuration to claim a dynamic app's owner.
 	OwnerID string `json:"-"`
+	// CheckRegistration is an optional live policy for console test clients.
+	// Its database checks run for pending requests and existing grants alike.
+	CheckRegistration func(core.App) error `json:"-"`
 	// LogoURI, PolicyURI and TermsURI are shown on the consent page. Production
 	// clients must publish a privacy policy before users can be asked to connect.
 	LogoURI   string `json:"logo_uri,omitempty"`
@@ -331,12 +334,30 @@ func ParseConfig(raw, issuer, consentURL string, check func(core.App, *core.Reco
 	return NewManager(issuer, consentURL, clients, check)
 }
 func (m *Manager) AuthenticateClient(id, secret string) error {
+	return m.authenticateClient(nil, id, secret)
+}
+
+// AuthenticateRequest checks the committed registration as well as the secret.
+// A cached client may outlive its owner's membership or a key rotation.
+func (m *Manager) AuthenticateRequest(app core.App, id, secret string) error {
+	if app == nil {
+		return &OAuthError{Code: "temporarily_unavailable", Status: 503}
+	}
+	return m.authenticateClient(app, id, secret)
+}
+
+func (m *Manager) authenticateClient(app core.App, id, secret string) error {
 	if m == nil {
 		return &OAuthError{Code: "temporarily_unavailable", Status: 503}
 	}
 	c, ok := m.lookup(id)
 	if !ok || !same(c.secretHash, hash(secret)) {
 		return &OAuthError{Code: "invalid_client", Status: 401}
+	}
+	if app != nil && c.OwnerID != "" {
+		if _, err := m.clientHash(app, c); err != nil {
+			return &OAuthError{Code: "invalid_client", Status: 401}
+		}
 	}
 	return nil
 }

@@ -273,7 +273,8 @@ func TestConsoleAccessAndValidation(t *testing.T) {
 	form.RedirectURIs = []string{"http://localhost:8080/return"}
 	f.check(f.owner.token, "POST", ownerPath, payload{"form": form}, 400)
 	f.check(f.owner.token, "POST", ownerPath, payload{"form": sample(), "approved": true}, 400)
-	app := f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 200).App
+	form.RedirectURIs = []string{callback}
+	app := f.check(f.owner.token, "POST", ownerPath, payload{"form": form}, 200).App
 	path := ownerPath + "/" + app.ID
 	f.check(f.tester.token, "GET", path, nil, 404)
 	f.check(f.tester.token, "PUT", path, payload{"form": sample(), "version": 1}, 404)
@@ -321,7 +322,10 @@ func TestConsoleWritesRejectUnexpectedFieldsAndInactiveReviewers(t *testing.T) {
 		invalid.RedirectURIs = []string{uri}
 		f.check(f.owner.token, "POST", ownerPath, payload{"form": invalid}, 400)
 	}
-	a := f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 200).App
+	production := sample()
+	production.Development = false
+	production.PolicyURI = "https://partner.example/privacy"
+	a := f.check(f.owner.token, "POST", ownerPath, payload{"form": production}, 200).App
 	f.check(f.owner.token, "POST", ownerPath+"/"+a.ID+"/submit", payload{"version": 1}, 200)
 	for _, op := range []string{"reject", "suspend"} {
 		f.check(f.staff.token, "POST", reviewPath+"/"+a.ID+"/"+op, payload{"version": 2, "note": "  "}, 400)
@@ -354,9 +358,13 @@ func TestConsoleOptionalOIDCAndOwnershipLimits(t *testing.T) {
 	login.Scopes = []string{"openid"}
 	login.ExplorerPick = false
 	app := f.check(f.owner.token, "POST", ownerPath, payload{"form": login}, 200).App
+	f.check(f.owner.token, "POST", ownerPath+"/"+app.ID+"/secret", payload{"version": 1}, 503)
 	f.check(f.owner.token, "POST", ownerPath+"/"+app.ID+"/submit", payload{"version": 1}, 200)
 	f.check(f.staff.token, "POST", reviewPath+"/"+app.ID+"/approve", payload{"version": 2}, 503)
-	for range 6 {
+	draft := f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 200).App
+	key := f.check(f.owner.token, "POST", ownerPath+"/"+draft.ID+"/secret", payload{"version": 1}, 200)
+	f.draftPicker(key)
+	for range 5 {
 		f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 200)
 	}
 	f.check(f.owner.token, "POST", ownerPath, payload{"form": sample()}, 409)

@@ -92,7 +92,7 @@ func newRow(app core.App, actor string) (*core.Record, error) {
 }
 
 // mutate serializes state, audit history and OAuth epoch changes in one DB write.
-// The active form remains untouched while a new version is drafted or reviewed.
+// An existing approval remains untouched while a new version is being reviewed.
 func mutate(app core.App, m *delegation.Manager, actor string, c change) (result, error) {
 	var out result
 	c.note = strings.TrimSpace(c.note)
@@ -140,12 +140,19 @@ func mutate(app core.App, m *delegation.Manager, actor string, c change) (result
 		}
 		row.Set("version", c.version+1)
 		if refresh {
-			row.Set("epoch", security.RandomString(43))
-			live, err := readForm(row, "approved_form")
+			live, _, err := activeForm(row)
 			if err != nil {
 				return err
 			}
-			row.Set("oauth_active", live != nil && len(live.Scopes) > 0 && row.GetString("status") != Suspended && row.GetString("secret_hash") != "")
+			row.Set("oauth_active", live != nil && len(live.Scopes) > 0 && row.GetString("secret_hash") != "")
+		}
+		if refresh || c.op == pausePick || c.op == resumePick {
+			// Selection-only interventions leave OAuth credentials and grants
+			// unchanged. Rotate even when no pending rows exist to fence races.
+			row.Set("epoch", security.RandomString(43))
+			if _, err := tx.DB().Delete("explorer_request", dbx.HashExp{"client": "mc_" + row.Id}).Execute(); err != nil {
+				return err
+			}
 		}
 		if err := tx.Save(row); err != nil {
 			return err
@@ -165,6 +172,9 @@ func mutate(app core.App, m *delegation.Manager, actor string, c change) (result
 		}
 		out.Secret = secret
 		out.App, err = detail(tx, row, actor)
+		if err == nil && secret != "" && !out.App.HasSecret {
+			return errUnavailable
+		}
 		return err
 	})
 	if err != nil {
@@ -178,11 +188,21 @@ func apply(app core.App, m *delegation.Manager, row *core.Record, c change) (sec
 	if (status == Suspended) != (c.op == reinstate) {
 		return "", false, errConflict
 	}
+	live, e := readForm(row, "approved_form")
+	if e != nil {
+		return "", false, e
+	}
+	// A test key belongs to a single unreviewed form. Neither approval of
+	// that same form nor restoration after suspension can promote or revive it.
+	if live == nil && row.GetString("secret_hash") != "" && (c.op == update || c.op == approve || c.op == reject || c.op == suspend) {
+		row.Set("secret_hash", "")
+		refresh = true
+	}
 	if c.op == create || c.op == update {
 		row.Set("form", c.form)
 		row.Set("status", Draft)
 		row.Set("review_note", "")
-		return "", false, nil
+		return "", refresh, nil
 	}
 	// Picker interventions have their own event notes. Preserve any feedback
 	// on the current submission even when an earlier approval is still live.
@@ -198,14 +218,13 @@ func apply(app core.App, m *delegation.Manager, row *core.Record, c change) (sec
 		if _, e := activeUser(app, row.GetString("owner")); e != nil {
 			return "", false, errForbidden
 		}
+		if live == nil && requireMember(app, row.GetString("owner")) != nil {
+			return "", false, errForbidden
+		}
 	}
 	form, e := readForm(row, "form")
 	if e != nil || form == nil {
 		return "", false, errUnavailable
-	}
-	live, e := readForm(row, "approved_form")
-	if e != nil {
-		return "", false, e
 	}
 	switch c.op {
 	case pausePick, resumePick:
@@ -213,14 +232,7 @@ func apply(app core.App, m *delegation.Manager, row *core.Record, c change) (sec
 		if live == nil || !live.ExplorerPick || row.GetBool("pick_paused") == paused {
 			return "", false, errConflict
 		}
-		// The picker epoch is independent of the OAuth registration. Purge
-		// pending launches and unredeemed codes without touching usage, secrets
-		// or grants. A launch racing the purge still carries an invalid epoch.
 		row.Set("pick_paused", paused)
-		row.Set("epoch", security.RandomString(43))
-		if _, err := app.DB().Delete("explorer_request", dbx.HashExp{"client": "mc_" + row.Id}).Execute(); err != nil {
-			return "", false, err
-		}
 	case setTesters:
 		if !form.Development && (live == nil || !live.Development) {
 			return "", false, errConflict
@@ -230,7 +242,7 @@ func apply(app core.App, m *delegation.Manager, row *core.Record, c change) (sec
 			return "", false, e
 		}
 		row.Set("testers", ids)
-		refresh = live != nil && live.Development
+		refresh = live != nil && live.Development || live == nil && row.GetString("secret_hash") != ""
 	case submit:
 		if status != Draft && status != Rejected {
 			return "", false, errConflict
@@ -238,10 +250,14 @@ func apply(app core.App, m *delegation.Manager, row *core.Record, c change) (sec
 		row.Set("status", Submitted)
 		row.Set("review_note", "")
 	case rotate:
-		if live == nil {
+		registration, _, err := activeForm(row)
+		if err != nil {
+			return "", false, err
+		}
+		if registration == nil {
 			return "", false, errConflict
 		}
-		if len(live.Scopes) > 0 && !m.OIDCEnabled() {
+		if len(registration.Scopes) > 0 && !m.OIDCEnabled() {
 			return "", false, errUnavailable
 		}
 		secret = security.RandomString(48)

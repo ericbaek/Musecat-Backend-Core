@@ -59,7 +59,15 @@ A development app is limited to the owner and up to ten additional active
 users. Save the current usernames in the console. The server records stable
 user IDs so renaming an account cannot transfer a tester slot.
 
-Submit the draft for independent review. Rejection and suspension require
+Before the first approval, a development draft can issue a test secret.
+Only the owner and up to ten explicitly registered testers can authorize or
+confirm a selection. Each person signs in and consents separately. The same
+restrictions apply while the application is under review. Editing the draft,
+a review decision or suspension invalidates the test credential. A production
+draft cannot issue credentials before approval.
+
+For general availability, register production callbacks and a privacy policy,
+disable development mode and submit the draft for independent review. Rejection and suspension require
 an owner-visible reason. Saving edits replaces an outstanding submission
 with a draft. The last approval continues to control access during editing,
 review and rejection. Suspension blocks both configurations. Reinstatement
