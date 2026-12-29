@@ -9,6 +9,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/ericbaek/musecat-backend-core/connections"
 	"github.com/ericbaek/musecat-backend-core/delegation"
 	"github.com/ericbaek/musecat-backend-core/developerapp/ownership"
 	"github.com/ericbaek/musecat-backend-core/service/access"
@@ -156,6 +157,9 @@ func Withdraw(re *core.RequestEvent) error {
 			return fmt.Errorf("failed to revoke delegated apps: %w", err)
 		}
 
+		if err := connections.DeleteUserData(txApp, userRec.Id); err != nil {
+			return fmt.Errorf("failed to clear external accounts: %w", err)
+		}
 		if err := ownership.DeleteUserData(txApp, userRec.Id); err != nil {
 			return fmt.Errorf("failed to close developer apps: %w", err)
 		}
