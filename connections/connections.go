@@ -35,9 +35,10 @@ func (a Actor) check(app core.App) error {
 }
 
 type StartInput struct {
-	History  bool     `json:"history,omitempty"`
-	Provider string   `json:"provider"`
-	Services []string `json:"services"`
+	PublishCurrent bool     `json:"publish_current,omitempty"`
+	History        bool     `json:"history,omitempty"`
+	Provider       string   `json:"provider"`
+	Services       []string `json:"services"`
 }
 type StartResult struct {
 	AuthorizationURL string    `json:"authorization_url"`
@@ -74,7 +75,7 @@ func (m *Manager) Start(app core.App, actor Actor, input StartInput) (StartResul
 	if !ok || !p.AllowsUser(actor.UserID) {
 		return StartResult{}, ErrUnavailable
 	}
-	if input.Services == nil || len(input.Services) > 16 {
+	if input.Services == nil || len(input.Services) > 16 || (input.PublishCurrent && !canPublishCurrent(p, input.Services)) {
 		return StartResult{}, ErrInvalid
 	}
 	scopes := slices.Clone(p.Scopes)
@@ -109,6 +110,15 @@ func (m *Manager) Start(app core.App, actor Actor, input StartInput) (StartResul
 		if err := actor.check(tx); err != nil {
 			return err
 		}
+		if input.PublishCurrent {
+			_, err := tx.FindFirstRecordByFilter(Accounts, "user = {:user} && issuer = {:issuer}", dbx.Params{"user": actor.UserID, "issuer": p.Issuer})
+			if err == nil {
+				return ErrConflict
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		// A newer attempt replaces pending or in-flight work for the same issuer.
 		if err := deleteRequests(tx, actor.UserID, p.Issuer); err != nil {
 			return err
@@ -119,7 +129,12 @@ func (m *Manager) Start(app core.App, actor Actor, input StartInput) (StartResul
 		}
 		request := core.NewRecord(collection)
 		request.Id = security.RandomStringWithAlphabet(15, "abcdefghijklmnopqrstuvwxyz0123456789")
-		encrypted, err := m.seal(verifier, "request:"+request.Id)
+		var proof any = verifier
+		if input.PublishCurrent {
+			proof = pendingAuthorization{Verifier: verifier, PublishCurrent: true,
+				Binding: authorizationBinding(actor, p, state, scopes, input.Services)}
+		}
+		encrypted, err := m.seal(proof, "request:"+request.Id)
 		if err != nil {
 			return err
 		}
@@ -158,7 +173,7 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 		return Connection{}, ErrInvalid
 	}
 	var pending *core.Record
-	var verifier string
+	var authorization pendingAuthorization
 	var requested, serviceIDs []string
 	err := app.RunInTransaction(func(tx core.App) error {
 		if err := actor.check(tx); err != nil {
@@ -178,14 +193,19 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 		if input.Error != "" {
 			return tx.Delete(r)
 		}
-		if err := m.open(r.GetString("verifier"), "request:"+r.Id, &verifier); err != nil {
-			return ErrUnavailable
+		authorization, err = m.openAuthorization(r)
+		if err != nil {
+			return err
 		}
 		if err := r.UnmarshalJSONField("scopes", &requested); err != nil {
 			return err
 		}
 		if err := r.UnmarshalJSONField("services", &serviceIDs); err != nil {
 			return err
+		}
+		if authorization.PublishCurrent && (!canPublishCurrent(p, serviceIDs) ||
+			authorization.Binding != authorizationBinding(actor, p, input.State, requested, serviceIDs)) {
+			return ErrInvalid
 		}
 		r.Set("status", "exchanging")
 		r.Set("verifier", "")
@@ -210,7 +230,7 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 			return tx.Delete(r)
 		})
 	}()
-	tokens, err := m.exchange(ctx, p, input.Code, verifier, requested)
+	tokens, err := m.exchange(ctx, p, input.Code, authorization.Verifier, requested)
 	if err != nil {
 		var limit *maishiftRateLimitError
 		if errors.As(err, &limit) {
@@ -221,6 +241,7 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 	subject := digest(p.ClientID + "\x00" + tokens.Subject)
 	var previous credentials
 	var result Connection
+	var initial *initialPublication
 	err = app.RunInTransaction(func(tx core.App) error {
 		if err := actor.check(tx); err != nil {
 			return err
@@ -250,7 +271,7 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if existing != nil && existing.GetString("subject") != subject {
+		if existing != nil && (authorization.PublishCurrent || existing.GetString("subject") != subject) {
 			return ErrConflict
 		}
 		account := existing
@@ -314,6 +335,10 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 			if err := tx.Save(record); err != nil {
 				return err
 			}
+			if authorization.PublishCurrent {
+				initial = &initialPublication{user: actor.UserID, id: account.Id, generation: account.GetString("generation"),
+					version: account.GetString("version"), subject: subject, grant: record.Id, config: fingerprint(p), scopes: requested}
+			}
 		}
 		if err := tx.Delete(r); err != nil {
 			return err
@@ -327,6 +352,9 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 	}
 	if previous.AccessToken != "" && previous.AccessToken != tokens.AccessToken && (previous.RefreshToken == "" || previous.RefreshToken != tokens.RefreshToken) {
 		m.revoke(p, previous)
+	}
+	if initial != nil {
+		m.publishInitial(ctx, app, actor, initial, &result)
 	}
 	return result, nil
 }

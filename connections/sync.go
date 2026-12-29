@@ -27,6 +27,10 @@ func (m *Manager) Refresh(ctx context.Context, app core.App, actor Actor, id, ve
 }
 
 func (m *Manager) refreshCard(ctx context.Context, app core.App, account *core.Record, service string, check func(core.App) error) error {
+	return m.syncCard(ctx, app, account, service, check, nil)
+}
+
+func (m *Manager) syncCard(ctx context.Context, app core.App, account *core.Record, service string, check func(core.App) error, initial *initialPublication) error {
 	id := account.Id
 	p, ok := m.providerFor(account)
 	if !ok || !identifier.MatchString(service) {
@@ -44,6 +48,9 @@ func (m *Manager) refreshCard(ctx context.Context, app core.App, account *core.R
 	existing, err := recordRow(app, id, service)
 	if err != nil {
 		return err
+	}
+	if initial != nil && (existing != nil || !initial.matches(p, account, grant)) {
+		return ErrConflict
 	}
 	if existing != nil && (existing.GetDateTime("retry_at").Time().After(time.Now()) ||
 		time.Since(existing.GetDateTime("fetched").Time()) < recordMinRefresh) {
@@ -118,6 +125,9 @@ func (m *Manager) refreshCard(ctx context.Context, app core.App, account *core.R
 		if err != nil || latest.GetString("generation") != account.GetString("generation") {
 			return ErrConflict
 		}
+		if initial != nil && latest.GetString("credentials") != account.GetString("credentials") {
+			return ErrConflict
+		}
 		if problem == "authorization" {
 			return tx.Delete(latest)
 		}
@@ -128,6 +138,12 @@ func (m *Manager) refreshCard(ctx context.Context, app core.App, account *core.R
 		row, err := recordRow(tx, id, service)
 		if err != nil {
 			return err
+		}
+		if initial != nil {
+			provider, ok := m.providerFor(latest)
+			if !ok || row != nil || !initial.matches(provider, latest, g) {
+				return ErrConflict
+			}
 		}
 		if row == nil {
 			coll, err := tx.FindCollectionByNameOrId(Records)
@@ -164,7 +180,17 @@ func (m *Manager) refreshCard(ctx context.Context, app core.App, account *core.R
 		if err = tx.Save(row); err != nil {
 			return err
 		}
-		if g.GetString("visibility") == "public" {
+		if initial != nil && status == RecordOK {
+			payload := m.viewOf(latest, row, service).Payload
+			fields := initialSelectors(payload)
+			if _, allowed := publication(payload, fields, p.Name); allowed {
+				g.Set("visibility", "public")
+				g.Set("fields", fields)
+				if err := tx.Save(g); err != nil {
+					return err
+				}
+			}
+		} else if g.GetString("visibility") == "public" {
 			var fields []string
 			if err = g.UnmarshalJSONField("fields", &fields); err != nil {
 				return err

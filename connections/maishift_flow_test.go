@@ -99,7 +99,7 @@ func (f *maiFlow) authorize(history bool) Connection {
 	return conn
 }
 
-func newMaiFlow(t *testing.T) *maiFlow {
+func newUnlinkedMaiFlow(t *testing.T) *maiFlow {
 	t.Helper()
 	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
 	f := &maiFlow{t: t, app: app, access: maiToken}
@@ -122,10 +122,16 @@ func newMaiFlow(t *testing.T) *maiFlow {
 			t.Errorf("missing upstream request %s", f.pending[0].path)
 		}
 	})
+	return f
+}
+
+func newMaiFlow(t *testing.T) *maiFlow {
+	t.Helper()
+	f := newUnlinkedMaiFlow(t)
 	conn := f.authorize(true)
 	f.id = conn.ID
 	f.pending = append(maiReplies("intl"), maiReply{path: "/me/snapshots?limit=200&region=intl", body: flowHead})
-	f.must(f.m.Refresh(t.Context(), app, f.actor, f.id, conn.Version, "maimai"))
+	f.must(f.m.Refresh(t.Context(), f.app, f.actor, f.id, conn.Version, "maimai"))
 	return f
 }
 

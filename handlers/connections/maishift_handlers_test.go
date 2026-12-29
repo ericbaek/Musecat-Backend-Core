@@ -108,7 +108,7 @@ func maiDecode[T any](t *testing.T, raw []byte) T {
 	return out
 }
 
-func newMaiRoutes(t *testing.T, history bool, services ...string) *maiRoutes {
+func newUnlinkedMaiRoutes(t *testing.T) *maiRoutes {
 	t.Helper()
 	f := &maiRoutes{routes: newRoutes(t, false)}
 	p := links.Provider{ID: "maishift", Adapter: "maishift", Region: "intl", ClientID: "test-client", ClientSecret: testSecret,
@@ -127,6 +127,12 @@ func newMaiRoutes(t *testing.T, history bool, services ...string) *maiRoutes {
 		t.Fatal(err)
 	}
 
+	return f
+}
+
+func newMaiRoutes(t *testing.T, history bool, services ...string) *maiRoutes {
+	t.Helper()
+	f := newUnlinkedMaiRoutes(t)
 	start := input{"provider": "maishift", "services": append([]string{}, services...), "history": history}
 	auth := maiDecode[links.StartResult](t, f.request(f.owner.token, accountPath+"/start", start, 200))
 	u, err := url.Parse(auth.AuthorizationURL)
@@ -383,5 +389,98 @@ func TestMaishiftRateLimitIsPrivateAndEnforced(t *testing.T) {
 	f.publicMai("", "", 200)
 	if f.calls != before {
 		t.Fatal("partner retry window ignored")
+	}
+}
+
+func TestMaishiftFirstLinkPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		optIn, private, history bool
+	}{
+		{"selected", true, false, true},
+		{"selected without history", true, false, false},
+		{"source private", true, true, false},
+		{"explicit false", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUnlinkedMaiRoutes(t)
+			f.private = tc.private
+			owner := f.owner.token
+			start := input{"provider": "maishift", "services": []string{"maimai"}, "history": tc.history, "publish_current": tc.optIn}
+			result := maiDecode[links.StartResult](t, f.request(owner, accountPath+"/start", start, 200))
+			u, err := url.Parse(result.AuthorizationURL)
+			if err != nil || u.Query().Has("publish_current") || strings.Contains(u.Query().Get("scope"), "publish") {
+				t.Fatal("local disclosure sent to provider")
+			}
+			callback := input{"provider": "maishift", "state": u.Query().Get("state"), "code": testCode}
+			path := accountPath + "/complete"
+			f.request(owner, path+"?publish_current=true", callback, 400)
+			callback["publish_current"] = true
+			f.request(owner, path, callback, 400)
+			delete(callback, "publish_current")
+			f.request(f.viewer.token, path, callback, 400)
+			if f.calls != 0 {
+				t.Fatal("invalid callbacks contacted provider")
+			}
+			out := maiDecode[input](t, f.request(owner, path, callback, 200))
+			if len(out) != 1 || out["ok"] != true {
+				t.Fatal("completion response changed")
+			}
+			f.request(owner, path, callback, 400)
+			c := f.list(owner).Connections[0]
+			f.id = c.ID
+			grant := c.Services[0]
+			if !tc.optIn {
+				if f.calls != 2 || grant.Record.Payload != nil {
+					t.Fatal("unselected connection fetched scores")
+				}
+			}
+			start["publish_current"] = true
+			f.request(owner, accountPath+"/start", start, 409)
+			if !tc.optIn || tc.private {
+				if grant.Visibility != "private" || len(grant.Fields) != 0 {
+					t.Fatal("expected private grant")
+				}
+				f.publicMai("", "", 404)
+				f.public("", 0)
+				return
+			}
+			if grant.Visibility != "public" || grant.Record.Payload == nil ||
+				len(grant.Fields) != len(grant.Record.Payload.Fields)+len(grant.Record.Payload.Sections) {
+				t.Fatal("current selections missing")
+			}
+			if (f.historyCalls == 1) != tc.history {
+				t.Fatal("wrong owner-only snapshot requests")
+			}
+			for _, token := range []string{"", f.viewer.token} {
+				public := maiDecode[links.MaiData](t, f.publicMai(token, "", 200))
+				if public.History || public.Running || public.HasMore || len(public.Snapshots) > 0 ||
+					len(public.Latest.Records) != 2 || public.Region != "intl" {
+					t.Fatal("incorrect public selection")
+				}
+			}
+			if tc.history {
+				mine := maiDecode[links.MaiData](t, f.command(owner, "view", 0, 200))
+				if !mine.History || len(mine.Snapshots) != 2 {
+					t.Fatal("private history missing")
+				}
+			}
+			f.mutate(c, "visibility", input{"service": "maimai", "visibility": "private", "fields": []string{}}, 200)
+			f.publicMai("", "", 404)
+		})
+	}
+}
+
+func TestFirstLinkPublicationInput(t *testing.T) {
+	generic := newRoutes(t, false)
+	generic.request(generic.owner.token, accountPath+"/start", input{"provider": "rhythm", "services": []string{"maimai"}, "publish_current": true}, 400)
+	f := newUnlinkedMaiRoutes(t)
+	for _, entry := range []string{`"publish_current":null`, `"publish_current":"true"`, `"PUBLISH_CURRENT":true`, `"publish_current":false,"publish_current":true`, `"unknown":true`} {
+		body := json.RawMessage(`{"provider":"maishift","services":["maimai"],` + entry + `}`)
+		f.request(f.owner.token, accountPath+"/start", body, 400)
+	}
+	f.request(f.owner.token, accountPath+"/start", input{"provider": "maishift", "services": []string{}, "publish_current": true}, 400)
+	if f.calls != 0 {
+		t.Fatal("invalid request contacted provider")
 	}
 }

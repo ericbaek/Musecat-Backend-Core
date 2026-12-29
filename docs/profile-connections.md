@@ -1,8 +1,9 @@
 # Profile connections and game records
 
 Musecat acts as the OAuth client of a reviewed external service. A signed-in
-member links their external account, selects games, previews records privately
-and chooses what appears on their profile. Linking by itself publishes nothing.
+member links their external account, selects games and chooses what appears
+on their profile. Linking alone keeps records private. A first maishift link
+can include a separate opt-in to share current maimai results.
 
 This flow is independent of [Sign in with Musecat](sign-in-with-musecat.md),
 [developer apps](developer-console.md) and [Explorer](explorer.md). Connecting
@@ -86,6 +87,46 @@ the name, attribution, endpoints and app-specific identity check.
 
 History is optional. It authorizes private synchronization snapshots. It never
 authorizes publishing them. The records grant requires a refresh token.
+
+### Optional sharing during the first maishift link
+
+Offer an unchecked choice explaining what will be visible on the profile.
+Send the following body to `POST /user/connections/start` only when the
+member explicitly selects it.
+
+```json
+{"provider":"maishift","services":["maimai"],"publish_current":true}
+```
+
+Omit `publish_current` or send `false` for the usual private flow. Only a new
+production maishift link with the maimai service accepts `true`. An existing
+link for this issuer returns 409. Other providers, development links and
+identity-only requests cannot use this option. The choice is bound to the
+five-minute PKCE attempt and consumed once. It is never accepted through
+callback parameters or the completion body.
+
+After saving the new private link, Musecat fetches the current card once.
+Only a matching owner and public source snapshot may become visible. The
+selection is limited to available values from the following groups.
+
+- Region, rating, charts played, total and current-version plays, class, dan,
+  stars and the number of estimated Best ratings.
+- Achievement counts from AAA through SSS+, combo counts from FC through AP+
+  and sync counts from FS through FDX+.
+- The current new-song Best 15 and older-song Best 35 sections.
+
+The owner can change or hide this selection later. New fields, other sections,
+the player block and recent plays receive no automatic permission. An
+independent `history: true` request loads the private snapshot index just as
+an owner refresh would. Past snapshots, trends and controls stay private.
+
+A private or mismatched source, rate limit, interrupted refresh or concurrent
+change cannot grant publication on a subsequent retry. The link stays private
+unless the owner explicitly changes it. Definitive credential revocation
+still removes the link. A successful completion returns `{"ok":true}` for the
+exchange. Read `GET /user/connections` for the final card, visibility and
+version before any further action. Previously started attempts without the
+option remain private.
 
 ## Musecat account flow
 

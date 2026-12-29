@@ -4059,11 +4059,22 @@ components:
           type: boolean
           default: false
           description: Request separate history consent. Only valid for maishift with the maimai service.
-      if: {required: [history], properties: {history: {const: true}}}
+        publish_current:
+          type: boolean
+          default: false
+          description: >-
+            Optional one-time opt-in at the first non-development maishift link.
+            On a verified, upstream-public first sync, publish the available
+            maimai summary metrics and Best 15/35 sections. History always stays
+            private. A failed or private initial sync cannot opt in on retry.
+      if:
+        anyOf:
+          - {required: [history], properties: {history: {const: true}}}
+          - {required: [publish_current], properties: {publish_current: {const: true}}}
       then:
         properties:
           provider: {const: maishift}
-          services: {contains: {const: maimai}}
+          services: {const: [maimai]}
     ConnectionAuthorization:
       type: object
       additionalProperties: false
@@ -14574,7 +14585,7 @@ paths:
       tags: [Profile connections]
       security: [{bearerAuth: []}]
       summary: Begin an external account connection
-      description: Create a five-minute S256 PKCE attempt bound to the current account, session, provider and configuration. Replaces an earlier attempt for this user and issuer. Only the server chooses scopes and callback URLs.
+      description: Create a five-minute S256 PKCE attempt bound to the current account, session, provider and configuration. Replaces an earlier attempt for this user and issuer. Only the server chooses scopes and callback URLs. Explicit publish_current consent is bound to this attempt. An existing link for the same issuer returns 409 when this option is true.
       requestBody:
         required: true
         content:
@@ -14590,6 +14601,7 @@ paths:
         '401': {$ref: '#/components/responses/ConnectionSession'}
         '403': {$ref: '#/components/responses/ConnectionForbidden'}
         '404': {$ref: '#/components/responses/ConnectionMissing'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
         '413': {description: Request body exceeds 16 KiB.}
         '429': {$ref: '#/components/responses/ConnectionLimited'}
         '502': {$ref: '#/components/responses/ConnectionCheckFailed'}
@@ -14599,7 +14611,7 @@ paths:
       tags: [Profile connections]
       security: [{bearerAuth: []}]
       summary: Complete or decline an external connection
-      description: Musecat callback server only. Pass exactly one of code and error. A claimed exchange is single-use even on network failure. Successful reauthorization replaces all service grants, clears cached records and history and resets publication to private.
+      description: Musecat callback server only. Pass exactly one of code and error. A claimed exchange is single-use even on network failure. Successful reauthorization replaces all service grants, clears cached records and history and resets publication to private. The callback cannot add publication consent. On a new link, success confirms the exchange even if the optional initial publication failed. Read the owner list for the current visibility and version.
       requestBody:
         required: true
         content:
