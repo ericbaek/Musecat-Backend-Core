@@ -6,6 +6,12 @@
 - `docs/*.md` files are supporting notes and migration material.
 - `/docs/` renders the OpenAPI spec through Stoplight Elements.
 
+## Developer features
+- [Developer console and review](developer-console.md)
+- [Hosted Explorer and returning one selection](explorer.md)
+- [Linking external accounts and game profiles](profile-connections.md)
+- [Game provider SDK and payload format](../sdk/records/README.md)
+
 ## Current Coverage
 `docs/openapi.yaml` now covers every implemented route registered in `coreapp.RegisterAPIRoutes`.
 ## Update Rules

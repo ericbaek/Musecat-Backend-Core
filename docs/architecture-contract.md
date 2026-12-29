@@ -1750,6 +1750,27 @@ visibility again in the consuming transaction. It yields only a public
 venue ID, name and URL. This grants no user, directory or OAuth access.
 Full owns the independent guarded migrations and read-access store.
 
+## Provider connections and profile cards
+
+`connections` owns the [inbound provider contract](profile-connections.md).
+An operator registers providers separately from developer clients. Linking
+never issues a delegated Musecat token. Authorization uses a session-bound,
+single-use attempt, PKCE and a provider-specific redirect. A stable provider
+subject cannot be claimed by another account. Encrypted provider credentials,
+raw snapshots, grant scopes and historical comparisons remain owner-only.
+Changing grants resets publication. Disconnect and account withdrawal remove
+dependent state. A remote revoke failure cannot keep local access alive.
+
+A public read only projects a fresh, eligible snapshot from storage. It cannot
+contact the provider. It requires a public source, an active unblocked profile,
+a non-development provider and a saved selection. Newly returned fields are
+not selected implicitly. Changes check the owner and connection version.
+The API filters private records and server-side identifiers, including on the
+maishift detail route. Public charts are limited to explicitly shared Best
+groups. The full history index, time series and chart search are private.
+The Full deployment owns migration `1796900002_profile_connections.go`.
+All underlying collections are closed to direct client access.
+
 ## Sign in with Musecat (OIDC pilot)
 
 `delegation` owns confidential configured clients, consent requests, opaque grants,
