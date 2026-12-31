@@ -36,7 +36,10 @@ type socialCount struct {
 	Count  int    `db:"count"`
 	Liked  int    `db:"liked"`
 }
-type authorSummary struct{ Name, Avatar string }
+type authorSummary struct {
+	Name, Avatar  string
+	activeAccount *core.Record
+}
 type socialCursor struct {
 	Created string `json:"created"`
 	ID      string `json:"id"`
@@ -492,6 +495,9 @@ func authorSummaries(app core.App, records []*core.Record) (map[string]authorSum
 	}
 	for _, user := range users {
 		summary := authorSummary{Name: user.GetString("username")}
+		if summary.Name != "" && !user.GetBool("withdrawn") {
+			summary.activeAccount = user
+		}
 		if summary.Name == "" {
 			summary.Name = user.Id
 		}
@@ -570,7 +576,8 @@ func commentResponses(app core.App, records []*core.Record, locale, viewer strin
 	}
 	return result, nil
 }
-func postResponses(app core.App, records []*core.Record, locale, viewer string) ([]map[string]any, error) {
+func postResponses(re *core.RequestEvent, records []*core.Record, locale string) ([]map[string]any, error) {
+	app, viewer := re.App, viewerID(re)
 	ids := make([]string, len(records))
 	for i, record := range records {
 		ids[i] = record.Id
@@ -587,9 +594,13 @@ func postResponses(app core.App, records []*core.Record, locale, viewer string) 
 	if err != nil {
 		return nil, err
 	}
+	ratings := postRatings(re, records, authors)
 	result := make([]map[string]any, 0, len(records))
 	for _, record := range records {
 		item := buildPostResponse(app, record, locale)
+		if rating, ok := ratings[record.GetString("author")]; ok && record.GetString("game_series") == maimaiSeries {
+			item["author_maimai_rating"] = rating
+		}
 		author := authors[record.GetString("author")]
 		item["author_name"] = author.Name
 		item["author_avatar_url"] = author.Avatar
@@ -601,7 +612,7 @@ func postResponses(app core.App, records []*core.Record, locale, viewer string) 
 	return result, nil
 }
 func servePost(re *core.RequestEvent, record *core.Record, locale string, status int, feedback ...*xp.ExpFeedback) error {
-	items, err := postResponses(re.App, []*core.Record{record}, locale, viewerID(re))
+	items, err := postResponses(re, []*core.Record{record}, locale)
 	if err != nil {
 		return err
 	}

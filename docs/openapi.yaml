@@ -473,6 +473,7 @@ components:
         author: {type: string}
         author_name: {type: string, description: Public nickname or username.}
         author_avatar_url: {type: string}
+        author_maimai_rating: {type: integer, minimum: 0, maximum: 99999, description: Current public rating for visible maimai authors only. Omitted when unavailable.}
         like_count: {type: integer, minimum: 0}
         liked: {type: boolean}
         comment_count: {type: integer, minimum: 0, description: Active comments and replies.}

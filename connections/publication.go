@@ -23,7 +23,16 @@ func consent(app core.App, id, service string) (*core.Record, error) {
 }
 
 func payloadPurpose(account *core.Record, service string) string {
-	return "card:" + credentialPurpose(account) + ":" + service
+	return cardPurpose(account.Id, account.GetString("generation"), service)
+}
+
+func cardPurpose(id, generation, service string) string {
+	return "card:" + accountPurpose(id, generation) + ":" + service
+}
+
+func freshRecord(fetched time.Time) bool {
+	age := time.Since(fetched)
+	return !fetched.IsZero() && age >= 0 && age < recordFreshFor
 }
 
 func (m *Manager) viewOf(account, row *core.Record, service string) RecordView {
@@ -41,7 +50,7 @@ func (m *Manager) viewOf(account, row *core.Record, service string) RecordView {
 		return v
 	}
 	var payload RecordEnvelope
-	if fetched.IsZero() || time.Since(fetched) >= recordFreshFor || fetched.After(time.Now()) ||
+	if !freshRecord(fetched) ||
 		m.open(row.GetString("payload"), payloadPurpose(account, service), &payload) != nil ||
 		payload.Spec != RecordSpec || payload.Service != service {
 		v.Status = RecordUnavailable

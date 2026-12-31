@@ -98,7 +98,7 @@ func Configure(app *pocketbase.PocketBase, config Config) {
 		se.Router.Bind(clientIPForwarding(config.ClientIPForwardSecret))
 		configureDefaultRateLimits(se.App)
 		RegisterDocumentationRoutes(se, config.Documentation)
-		registerAPIRoutes(se, config.NativeAuthClients)
+		registerAPIRoutes(se, config.NativeAuthClients, config.Connections)
 		connectionhandler.RegisterRoutes(se, config.Connections)
 		synchronize := delegation.SynchronizeClients
 		if config.DeveloperConsole {
@@ -188,12 +188,12 @@ func configureDefaultRateLimits(app core.App) {
 // It is exported so test applications and integration suites can wire the exact
 // same routing table without duplicating it.
 func RegisterAPIRoutes(se *core.ServeEvent) {
-	registerAPIRoutes(se, nil)
+	registerAPIRoutes(se, nil, nil)
 }
 
 // registerAPIRoutes binds the same routes and additionally accepts first-party
 // Native session tokens on shared routes when nativeClients is non-empty.
-func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
+func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client, manager *connections.Manager) {
 	var firstPartyAuth []*hook.Handler[*core.RequestEvent]
 	if len(nativeClients) > 0 {
 		firstPartyAuth = append(firstPartyAuth, nativeauth.FirstPartyAuthentication(nativeClients))
@@ -340,7 +340,11 @@ func registerAPIRoutes(se *core.ServeEvent, nativeClients []nativeauth.Client) {
 		access.RequireStaff(),
 	)
 	se.Router.POST("/support_feedback", arcadeadmin.CreateSupportFeedback).Bind(firstPartyAuth...).Bind(apis.BodyLimit(arcadeadmin.MaxSupportFeedbackBodyBytes))
-	communityhandler.RegisterAccountRoutes(se.Router.RouterGroup, firstPartyAuth...)
+	communityHooks := firstPartyAuth
+	if manager != nil {
+		communityHooks = append(communityHooks, communityhandler.WithPublicRatings(manager.PublicMaimaiRatings))
+	}
+	communityhandler.RegisterAccountRoutes(se.Router.RouterGroup, communityHooks...)
 
 	authArcade := se.Router.Group("/arcade").Bind(
 		apis.RequireAuth("user"),

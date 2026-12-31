@@ -119,6 +119,7 @@ position's address or response coordinates. Non-finite coordinates are rejected.
 Its raw PocketBase REST rules are locked; clients use only `GET /community/posts`,
 `GET /community/post`, `POST /community/post`, `PUT /community/post`, and `DELETE /community/post`.
 
+- First-party maimai posts may include `author_maimai_rating` from the same published snapshot as the profile. Batch reads must enforce active accounts, mutual blocks, field selection and freshness. Omit the rating on any failure. Never contact the provider on a feed read.
 - List reads accept repeated `game_series` IDs and apply their union before
   counting and pagination. Omitted filters include all active posts.
   Only `GET /community/posts` accepts `flair=info`. It selects active `tip` and

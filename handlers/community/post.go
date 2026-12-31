@@ -454,7 +454,7 @@ func ListPosts(re *core.RequestEvent) error {
 	if err != nil {
 		return re.JSON(http.StatusBadGateway, map[string]any{"error": "failed to list community posts", "details": err.Error()})
 	}
-	items, err := postResponses(re.App, records, locale, viewerID(re))
+	items, err := postResponses(re, records, locale)
 	if err != nil {
 		return err
 	}

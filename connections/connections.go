@@ -360,7 +360,11 @@ func (m *Manager) Complete(ctx context.Context, app core.App, actor Actor, input
 }
 
 func credentialPurpose(r *core.Record) string {
-	return "account:" + r.Id + ":" + r.GetString("generation")
+	return accountPurpose(r.Id, r.GetString("generation"))
+}
+
+func accountPurpose(id, generation string) string {
+	return "account:" + id + ":" + generation
 }
 
 type ConnectionList struct {
