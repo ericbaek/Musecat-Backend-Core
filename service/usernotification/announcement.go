@@ -76,6 +76,9 @@ func AnnouncementCopy(row *core.Record, locale string) announcement.Copy {
 }
 
 func announcementLocale(locale string) string {
+	if _, ok := Language(locale); ok {
+		return "en"
+	}
 	if locale != "en" && locale != "ja" {
 		return "ko"
 	}

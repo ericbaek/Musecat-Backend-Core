@@ -45,6 +45,9 @@ func EnsureAppBetaLevelNoticeTx(app core.App, userID string) error {
 
 // AppBetaLevelCopy is shared by the inbox item and the push payload.
 func AppBetaLevelCopy(locale string) (title, body string) {
+	if v, ok := Language(locale); ok {
+		return v.Beta, v.BetaBody
+	}
 	switch locale {
 	case "en":
 		return "You reached level 15", "You can now register interest in the Musecat app beta."

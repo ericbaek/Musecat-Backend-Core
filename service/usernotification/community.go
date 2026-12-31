@@ -214,6 +214,9 @@ func feedNotificationTitles(flair string) (ko, en, ja string) {
 }
 
 func communityText(flair, kind, name, locale string, total int) (string, string) {
+	if v, ok := Language(locale); ok {
+		return v.community(flair, kind, name, total)
+	}
 	if flair == "achievement" {
 		return achievementText(kind, name, locale, total)
 	}

@@ -17,13 +17,18 @@ type reportSummary struct {
 	Reaction string `db:"reaction"`
 }
 
-func reportSummaries(app core.App, ids []any) (map[string]reportSummary, error) {
+func reportSummaries(app core.App, ids []any, locale string) (map[string]reportSummary, error) {
 	out := make(map[string]reportSummary, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var rows []reportSummary
-	err := app.DB().Select("n.id", "COALESCE(b.name,'') AS arcade", "COALESCE(NULLIF(s.kr,''),s.en,'') AS game",
+	column := map[string]string{"en": "en", "ja": "jp", "zh-Hans": "cn", "zh-Hant": "tw", "vi": "vi", "id": "idn"}[locale]
+	if column == "" {
+		column = "kr"
+	}
+	game := fmt.Sprintf("COALESCE(NULLIF(s.%s,''),NULLIF(s.en,''),s.kr,'') AS game", column)
+	err := app.DB().Select("n.id", "COALESCE(b.name,'') AS arcade", game,
 		"COALESCE(f.message,'') AS message", "COALESCE(r.reaction,'') AS reaction").
 		From("user_notification n").
 		LeftJoin("arcade a", dbx.NewExp("a.id=n.arcade")).
@@ -70,7 +75,7 @@ func ItemsLocalized(app core.App, rows []*core.Record, locale string) ([]map[str
 			messages = append(messages, row)
 		}
 	}
-	flags, err := reportSummaries(app, reports)
+	flags, err := reportSummaries(app, reports, locale)
 	if err != nil {
 		return nil, err
 	}

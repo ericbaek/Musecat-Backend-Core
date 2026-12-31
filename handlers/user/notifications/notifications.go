@@ -113,7 +113,7 @@ func SaveDevice(re *core.RequestEvent) error {
 	if err := re.BindBody(&body); err != nil || !reporting.ValidPushSubscription(body.Subscription) {
 		return re.BadRequestError("invalid subscription", nil)
 	}
-	if body.Locale != "ja" && body.Locale != "en" {
+	if !usernotification.ValidLanguage(body.Locale) {
 		body.Locale = "ko"
 	}
 	err := re.App.RunInTransaction(func(tx core.App) error {
@@ -145,7 +145,7 @@ func SyncDeviceLocale(re *core.RequestEvent) error {
 		Endpoint string `json:"endpoint"`
 		Locale   string `json:"locale"`
 	}
-	if err := re.BindBody(&body); err != nil || len(body.Endpoint) > 2048 || !reporting.PushEndpointAllowed(body.Endpoint) || (body.Locale != "ko" && body.Locale != "en" && body.Locale != "ja") {
+	if err := re.BindBody(&body); err != nil || len(body.Endpoint) > 2048 || !reporting.PushEndpointAllowed(body.Endpoint) || !usernotification.ValidLanguage(body.Locale) {
 		return re.BadRequestError("invalid device locale", nil)
 	}
 	enabled := false
