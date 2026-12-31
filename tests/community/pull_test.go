@@ -83,7 +83,13 @@ func TestPullIncludesBacklogAndPreservesOriginal(t *testing.T) {
 		if err != nil || finish == nil || translations[source.Body] == "" {
 			t.Fatal("missing work", source, err)
 		}
-		if err = finish(community.TranslationResult{"en-US": {Body: translations[source.Body]}, "ja-JP": {Body: translations[source.Body]}}, nil); err != nil {
+		if err = finish(func() community.TranslationResult {
+			out := community.TranslationResult{}
+			for _, l := range community.TranslationTargets(community.SourceLocale(source)) {
+				out[l] = community.LocalizedContent{Body: translations[source.Body]}
+			}
+			return out
+		}(), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,7 +141,7 @@ func TestPullTranslationWindowAndAllDirections(t *testing.T) {
 	}
 	p := &pullWorker{}
 	community.RegisterTranslationCron(app, p)
-	texts := map[string]string{"ko-KR": "게시글", "en-US": "Good luck!", "ja-JP": "頑張って！"}
+	texts := map[string]string{"ko-KR": "게시글", "en-US": "Good luck!", "ja-JP": "頑張って！", "zh-CN": "加油", "zh-TW": "加油", "vi-VN": "Cố lên", "id-ID": "Semangat"}
 	for range 3 {
 		src, finish, err := p.next()
 		if err != nil || finish == nil {
@@ -195,5 +201,62 @@ func TestPullRejectsBlankTranslation(t *testing.T) {
 	r, err = app.FindRecordById(community.CollectionPost, id)
 	if err != nil || r.GetString("translation_status") != "failed" {
 		t.Fatal("blank result was not rejected", err)
+	}
+}
+
+func TestLegacyTranslationsSurviveBackfill(t *testing.T) {
+	t.Setenv("MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED", "true")
+	t.Setenv("MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC", "true")
+
+	app := newCommunityTestApp(t)
+	defer app.Cleanup()
+	token, _ := createCommunityUser(t, app)
+	id := socialPost(t, app, token)
+	record, err := app.FindRecordById(community.CollectionPost, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Set("translation_status", "ready")
+	record.Set("translations", community.TranslationResult{"en-US": {Body: "old"}, "ja-JP": {Body: "旧"}})
+	record.Set("translate_after", time.Now().Add(-time.Hour))
+	if err = app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	p := &pullWorker{}
+	community.RegisterTranslationCron(app, p)
+	if _, finish, err := p.next(); err != nil || finish != nil {
+		t.Fatal("unexpected backfill", err)
+	}
+	// Simulate the Full forward migration without importing it into Core.
+	record.Set("translation_status", "pending")
+	record.Set("translation_attempts", 0)
+	if err = app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	if read := decodeBody(t, communityRequest(t, app, "GET", "/community/post?id="+id+"&locale=en-US", "", "")); read["body"] != "old" {
+		t.Fatal("queued translation disappeared")
+	}
+	source, finish, err := p.next()
+	if err != nil || finish == nil {
+		t.Fatal("missing backfill", err)
+	}
+	read := func(locale string) any {
+		return decodeBody(t, communityRequest(t, app, "GET", "/community/post?id="+id+"&locale="+locale, "", ""))["body"]
+	}
+	if read("en-US") != "old" {
+		t.Fatal("lost previous translation")
+	}
+	result := community.TranslationResult{}
+	for _, key := range community.TranslationTargets(community.SourceLocale(source)) {
+		result[key] = community.LocalizedContent{Body: "new " + key}
+	}
+	if err = finish(result, nil); err != nil {
+		t.Fatal(err)
+	}
+	if read("vi-VN") != "new vi-VN" {
+		t.Fatal("new locale missing")
+	}
+	if _, again, err := p.next(); err != nil || again != nil {
+		t.Fatal("repeated backfill", err)
 	}
 }

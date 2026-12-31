@@ -368,7 +368,7 @@ func nextTranslation(app core.App, now time.Time) (SourceContent, func(Translati
 			return finish(nil, cause)
 		}
 		restored := TranslationResult{}
-		if len(result) != 2 {
+		if len(result) != len(feedLocales)-1 {
 			return finish(nil, errMaskedText)
 		}
 		for _, locale := range TranslationTargets(SourceLocale(masked)) {

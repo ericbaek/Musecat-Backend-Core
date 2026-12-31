@@ -4,6 +4,7 @@ import (
 	"github.com/ericbaek/musecat-backend-core/service/communitymention"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 	"unicode"
 
@@ -19,7 +20,8 @@ func SourceLocale(s SourceContent) string {
 		return s.locale
 	}
 	var ko, kana, han, latin int
-	for _, r := range protectedText.ReplaceAllString(s.Title+" "+s.Body, "") {
+	prose := protectedText.ReplaceAllString(s.Title+" "+s.Body, "")
+	for _, r := range prose {
 		switch {
 		case unicode.Is(unicode.Hangul, r):
 			ko++
@@ -32,56 +34,82 @@ func SourceLocale(s SourceContent) string {
 		}
 	}
 	switch {
-	case kana > ko || ko == 0 && han > 0:
+	case kana > ko:
 		return "ja-JP"
 	case ko > 0:
 		return "ko-KR"
+	case han > 0:
+		if strings.ContainsAny(prose, "這個們來臺灣體遊戲機廳歡嗎還發現練習實績錄邊點開過裡請幫謝為時國與說寫樂難麼學買場數") {
+			return "zh-TW"
+		}
+		return "zh-CN"
 	case latin > 0:
+		prose = strings.ToLower(prose)
+		if strings.ContainsAny(prose, "ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ") {
+			return "vi-VN"
+		}
+		for _, word := range strings.Fields(prose) {
+			switch strings.Trim(word, ".!?,") {
+			case "saya", "aku", "kamu", "yang", "tidak", "bisa", "banget", "sudah", "belum", "terima", "kasih", "dengan", "ini", "untuk", "gimana", "akhirnya":
+				return "id-ID"
+			}
+		}
+
 		return "en-US"
 	default:
 		return OriginalLocale
 	}
 }
 
+var feedLocales = []string{"ko-KR", "en-US", "ja-JP", "zh-CN", "zh-TW", "vi-VN", "id-ID"}
+
 func TranslationTargets(locale string) []string {
-	switch locale {
-	case "en-US":
-		return []string{"ko-KR", "ja-JP"}
-	case "ja-JP":
-		return []string{"ko-KR", "en-US"}
-	default:
-		return []string{"en-US", "ja-JP"}
+	var targets []string
+	for _, key := range feedLocales {
+		if key != locale {
+			targets = append(targets, key)
+		}
 	}
+	return targets
 }
 
-// Original_locale is a legacy Korean-only select. The two cached keys uniquely
-// identify the source without rewriting the original or migrating prior rows.
+// The missing key encodes the original. Legacy three-language caches remain
+// readable until replaced, even if script detection has improved since then.
 func servedContent(record *core.Record, source SourceContent, requested string) (LocalizedContent, string, bool) {
 	original := LocalizedContent{Title: source.Title, Body: source.Body}
 	fallback := SourceLocale(source)
-	if record.GetString("translation_status") != "ready" || !translationsPublic() || !inTranslationWindow(record) {
+	if !translationsPublic() || !inTranslationWindow(record) {
 		return original, fallback, false
 	}
 	cached := decodeTranslations(record)
-	if len(cached) != 2 {
+	if record.GetString("translation_status") != "ready" && (len(cached) != 2 || record.GetString("original_hash") != contentHash(source.Title, source.Body)) {
 		return original, fallback, false
 	}
-	for _, locale := range []string{"ko-KR", "en-US", "ja-JP"} {
-		if _, ok := cached[locale]; ok {
-			continue
-		}
-		for _, key := range TranslationTargets(locale) {
-			value, ok := cached[key]
-			if !ok || (value.Body == "") != (source.Body == "") || (value.Title == "") != (source.Title == "") {
+	locales := feedLocales
+	if len(cached) == 2 {
+		locales = feedLocales[:3]
+	}
+	if len(cached) != len(locales)-1 {
+		return original, fallback, false
+	}
+	missing := ""
+	for _, key := range locales {
+		value, ok := cached[key]
+		if !ok {
+			if missing != "" {
 				return original, fallback, false
 			}
+			missing = key
+			continue
 		}
-		if value, ok := cached[requested]; ok {
-			return value, locale, true
+		if (value.Body == "") != (source.Body == "") || (value.Title == "") != (source.Title == "") {
+			return original, fallback, false
 		}
-		return original, locale, false
 	}
-	return original, fallback, false
+	if value, ok := cached[requested]; ok {
+		return value, missing, true
+	}
+	return original, missing, false
 }
 
 func translationWindow() (time.Time, time.Time, error) {
