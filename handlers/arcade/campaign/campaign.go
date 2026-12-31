@@ -1352,7 +1352,7 @@ func readStringArray(raw any) []string {
 }
 
 func cabinetObject(record *core.Record) map[string]any {
-	return map[string]any{"id": record.Id, "en": record.GetString("en"), "kr": record.GetString("kr"), "jp": record.GetString("jp")}
+	return map[string]any{"id": record.Id, "en": record.GetString("en"), "kr": record.GetString("kr"), "jp": record.GetString("jp"), "cn": record.GetString("cn"), "tw": record.GetString("tw"), "vi": record.GetString("vi"), "idn": record.GetString("idn")}
 }
 
 func decodeJSONValue(raw string) any {
