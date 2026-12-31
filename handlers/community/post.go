@@ -656,10 +656,10 @@ func requestedLocale(raw string) (string, error) {
 		return OriginalLocale, nil
 	}
 	switch locale {
-	case "ko-KR", "en-US", "ja-JP":
+	case "ko-KR", "en-US", "ja-JP", "zh-CN", "zh-TW", "vi-VN", "id-ID":
 		return locale, nil
 	default:
-		return "", fmt.Errorf("locale must be one of ko-KR, en-US, ja-JP")
+		return "", fmt.Errorf("locale must be one of ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID")
 	}
 }
 

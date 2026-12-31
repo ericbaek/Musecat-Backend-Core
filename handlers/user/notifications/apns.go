@@ -60,7 +60,7 @@ func saveNativeAPNSDevice(e *core.RequestEvent, config NativeAPNSConfig, clients
 		return e.BadRequestError("invalid APNs registration", nil)
 	}
 	token, valid := usernotification.NormalizeAPNSToken(body.Token)
-	if !valid || (body.Locale != "ko" && body.Locale != "en" && body.Locale != "ja") {
+	if !valid || !usernotification.ValidLanguage(body.Locale) {
 		return e.BadRequestError("invalid APNs registration", nil)
 	}
 	session, _ := e.Get(nativeauth.SessionContextKey).(string)

@@ -135,7 +135,7 @@ Its raw PocketBase REST rules are locked; clients use only `GET /community/posts
   from public detail, feeds, galleries, counts and translation jobs. An author
   retry returns 204. Other users cannot edit or delete the post.
 - `translate_after` initially equals `editable_until`. The translation worker
-  creates the other two variants among ko-KR, en-US and ja-JP per post, comment or reply. The original and its mention IDs stay intact. An optional MUSECAT_TRANSLATION_KST_DATE (YYYY-MM-DD) limits both claims and publication to that creation day in Korea.
+  creates six variants across ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN and id-ID (legacy two-target caches remain readable) per post, comment or reply. The original and its mention IDs stay intact. An optional MUSECAT_TRANSLATION_KST_DATE (YYYY-MM-DD) limits both claims and publication to that creation day in Korea.
 - External translation HTTP is outside database transactions. A short claim
   transaction marks one post as processing; a second transaction stores a
   validated result or retry state. Source hashes prevent stale results from
@@ -1802,3 +1802,10 @@ code or refresh replay, configuration changes, account restrictions and token-ke
 changes still invalidate the generation. Withdrawal deletes delegation state in the
 same transaction. Full pins the exact Core revision and owns the guarded OAuth,
 OIDC nonce and usage-ledger migrations; Core migrations initialize fresh databases only.
+
+## Catalog language contract
+
+The public catalog resolves names and supplies search terms from the managed series and version records. The management endpoint returns raw labels and aliases separately. A missing localized label falls back to English. Regional editions keep their own identity. An alias cannot change an installation or redirect an ID. Omitted optional fields survive older clients and legacy audit restores.
+Notification device languages use ko, en, ja, zh-Hans, zh-Hant, vi and id. Editorial announcements retain their existing audience policy and use the English edition for the four additional languages.
+
+Full queues historical active posts, comments and replies once when migrating to seven locales. Keep the existing cache readable for an unchanged source through retries. The worker never sends empty items. The normal edit deadline, active parent check, publication flags and optional date window still apply.

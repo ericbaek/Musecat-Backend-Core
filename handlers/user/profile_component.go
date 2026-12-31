@@ -19,9 +19,17 @@ type ProfileSeries struct {
 	En           string `json:"en"`
 	Kr           string `json:"kr"`
 	Jp           string `json:"jp"`
+	Cn           string `json:"cn"`
+	Tw           string `json:"tw"`
+	Vi           string `json:"vi"`
+	Idn          string `json:"idn"`
 	EnShort      string `json:"en_short"`
 	KrShort      string `json:"kr_short"`
 	JpShort      string `json:"jp_short"`
+	CnShort      string `json:"cn_short"`
+	TwShort      string `json:"tw_short"`
+	ViShort      string `json:"vi_short"`
+	IdnShort     string `json:"idn_short"`
 	Manufacturer any    `json:"manufacturer"`
 }
 
@@ -465,9 +473,17 @@ func exportProfileSeries(rec *core.Record) ProfileSeries {
 		En:           rec.GetString("en"),
 		Kr:           rec.GetString("kr"),
 		Jp:           rec.GetString("jp"),
+		Cn:           rec.GetString("cn"),
+		Tw:           rec.GetString("tw"),
+		Vi:           rec.GetString("vi"),
+		Idn:          rec.GetString("idn"),
 		EnShort:      rec.GetString("en_short"),
 		KrShort:      rec.GetString("kr_short"),
 		JpShort:      rec.GetString("jp_short"),
+		CnShort:      rec.GetString("cn_short"),
+		TwShort:      rec.GetString("tw_short"),
+		ViShort:      rec.GetString("vi_short"),
+		IdnShort:     rec.GetString("idn_short"),
 		Manufacturer: rec.Get("manufacturer"),
 	}
 }

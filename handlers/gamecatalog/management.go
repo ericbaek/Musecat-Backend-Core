@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ericbaek/musecat-backend-core/service/catalognames"
 	"io"
 	"net/http"
 	"sort"
@@ -85,8 +86,8 @@ var entityCollections = map[string]string{
 
 func GetCatalog(re *core.RequestEvent) error {
 	locale := strings.TrimSpace(re.Request.URL.Query().Get("locale"))
-	if locale != "en-US" && locale != "ko-KR" && locale != "ja-JP" {
-		return re.JSON(http.StatusBadRequest, map[string]any{"error": "locale must be one of en-US, ko-KR, ja-JP"})
+	if !catalognames.Valid(locale) {
+		return re.JSON(http.StatusBadRequest, map[string]any{"error": "locale must be a supported app locale"})
 	}
 
 	response := map[string]any{}
@@ -107,7 +108,11 @@ func GetCatalog(re *core.RequestEvent) error {
 			if entity == "version" && strings.TrimSpace(record.GetString("alias_of")) != "" {
 				continue
 			}
-			items = append(items, snapshot(entity, record))
+			item := snapshot(entity, record)
+			if entity == "series" || entity == "version" {
+				item["name"] = catalognames.Name(record, locale, false)
+			}
+			items = append(items, item)
 		}
 		response[plural(entity)] = items
 	}
@@ -735,8 +740,8 @@ func applyValues(app core.App, entity string, record *core.Record, values map[st
 		return &apiError{status: http.StatusBadRequest, message: "values are required"}
 	}
 	allowed := map[string][]string{
-		"series":        {"series_number", "en", "kr", "jp", "en_short", "kr_short", "jp_short", "manufacturer", "hide_at"},
-		"version":       {"series", "released_on", "en", "kr", "jp", "price_default", "hide_at"},
+		"series":        {"series_number", "en", "kr", "jp", "cn", "tw", "vi", "idn", "cn_short", "tw_short", "vi_short", "idn_short", "en_short", "kr_short", "jp_short", "aliases", "manufacturer", "hide_at"},
+		"version":       {"series", "released_on", "en", "kr", "jp", "cn", "tw", "vi", "idn", "aliases", "price_default", "hide_at"},
 		"cabinet":       {"series", "en", "kr", "jp"},
 		"compatibility": {"version", "cabinet", "price_default"},
 		"manufacturer":  {"en", "kr", "jp"},
@@ -744,7 +749,39 @@ func applyValues(app core.App, entity string, record *core.Record, values map[st
 	if err := ensureKeys(values, allowed); err != nil {
 		return err
 	}
-
+	if entity == "series" || entity == "version" {
+		for _, field := range []string{"cn", "tw", "vi", "idn", "cn_short", "tw_short", "vi_short", "idn_short"} {
+			raw, present := values[field]
+			if !present {
+				continue
+			}
+			text, ok := raw.(string)
+			text = strings.TrimSpace(text)
+			limit := maxNameRunes
+			if strings.HasSuffix(field, "_short") {
+				limit = maxShortRunes
+			}
+			if !ok || utf8.RuneCountInString(text) > limit {
+				return &apiError{status: 400, message: "invalid " + field}
+			}
+			record.Set(field, text)
+		}
+		if raw, present := values["aliases"]; present {
+			data, err := json.Marshal(raw)
+			var aliases []string
+			if err != nil || json.Unmarshal(data, &aliases) != nil || aliases == nil || len(aliases) > 48 {
+				return &apiError{status: 400, message: "invalid aliases"}
+			}
+			for i, v := range aliases {
+				v = strings.TrimSpace(v)
+				if v == "" || utf8.RuneCountInString(v) > maxNameRunes {
+					return &apiError{status: 400, message: "invalid alias"}
+				}
+				aliases[i] = v
+			}
+			record.Set("aliases", aliases)
+		}
+	}
 	switch entity {
 	case "manufacturer":
 		return applyLocalizedNames(record, values, true)
@@ -838,13 +875,15 @@ func applyValues(app core.App, entity string, record *core.Record, values map[st
 func applySnapshot(app core.App, entity string, record *core.Record, value map[string]any) error {
 	values := map[string]any{}
 	for _, field := range map[string][]string{
-		"series":        {"series_number", "en", "kr", "jp", "en_short", "kr_short", "jp_short", "manufacturer", "hide_at"},
-		"version":       {"series", "released_on", "en", "kr", "jp", "price_default", "hide_at"},
+		"series":        {"series_number", "en", "kr", "jp", "cn", "tw", "vi", "idn", "cn_short", "tw_short", "vi_short", "idn_short", "en_short", "kr_short", "jp_short", "aliases", "manufacturer", "hide_at"},
+		"version":       {"series", "released_on", "en", "kr", "jp", "cn", "tw", "vi", "idn", "aliases", "price_default", "hide_at"},
 		"cabinet":       {"series", "en", "kr", "jp"},
 		"compatibility": {"version", "cabinet", "price_default"},
 		"manufacturer":  {"en", "kr", "jp"},
 	}[entity] {
-		values[field] = value[field]
+		if v, ok := value[field]; ok {
+			values[field] = v
+		}
 	}
 	if err := applyValues(app, entity, record, values, false); err != nil {
 		return err
@@ -994,15 +1033,17 @@ func snapshot(entity string, record *core.Record) map[string]any {
 		}
 	case "series":
 		item["series_number"] = record.GetInt("seriesNumber")
-		for _, field := range []string{"en", "kr", "jp", "en_short", "kr_short", "jp_short", "manufacturer", "alias_of"} {
+		for _, field := range []string{"en", "kr", "jp", "cn", "tw", "vi", "idn", "cn_short", "tw_short", "vi_short", "idn_short", "en_short", "kr_short", "jp_short", "manufacturer", "alias_of"} {
 			item[field] = record.GetString(field)
 		}
+		item["aliases"] = catalognames.Aliases(record)
 		item["hide_at"] = record.GetStringSlice("hide_at")
 	case "version":
-		for _, field := range []string{"series", "released_on", "en", "kr", "jp", "alias_of"} {
+		for _, field := range []string{"series", "released_on", "en", "kr", "jp", "cn", "tw", "vi", "idn", "alias_of"} {
 			item[field] = record.GetString(field)
 		}
 		item["price_default"] = record.Get("price_default")
+		item["aliases"] = catalognames.Aliases(record)
 		item["hide_at"] = record.GetStringSlice("hide_at")
 	case "cabinet":
 		item["series"] = record.GetString("series")

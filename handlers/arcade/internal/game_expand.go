@@ -17,12 +17,12 @@ func exportGameSeriesVersion(rec *core.Record) map[string]any {
 		return nil
 	}
 	return map[string]any{
-		"id":            rec.Id,
-		"series":        rec.Get("series"),
-		"released_on":   rec.Get("released_on"),
-		"en":            rec.GetString("en"),
-		"kr":            rec.GetString("kr"),
-		"jp":            rec.GetString("jp"),
+		"id":          rec.Id,
+		"series":      rec.Get("series"),
+		"released_on": rec.Get("released_on"),
+		"en":          rec.GetString("en"),
+		"kr":          rec.GetString("kr"),
+		"jp":          rec.GetString("jp"), "cn": rec.GetString("cn"), "tw": rec.GetString("tw"), "vi": rec.GetString("vi"), "idn": rec.GetString("idn"),
 		"price_default": rec.Get("price_default"),
 	}
 }
@@ -36,10 +36,10 @@ func exportGameSeries(rec *core.Record) map[string]any {
 		"seriesNumber": rec.Get("seriesNumber"),
 		"en":           rec.GetString("en"),
 		"kr":           rec.GetString("kr"),
-		"jp":           rec.GetString("jp"),
-		"en_short":     rec.GetString("en_short"),
-		"kr_short":     rec.GetString("kr_short"),
-		"jp_short":     rec.GetString("jp_short"),
+		"jp":           rec.GetString("jp"), "cn": rec.GetString("cn"), "tw": rec.GetString("tw"), "vi": rec.GetString("vi"), "idn": rec.GetString("idn"),
+		"en_short": rec.GetString("en_short"),
+		"kr_short": rec.GetString("kr_short"),
+		"cn_short": rec.GetString("cn_short"), "tw_short": rec.GetString("tw_short"), "vi_short": rec.GetString("vi_short"), "idn_short": rec.GetString("idn_short"), "jp_short": rec.GetString("jp_short"),
 		"manufacturer": rec.Get("manufacturer"),
 	}
 }

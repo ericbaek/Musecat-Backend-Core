@@ -86,7 +86,9 @@ func AimeItem(row *core.Record, locale string) map[string]any {
 		return aimeStatusUpdateItem(row, locale)
 	}
 	title, body := "게임 NET 웹 접속이 복구되었습니다", "마이넷과 츄니넷에서 웹 점검 안내가 더 이상 감지되지 않습니다."
-	if locale == "en" {
+	if v, ok := Language(locale); ok {
+		title, body = v.Restored, v.RestoredBody
+	} else if locale == "en" {
 		title, body = "Game NET web access is restored", "Web maintenance is no longer detected on maimai DX NET or CHUNITHM-NET."
 	} else if locale == "ja" {
 		title, body = "ゲームNETへのWeb接続が復旧しました", "maimai DX NETとCHUNITHM-NETでWebメンテナンス案内が検出されなくなりました。"
@@ -97,7 +99,7 @@ func AimeItem(row *core.Record, locale string) map[string]any {
 func aimeStatusUpdateItem(row *core.Record, locale string) map[string]any {
 	title := "ALL.Net 점검 현황 안내 (11월 8일)"
 	body := "11월 8일 오전 9시(한국 시간) 공식 안내: 일부 반다이남코 대상 게임은 오후부터 순차적으로 시험 운영을 재개할 예정입니다. 세가 게임은 점검이 계속되며 복구 일정은 미정입니다. 다음 공식 안내는 11월 10일 오전 9시(한국 시간) 예정입니다. 복구 알림 신청은 그대로 유지됩니다."
-	if locale == "en" {
+	if _, ok := Language(locale); ok || locale == "en" {
 		title = "ALL.Net maintenance update (Nov 8)"
 		body = "Official update as of Nov 8, 09:00 JST: selected Bandai Namco games are scheduled to resume trial operation gradually from the afternoon. SEGA games remain under maintenance with no recovery date announced. The next official update is planned for Nov 10, 09:00 JST. Your recovery alert subscription remains active."
 	} else if locale == "ja" {

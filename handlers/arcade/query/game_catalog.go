@@ -1,6 +1,7 @@
 package query
 
 import (
+	"github.com/ericbaek/musecat-backend-core/service/catalognames"
 	"net/http"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ type gameCatalogManufacturer struct {
 }
 
 type gameCatalogSeries struct {
+	Aliases      []string                   `json:"aliases"`
 	ID           string                     `json:"id"`
 	Name         string                     `json:"name"`
 	FullName     string                     `json:"full_name"`
@@ -38,6 +40,7 @@ type gameCatalogSeriesCabinet struct {
 }
 
 type gameCatalogVersion struct {
+	Aliases      []string             `json:"aliases"`
 	ID           string               `json:"id"`
 	SeriesID     string               `json:"series_id"`
 	Name         string               `json:"name"`
@@ -61,7 +64,7 @@ func GetGameCatalog(re *core.RequestEvent) error {
 	locale, ok := catalogLocale(re.Request.URL.Query().Get("locale"))
 	if !ok {
 		return re.JSON(http.StatusBadRequest, map[string]string{
-			"error": "locale must be one of en-US, ko-KR, ja-JP",
+			"error": "locale must be one of the supported app locales",
 		})
 	}
 
@@ -105,8 +108,8 @@ func GetGameCatalog(re *core.RequestEvent) error {
 			continue
 		}
 		seriesByID[record.Id] = gameCatalogSeries{
-			ID:           record.Id,
-			Name:         catalogSeriesName(record, locale),
+			ID:      record.Id,
+			Aliases: catalognames.Search(record), Name: catalogSeriesName(record, locale),
 			FullName:     catalogName(record, locale),
 			HideAt:       record.GetStringSlice("hide_at"),
 			SeriesNumber: record.GetInt("seriesNumber"),
@@ -138,9 +141,9 @@ func GetGameCatalog(re *core.RequestEvent) error {
 			continue
 		}
 		versionsByID[record.Id] = gameCatalogVersion{
-			ID:           record.Id,
-			SeriesID:     seriesID,
-			Name:         catalogName(record, locale),
+			ID:       record.Id,
+			SeriesID: seriesID,
+			Aliases:  catalognames.Search(record), Name: catalogName(record, locale),
 			ReleasedOn:   catalogNullableString(record.GetString("released_on")),
 			PriceDefault: record.Get("price_default"),
 			Cabinets:     []gameCatalogCabinet{},
@@ -255,37 +258,13 @@ func GetGameCatalog(re *core.RequestEvent) error {
 	return re.JSON(http.StatusOK, response)
 }
 
-func catalogLocale(value string) (string, bool) {
-	switch value {
-	case "en-US", "ko-KR", "ja-JP":
-		return value, true
-	default:
-		return "", false
-	}
-}
-
-func catalogSeriesName(record *core.Record, locale string) string {
-	switch locale {
-	case "ko-KR":
-		return firstCatalogName(record.GetString("kr_short"), record.GetString("kr"), record.GetString("en_short"), record.GetString("en"), record.GetString("jp"))
-	case "ja-JP":
-		return firstCatalogName(record.GetString("jp_short"), record.GetString("jp"), record.GetString("en_short"), record.GetString("en"), record.GetString("kr"))
-	default:
-		return firstCatalogName(record.GetString("en_short"), record.GetString("en"), record.GetString("kr"), record.GetString("jp"))
-	}
-}
-
+func catalogLocale(value string) (string, bool) { return value, catalognames.Valid(value) }
 func catalogName(record *core.Record, locale string) string {
-	switch locale {
-	case "ko-KR":
-		return firstCatalogName(record.GetString("kr"), record.GetString("en"), record.GetString("jp"))
-	case "ja-JP":
-		return firstCatalogName(record.GetString("jp"), record.GetString("en"), record.GetString("kr"))
-	default:
-		return firstCatalogName(record.GetString("en"), record.GetString("kr"), record.GetString("jp"))
-	}
+	return catalognames.Name(record, locale, false)
 }
-
+func catalogSeriesName(record *core.Record, locale string) string {
+	return catalognames.Name(record, locale, true)
+}
 func firstCatalogName(values ...string) string {
 	for _, value := range values {
 		if value = strings.TrimSpace(value); value != "" {

@@ -60,7 +60,7 @@ func buildNearbyCampaignSummary(app core.App, campaign arcadeinternal.NearbyCamp
 			"id": record.Id,
 			"en": record.GetString("en"),
 			"kr": record.GetString("kr"),
-			"jp": record.GetString("jp"),
+			"jp": record.GetString("jp"), "cn": record.GetString("cn"), "tw": record.GetString("tw"), "vi": record.GetString("vi"), "idn": record.GetString("idn"),
 		})
 	}
 	return map[string]any{

@@ -357,7 +357,7 @@ func TestOpenAITranslator_RequestAndResponseContract(t *testing.T) {
 				if !strings.Contains(string(messages), "maimai DX") || !strings.Contains(string(messages), "기체=machine cabinet") {
 					t.Fatal("glossary missing")
 				}
-				translation := `{"en-US":{"title":"Cabinet condition","body":"CHUNITHM SUN costs 1000원."},"ja-JP":{"title":"筐体の状態","body":"CHUNITHM SUNは1000원です。"}}`
+				translation := `{"en-US": {"title": "Cabinet condition", "body": "CHUNITHM SUN costs 1000원."}, "ja-JP": {"title": "筐体の状態", "body": "CHUNITHM SUNは1000원です。"}, "zh-CN": {"title": "Cabinet condition", "body": "CHUNITHM SUN costs 1000원."}, "zh-TW": {"title": "Cabinet condition", "body": "CHUNITHM SUN costs 1000원."}, "vi-VN": {"title": "Cabinet condition", "body": "CHUNITHM SUN costs 1000원."}, "id-ID": {"title": "Cabinet condition", "body": "CHUNITHM SUN costs 1000원."}}`
 				encoded, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": translation}}}})
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(encoded)), Header: http.Header{}}, nil
 			})}
@@ -721,7 +721,7 @@ func TestAchievementTitleOnlyTranslationKeepsCaptionEmpty(t *testing.T) {
 			t.Fatalf("provider input: %#v, %v", input, err)
 		}
 		// Ignore any caption invented for a source without one.
-		result := `{"en-US":{"title":"First clear","body":""},"ja-JP":{"title":"初クリア","body":"unrequested"}}`
+		result := `{"en-US": {"title": "First clear", "body": ""}, "ja-JP": {"title": "初クリア", "body": "unrequested"}, "zh-CN": {"title": "First clear", "body": ""}, "zh-TW": {"title": "First clear", "body": ""}, "vi-VN": {"title": "First clear", "body": ""}, "id-ID": {"title": "First clear", "body": ""}}`
 		raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": result}}}})
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
 	})}

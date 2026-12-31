@@ -331,7 +331,9 @@ func notificationItem(row, m, arcadeInquiry *core.Record, invited bool, name, lo
 	preview := ""
 	if m != nil {
 		if m.GetString("acting_type") == "team" {
-			if locale == "en" {
+			if v := map[string]string{"zh-Hans": "Musecat 团队", "zh-Hant": "Musecat 團隊", "vi": "Đội ngũ Musecat", "id": "Tim Musecat"}[locale]; v != "" {
+				name = v
+			} else if locale == "en" {
 				name = "Musecat Team"
 			} else if locale == "ja" {
 				name = "Musecatチーム"
@@ -344,7 +346,9 @@ func notificationItem(row, m, arcadeInquiry *core.Record, invited bool, name, lo
 		preview = string(runes)
 		if preview == "" && (len(m.GetStringSlice("photos")) > 0 || len(m.GetStringSlice("legacy_photos")) > 0) {
 			preview = "사진을 보냈습니다"
-			if locale == "en" {
+			if v := map[string]string{"zh-Hans": "发送了照片", "zh-Hant": "傳送了相片", "vi": "Đã gửi ảnh", "id": "Mengirim foto"}[locale]; v != "" {
+				preview = v
+			} else if locale == "en" {
 				preview = "Sent a photo"
 			} else if locale == "ja" {
 				preview = "写真を送信しました"

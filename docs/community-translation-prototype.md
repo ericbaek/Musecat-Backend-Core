@@ -1,7 +1,6 @@
 # Community Translation Prototype
 
-The prototype publishes a Korean original immediately and creates cached
-English and Japanese variants after a fixed five-minute edit window.
+Posts, comments and replies publish immediately in their source language. After the five-minute edit window, the worker creates translations for the six other locales among ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN and id-ID.
 
 ## Configuration
 
@@ -15,7 +14,7 @@ MUSECAT_TRANSLATION_GLOSSARY=maimai DX: preserve official spelling
 MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC=false
 ```
 
-OpenAI is the only translation provider. Requests use strict JSON Schema output,
+Core includes an OpenAI adapter. Full also supports the masked Hermes pull worker. Requests use strict JSON Schema output,
 `store=false`, and `reasoning_effort=none` by default. Set the effort to `low` to
 compare quality. `OPENAI_API_KEY` must be set in the backend `.env`; never expose
 it in frontend environment variables. Full reads `.env` before `.env.community.local`,
