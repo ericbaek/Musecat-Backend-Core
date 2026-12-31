@@ -483,9 +483,9 @@ components:
         body_document: {type: object, description: Canonical Tiptap JSON for the served locale. Body and UTF-16 mention offsets match this document.}
         mentions: {type: array, items: {$ref: '#/components/schemas/CommunityPostMention'}}
         flair: {type: string, enum: [achievement, question, tip, news, event, art, chitchat]}
-        locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
-        requested_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
-        source_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
+        locale: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}
+        requested_locale: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}
+        source_locale: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}
         translated:
           type: boolean
           description: True only when a cached translation is served.
@@ -532,8 +532,8 @@ components:
             created: {type: string, format: date-time}
             editable_until: {type: string, format: date-time}
             edited_at: {type: string, description: Empty until the body is edited.}
-            locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
-            source_locale: {type: string, enum: [ko-KR, en-US, ja-JP]}
+            locale: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}
+            source_locale: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}
             translated: {type: boolean}
             translation_status: {type: string, enum: [pending, processing, ready, failed], description: Five attempts maximum. A final processing lease expires to failed after ten minutes.}
             reply_count: {type: integer, minimum: 0}
@@ -1795,6 +1795,14 @@ components:
           type: string
         kr:
           type: string
+        cn: {type: string}
+        tw: {type: string}
+        vi: {type: string}
+        idn: {type: string}
+        cn_short: {type: string}
+        tw_short: {type: string}
+        vi_short: {type: string}
+        idn_short: {type: string}
         jp:
           type: string
         en_short:
@@ -2872,6 +2880,10 @@ components:
           oneOf:
             - type: string
             - type: 'null'
+        cn: {type: string}
+        tw: {type: string}
+        vi: {type: string}
+        idn: {type: string}
         jp:
           oneOf:
             - type: string
@@ -2894,6 +2906,10 @@ components:
       type: object
       required: [id, name, full_name, hide_at, series_number, manufacturer, cabinets]
       properties:
+        aliases:
+          type: array
+          description: Search terms including managed aliases and available localized names.
+          items: {type: string}
         id:
           type: string
         name:
@@ -2934,6 +2950,10 @@ components:
       type: object
       required: [id, series_id, name, released_on, price_default, cabinets]
       properties:
+        aliases:
+          type: array
+          description: Search terms including managed aliases and available localized names.
+          items: {type: string}
         id:
           type: string
         series_id:
@@ -2989,6 +3009,17 @@ components:
           minimum: 1
         values:
           type: object
+          description: Optional series and version labels. Omitted translations and aliases are preserved. Short labels apply to series only. The Indonesian key idn avoids the record id.
+          properties:
+            cn: {type: string, maxLength: 120}
+            tw: {type: string, maxLength: 120}
+            vi: {type: string, maxLength: 120}
+            idn: {type: string, maxLength: 120}
+            cn_short: {type: string, maxLength: 60}
+            tw_short: {type: string, maxLength: 60}
+            vi_short: {type: string, maxLength: 60}
+            idn_short: {type: string, maxLength: 60}
+            aliases: {type: array, maxItems: 48, items: {type: string, minLength: 1, maxLength: 120}}
           additionalProperties: true
         change_id:
           type: string
@@ -4866,7 +4897,7 @@ paths:
         - {name: post, in: query, required: true, schema: {type: string}}
         - {name: parent, in: query, schema: {type: string}}
         - {name: cursor, in: query, schema: {type: string}}
-        - {name: locale, in: query, schema: {type: string, enum: [ko-KR, en-US, ja-JP]}}
+        - {name: locale, in: query, schema: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}}
       responses:
         '200':
           description: Comment page
@@ -4881,7 +4912,7 @@ paths:
       summary: Read an active comment or its original
       parameters:
         - {name: id, in: query, required: true, schema: {type: string}}
-        - {name: locale, in: query, schema: {type: string, enum: [ko-KR, en-US, ja-JP]}}
+        - {name: locale, in: query, schema: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]}}
       responses:
         '200':
           description: Successful operation
@@ -5938,7 +5969,7 @@ paths:
           description: Only posts with photos, applied before pagination.
         - name: locale
           in: query
-          schema: {type: string, enum: [ko-KR, en-US, ja-JP], default: ko-KR}
+          schema: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID], default: ko-KR}
           description: Requested display locale. Launch reads return the original; cached variants require both MUSECAT_COMMUNITY_TRANSLATIONS_ENABLED and MUSECAT_COMMUNITY_TRANSLATIONS_PUBLIC.
         - name: page
           in: query
@@ -5978,7 +6009,7 @@ paths:
           schema: {type: string}
         - name: locale
           in: query
-          schema: {type: string, enum: [ko-KR, en-US, ja-JP], default: ko-KR}
+          schema: {type: string, enum: [ko-KR, en-US, ja-JP, zh-CN, zh-TW, vi-VN, id-ID], default: ko-KR}
       responses:
         '200':
           description: Active post. Launch reads serve the original; cached localization requires both translation runtime and publication flags and a ready result.
@@ -7466,7 +7497,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [en-US, ko-KR, ja-JP]
+            enum: [en-US, ko-KR, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]
       responses:
         '200':
           description: Localized game catalog with cabinet-specific price defaults.
@@ -7528,7 +7559,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [en-US, ko-KR, ja-JP]
+            enum: [en-US, ko-KR, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]
         - name: entity
           in: query
           description: Supply together with id for blocking_references counts.
@@ -9431,7 +9462,7 @@ paths:
         settings. Does not expose endpoints or subscription credentials.
       security: [{bearerAuth: []}, {nativeSession: []}]
       parameters:
-        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja], default: ko}, description: "Language for community titles and messages including group counts, announcement copy and audience filter, message team names and photo-only previews."}
+        - {name: locale, in: query, schema: {type: string, enum: [ko, en, ja, zh-Hans, zh-Hant, vi, id], default: ko}, description: "Language for community titles and messages including group counts, announcement copy and audience filter, message team names and photo-only previews."}
         - {name: before, in: query, schema: {type: string}, description: ID of the last entry on the previous page. A missing or foreign cursor returns an empty page and the current account's unread count.}
       responses:
         '200':
@@ -9523,7 +9554,7 @@ paths:
               required: [subscription]
               properties:
                 subscription: {$ref: '#/components/schemas/ReportPushSubscription'}
-                locale: {type: string, enum: [ko, en, ja]}
+                locale: {type: string, enum: [ko, en, ja, zh-Hans, zh-Hant, vi, id]}
       responses:
         '200': {description: Device registered idempotently; enabled=true.}
         '400': {description: Invalid subscription.}
@@ -9563,7 +9594,7 @@ paths:
               required: [endpoint, locale]
               properties:
                 endpoint: {type: string, maxLength: 2048}
-                locale: {type: string, enum: [ko, en, ja]}
+                locale: {type: string, enum: [ko, en, ja, zh-Hans, zh-Hant, vi, id]}
       responses:
         '200': {description: "Existing-device enabled status. Never registers, enables or transfers an endpoint."}
         '400': {description: Invalid endpoint or locale}
@@ -12139,7 +12170,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [en-US, ko-KR, ja-JP]
+            enum: [en-US, ko-KR, ja-JP, zh-CN, zh-TW, vi-VN, id-ID]
       responses:
         '429':
           description: Bot key or client IP rate limit exceeded; Retry-After is returned for the per-key limit.
@@ -13553,7 +13584,7 @@ paths:
               required: [token, locale]
               properties:
                 token: {type: string, description: 'Even-length hex APNs device token, at most 1024 characters.'}
-                locale: {type: string, enum: [ko, en, ja]}
+                locale: {type: string, enum: [ko, en, ja, zh-Hans, zh-Hant, vi, id]}
       responses:
         '200':
           description: Registered.
